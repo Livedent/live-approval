@@ -64,6 +64,12 @@ function doPost(e) {
     if (!fn) throw err_('unknown_action', '알 수 없는 요청입니다');
     if (WRITE_ACTIONS[req.action]) { lock = LockService.getScriptLock(); lock.waitLock(20000); }
     var user = Db.one('Users', 'email', auth.email);
+    if (auth.guest && !user) {
+      // 게스트(회사 외 구글 계정)는 처음 로그인할 때 자동 등록. 게스트 공간만 쓸 수 있다.
+      if (!lock) { lock = LockService.getScriptLock(); lock.waitLock(20000); }
+      user = Db.one('Users', 'email', auth.email) || Engine.registerGuest(auth);
+    }
+    if (user && Engine.isGuest(user) !== !!auth.guest) throw err_('auth_domain', '계정 종류가 맞지 않습니다. 관리자에게 문의해 주세요');
     if (!PUBLIC_ACTIONS[req.action] && (!user || user.status !== 'active')) throw err_('not_active', '관리자 승인 후 사용할 수 있습니다');
     var ctx = { email: auth.email, name: auth.name, user: user };
     return json_({ ok: true, data: fn(req.data || {}, ctx) });
@@ -91,8 +97,10 @@ function verifyToken_(token) {
   if (t.aud !== prop_('CLIENT_ID')) throw err_('auth_bad_client', '다른 앱의 로그인 정보입니다');
   if (String(t.email_verified) !== 'true') throw err_('auth_unverified', '확인되지 않은 계정입니다');
   // hd = 회사 Workspace 도메인. liveorals.com은 liveliveh.com 조직의 보조 도메인이라 hd가 다를 수 있어 둘 다 허용 목록에 있으면 통과
-  if (allowed.indexOf(domain) < 0 || allowed.indexOf(String(t.hd || '').toLowerCase()) < 0) throw err_('auth_domain', '회사 계정(' + allowed.join(', ') + ')으로만 로그인할 수 있습니다');
-  var out = { email: email, name: t.name || email };
+  var company = allowed.indexOf(domain) >= 0 && allowed.indexOf(String(t.hd || '').toLowerCase()) >= 0;
+  // 그 외 구글 계정은 게스트. Config guestMode=off 이면 막는다.
+  if (!company && String(Db.cfg('guestMode', 'auto')) === 'off') throw err_('auth_domain', '회사 계정(' + allowed.join(', ') + ')으로만 로그인할 수 있습니다');
+  var out = { email: email, name: t.name || email, guest: !company };
   var ttl = Math.max(60, Math.min(3000, Number(t.exp) - Math.floor(Date.now() / 1000) - 60));
   cache.put(key, JSON.stringify(out), ttl);
   return out;
@@ -198,6 +206,8 @@ var Db = (function () {
  * 결재 단계 상태: wait(대기) / pending(결재 차례) / approved(승인) / rejected(반려) / skipped(생략) / canceled(취소)
  * 한 단계(seq)에 여러 명: mode AND = 전원 승인, OR = 1명 승인
  * 재무 협조: 서식의 financeCoop=Y 이면 finance 역할 사용자를 잠금 단계로 자동 추가 (기안자가 뺄 수 없음, 전결로도 건너뛰지 않음)
+ * 게스트 공간: 회사 외 구글 계정(roles=guest)은 게스트끼리만 결재선·참조를 만들고, 회사 문서는 볼 수 없다.
+ *   게스트 문서는 재무 협조가 붙지 않고 번호는 GUEST-로 시작한다. 회사 사용자 목록에는 게스트가 보이지 않는다.
  */
 var Engine = (function () {
   var OPEN = { wait: 1, pending: 1 };
@@ -205,8 +215,19 @@ var Engine = (function () {
   // ---------- 공통 ----------
   function roles(u) { return String(u && u.roles || '').split(',').map(function (s) { return s.trim(); }).filter(String); }
   function has(u, r) { return roles(u).indexOf(r) >= 0; }
-  function activePeople() { var m = {}; Db.rows('Users').forEach(function (u) { if (u.status === 'active') m[u.email] = u; }); return m; }
-  function financeUsers() { return Db.rows('Users').filter(function (u) { return u.status === 'active' && has(u, 'finance'); }); }
+  function isGuest(u) { return has(u, 'guest'); }
+  /** 같은 공간(회사/게스트)의 사용 중인 사람만. c가 없으면 회사 공간 */
+  function activePeople(c) {
+    var g = !!(c && isGuest(c.user)), m = {};
+    Db.rows('Users').forEach(function (u) { if (u.status === 'active' && isGuest(u) === g) m[u.email] = u; });
+    return m;
+  }
+  function registerGuest(auth) {
+    var u = { email: auth.email, name: String(auth.name || auth.email).slice(0, 30), company: '게스트', team: '게스트', title: '', isLeader: '', roles: 'guest', status: 'active', createdAt: nowIso_(), updatedAt: nowIso_() };
+    Db.insert('Users', u);
+    return Db.one('Users', 'email', auth.email);
+  }
+  function financeUsers() { return Db.rows('Users').filter(function (u) { return u.status === 'active' && has(u, 'finance') && !isGuest(u); }); }
   function form(id) {
     var f = Db.one('Forms', 'formId', id);
     if (!f || !truthy_(f.active)) throw err_('no_form', '서식을 찾을 수 없습니다');
@@ -246,18 +267,19 @@ var Engine = (function () {
 
   // ---------- 첫 화면 데이터 ----------
   function boot(c) {
+    var guest = isGuest(c.user);
     var forms = Db.rows('Forms').filter(function (f) { return truthy_(f.active); })
       .sort(function (a, b) { return a.order - b.order; })
       .map(function (f) {
-        return { formId: f.formId, name: f.name, kind: f.kind, financeCoop: truthy_(f.financeCoop), attach: f.attach, amountField: f.amountField, guide: f.guide, fields: f.fields, defaultLine: f.defaultLine };
+        return { formId: f.formId, name: f.name, kind: f.kind, financeCoop: !guest && truthy_(f.financeCoop), attach: f.attach, amountField: f.amountField, guide: guest ? '' : f.guide, fields: f.fields, defaultLine: guest ? [] : f.defaultLine };
       });
-    var people = Db.rows('Users').filter(function (u) { return u.status === 'active'; })
-      .map(function (u) { return { email: u.email, name: u.name, company: u.company, team: u.team, title: u.title }; });
+    var pm = activePeople(c);
+    var people = Object.keys(pm).map(function (e) { var u = pm[e]; return { email: u.email, name: u.name, company: u.company, team: u.team, title: u.title }; });
     var lines = Db.rows('MyLines').filter(function (l) { return l.owner === c.email; })
       .sort(function (a, b) { return a.order - b.order; }).map(Db.strip);
     return {
       me: publicUser(c.user), forms: forms, people: people, lines: lines,
-      finance: financeUsers().map(function (u) { return u.email; }),
+      finance: guest ? [] : financeUsers().map(function (u) { return u.email; }), guest: guest,
       config: { appName: Db.cfg('appName', '라이브 전자결재'), financeLabel: Db.cfg('financeLabel', '협조'), financePosition: Db.cfg('financePosition', 'beforeLast') },
       counts: counts(c)
     };
@@ -347,8 +369,8 @@ var Engine = (function () {
   }
 
   // ---------- 작성 / 임시저장 ----------
-  function cleanLine(line) {
-    var people = activePeople();
+  function cleanLine(line, c) {
+    var people = activePeople(c);
     return (line || []).map(function (s) {
       var seen = {};
       return {
@@ -361,13 +383,13 @@ var Engine = (function () {
     var f = form(d.formId), data = d.data || {};
     var prev = d.docId ? doc(d.docId) : null;
     if (prev && (prev.author !== c.email || prev.status !== 'draft')) throw err_('forbidden', '임시저장 문서만 수정할 수 있습니다');
-    var people = activePeople();
+    var people = activePeople(c);
     var base = {
       formId: f.formId, formName: f.name, kind: f.kind, title: String(d.title || '').trim().slice(0, 200), data: data,
       files: Out.checkFiles(d.files || [], c, prev),
       cc: (d.cc || []).filter(function (e) { return people[e]; }),
       refs: (d.refs || []).slice(0, 10).map(function (r) { return { docId: r.docId, docNo: r.docNo, title: r.title }; }),
-      line: cleanLine(d.line), amount: f.amountField ? num(data[f.amountField]) : '',
+      line: cleanLine(d.line, c), amount: f.amountField ? num(data[f.amountField]) : '',
       category: String(data.category || ''), updatedAt: nowIso_()
     };
     if (prev) return Db.update('Docs', prev, base);
@@ -401,10 +423,10 @@ var Engine = (function () {
   }
 
   /** 결재선 → 단계 행. 재무 협조 잠금 단계 자동 추가 */
-  function buildSteps(d, f) {
-    var people = activePeople();
+  function buildSteps(d, f, c) {
+    var people = activePeople(c);
     var list = (d.line || []).map(function (s) { return { label: s.label, mode: s.mode, approvers: s.approvers, locked: false }; });
-    if (truthy_(f.financeCoop)) {
+    if (truthy_(f.financeCoop) && !isGuest(c.user)) {
       var fin = financeUsers().map(function (u) { return u.email; });
       if (!fin.length) throw err_('no_finance', '재무 담당자(finance 역할)가 아직 등록되지 않았습니다. 관리자에게 문의해 주세요');
       var fs = { label: Db.cfg('financeLabel', '협조'), mode: Db.cfg('financeMode', 'AND') === 'OR' ? 'OR' : 'AND', approvers: fin, locked: true };
@@ -423,9 +445,9 @@ var Engine = (function () {
     return out;
   }
 
-  function issueNo(d) {
+  function issueNo(d, c) {
     var day = Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyyMMdd');
-    var prefix = Db.cfg('docPrefix', '라브') + '-' + day + '-' + d.kind;
+    var prefix = (isGuest(c.user) ? 'GUEST' : Db.cfg('docPrefix', '라브')) + '-' + day + '-' + d.kind;
     var key = 'seq|' + prefix;
     var n = Number(Db.cfg(key, 0)) + 1;
     Db.setCfg(key, n, '문서번호 일련 (자동)');
@@ -435,10 +457,10 @@ var Engine = (function () {
   function submit(d, c) {
     var x = upsert(d, c), f = form(x.formId);
     validate(f, x);
-    if (!x.line.length && !truthy_(f.financeCoop)) throw err_('invalid', '결재선을 지정해 주세요');
-    Db.insertMany('Steps', buildSteps(x, f));
+    if (!x.line.length && (!truthy_(f.financeCoop) || isGuest(c.user))) throw err_('invalid', '결재선을 지정해 주세요');
+    Db.insertMany('Steps', buildSteps(x, f, c));
     var t = nowIso_();
-    Db.update('Docs', x, { status: 'progress', docNo: issueNo(x), submittedAt: t, updatedAt: t });
+    Db.update('Docs', x, { status: 'progress', docNo: issueNo(x, c), submittedAt: t, updatedAt: t });
     log(x.docId, c.email, '상신', x.docNo);
     advance(x);
     return getDoc(x.docId, c);
@@ -539,7 +561,7 @@ var Engine = (function () {
     var x = doc(d.docId);
     if (x.status !== 'progress') throw err_('closed', '진행중 문서만 가능합니다');
     if (x.author !== c.email && !has(c.user, 'admin')) throw err_('forbidden', '기안자나 관리자만 추가할 수 있습니다');
-    var p = activePeople()[d.email];
+    var p = activePeople(c)[d.email];
     if (!p) throw err_('invalid', '사용자를 찾을 수 없습니다');
     var st = steps(x.docId), cur = Number(x.curSeq);
     var max = st.reduce(function (m, r) { return Math.max(m, r.seq); }, 0);
@@ -569,10 +591,10 @@ var Engine = (function () {
 
   // ---------- 내 결재선 ----------
   function lineSave(d, c) {
-    var name = String(d.name || '').trim().slice(0, 40), st = cleanLine(d.steps);
+    var name = String(d.name || '').trim().slice(0, 40), st = cleanLine(d.steps, c);
     if (!name) throw err_('invalid', '결재선 이름을 입력해 주세요');
     if (!st.length) throw err_('invalid', '결재자를 1명 이상 넣어 주세요');
-    var people = activePeople();
+    var people = activePeople(c);
     var cc = (d.cc || []).filter(function (e) { return people[e]; });
     var patch = { name: name, formId: d.formId || '', steps: st, cc: cc, updatedAt: nowIso_() };
     if (d.lineId) {
@@ -637,7 +659,7 @@ var Engine = (function () {
   }
 
   return {
-    publicUser: publicUser, register: register, boot: boot, list: list, getDoc: getDoc, save: save, submit: submit, act: act,
+    publicUser: publicUser, register: register, registerGuest: registerGuest, isGuest: isGuest, boot: boot, list: list, getDoc: getDoc, save: save, submit: submit, act: act,
     bulkApprove: bulkApprove, withdraw: withdraw, addApprover: addApprover, comment: comment, remove: remove,
     lineSave: lineSave, lineDelete: lineDelete, adminUsers: adminUsers, adminUpdateUser: adminUpdateUser, daily: daily,
     _has: has
@@ -816,7 +838,8 @@ var SEED_CONFIG = [
   { key: 'financeMode', value: 'AND', note: '재무 협조: AND=재무 담당 전원, OR=1명' },
   { key: 'remindDays', value: 2, note: '결재 대기 N일째부터 매일 09:00 리마인드 메일 (0=끔)' },
   { key: 'autoApproveDays', value: 0, note: 'N일 지나면 자동 승인 (0=끔, 재무 협조는 제외)' },
-  { key: 'decideRules', value: '', note: '금액별 전결 기준 (추후 입력 예정)' }
+  { key: 'decideRules', value: '', note: '금액별 전결 기준 (추후 입력 예정)' },
+  { key: 'guestMode', value: 'auto', note: '회사 외 구글 계정: auto=게스트 공간으로 자동 입장, off=막음' }
 ];
 
 var SEED_TEAMS = [

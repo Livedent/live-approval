@@ -66,9 +66,9 @@
   function renderLogin(msg) {
     const name = CFG.APP_NAME || '라이브 전자결재';
     app.innerHTML = `<div class="center"><div class="card login"><div class="logo">LIVE</div><h1>${esc(name)}</h1>
-      <p class="sub">회사 구글 계정(@liveorals.com, @liveliveh.com)으로 로그인하세요</p>
+      <p class="sub">회사 구글 계정(@liveorals.com, @liveliveh.com)으로 로그인하세요.<br>그 외 구글 계정은 게스트 공간으로 들어갑니다.</p>
       ${DEMO ? demoWho() : '<div id="gbtn"></div>'}${msg ? `<p class="err">${esc(msg)}</p>` : ''}
-      ${DEMO ? (CFG.API_URL ? '<p><a href="./">회사 계정 로그인으로 돌아가기</a></p>' : '') : '<div class="sep"></div><p class="sub">회사 계정이 없는 게스트는 가짜 데이터로 둘러볼 수 있어요.</p><a class="btn wide" href="?demo=1">게스트로 둘러보기</a>'}</div></div>`;
+      ${DEMO ? (CFG.API_URL ? '<p><a href="./">회사 계정 로그인으로 돌아가기</a></p>' : '') : '<div class="sep"></div><p class="sub">로그인 없이 가짜 데이터로 둘러볼 수도 있어요.</p><a class="btn wide" href="?demo=1">로그인 없이 체험하기</a>'}</div></div>`;
     if (DEMO) return;
     loadScript('https://accounts.google.com/gsi/client').then(() => {
       google.accounts.id.initialize({ client_id: CFG.CLIENT_ID, callback: r => { setToken(r.credential); start(); }, auto_select: true, cancel_on_tap_outside: false });
@@ -122,7 +122,7 @@
       <header class="top"><button class="ic" data-a="menu" aria-label="메뉴">${icon('menu')}</button><b>${esc(b.config.appName)}</b>${DEMO ? '<span class="demo">체험</span>' : ''}<span class="grow"></span><button class="ic" data-a="focus-q" aria-label="검색">${icon('search')}</button></header>
       <div class="shell">
         <aside class="side" id="side">
-          <div class="brand"><span class="logo sm">LIVE</span>${esc(b.config.appName)}${DEMO ? '<span class="demo">체험</span>' : ''}</div>
+          <div class="brand"><span class="logo sm">LIVE</span>${esc(b.config.appName)}${DEMO ? '<span class="demo">체험</span>' : ''}${b.guest ? '<span class="demo">게스트</span>' : ''}</div>
           <button class="btn pri wide" data-a="new">${icon('plus')} 문서 작성</button>
           <nav id="boxes" style="margin-top:10px"></nav>
           <div class="sep"></div>
@@ -179,6 +179,7 @@
     $('#main').innerHTML = `<div class="tb"><h2>${esc(name)}<small id="cnt"></small></h2><span class="grow"></span>
         ${S.box === 'todo' ? '<button class="btn sm pri" data-a="bulk" id="bulkBtn" disabled>선택 승인</button>' : ''}
         <button class="btn sm" data-a="csv">${icon('down')} CSV</button></div>
+      ${S.boot.guest ? '<p class="hint">게스트 공간입니다. 회사 문서·직원은 보이지 않고, 결재선에는 게스트끼리만 넣을 수 있어요. 혼자 써 보려면 결재선에 본인을 넣으면 자동 승인돼요.</p>' : ''}
       <div class="tools"><div class="q">${icon('search')}<input id="q" type="search" placeholder="제목, 문서번호, 기안자 검색" value="${esc(S.q)}"></div>
         <select id="ff"><option value="">모든 서식</option>${S.boot.forms.map(f => `<option value="${f.formId}" ${S.formId === f.formId ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select></div>
       <div id="rows" class="rows${S.box === 'todo' ? ' ck' : ''}"><div class="empty"><div class="spin" style="margin:auto"></div></div></div>`;

@@ -17,20 +17,29 @@
   const day = s => String(s || '').slice(0, 10);
   const clone = o => JSON.parse(JSON.stringify(o));
   const ST = { draft: '임시저장', progress: '진행중', done: '완료', rejected: '반려', withdrawn: '회수' };
-  const SS = { wait: '대기', pending: '결재 차례', approved: '승인', rejected: '반려', skipped: '생략', canceled: '취소' };
+  const SS = { wait: '대기', pending: '결재 안 함', approved: '승인', rejected: '반려', skipped: '생략', canceled: '취소' };
   const BOXES = [['todo', '결재 대기'], ['progress', '진행중'], ['done', '완료'], ['rejected', '반려·회수'], ['cc', '참조'], ['draft', '임시저장']];
   const LABELS = ['승인', '합의', '협조', '확인'];
+  const TITLES = ['사원', '주임', '대리', '과장', '차장', '부장', '팀장', '부팀장', '실장', '소장', '반장', '대표', '원장'];
+  const ROLE_DEFS = [['admin', '최고관리자', '로그인 승인·인원·부서 관리'], ['ceo', '대표', '모든 문서 열람'], ['finance', '재무', '모든 문서 열람, 규칙 편집, 지결 재무 협조'], ['decide', '전결', '결재 차례에 전결 버튼'], ['viewAll', '전체 열람', '모든 문서 열람'], ['editor', '규칙 편집', '규칙·매뉴얼 수정']];
+  const VISS = { org: '사업장 전체', team: '우리 부서만', 'private': '비공개 (결재선·참조자만)' };
+  const dleft = iso => { const t = new Date(iso).getTime(); return isNaN(t) ? 0 : Math.max(0, Math.floor((Date.now() - t) / 86400000)); };
+  const man = n => { n = Number(n) || 0; return n >= 1e8 ? (n / 1e8).toFixed(1) + '억' : n >= 1e4 ? Math.round(n / 1e4).toLocaleString('ko-KR') + '만' : n.toLocaleString('ko-KR'); };
   const P = {
     check: 'M5 12l5 5L20 7', clock: 'M12 7v5l3 2M12 21a9 9 0 110-18 9 9 0 010 18z', done: 'M4 6h16M4 12h16M4 18h10', menu: 'M4 7h16M4 12h16M4 17h16',
     plus: 'M12 5v14M5 12h14', x: 'M6 6l12 12M18 6L6 18', search: 'M11 18a7 7 0 110-14 7 7 0 010 14zM20 20l-4-4', lock: 'M7 11V8a5 5 0 0110 0v3M6 11h12v9H6z',
     clip: 'M8 12l6-6a3 3 0 014 4l-8 8a5 5 0 01-7-7l7-7', down: 'M12 4v12M7 11l5 5 5-5M5 20h14', up: 'M12 19V7M7 12l5-5 5 5', dn: 'M12 5v12M7 12l5 5 5-5',
     inbox: 'M4 13l2-8h12l2 8M4 13v6h16v-6M4 13h5l1 2h4l1-2h5', file: 'M7 3h7l5 5v13H7zM14 3v5h5',
     book: 'M4 5a2 2 0 012-2h13v16H6a2 2 0 00-2 2zM4 5v16M8 7h7M8 11h7',
-    msg: 'M4 5h16v11H9l-5 4zM8 9h8M8 12h5'
+    msg: 'M4 5h16v11H9l-5 4zM8 9h8M8 12h5',
+    home: 'M4 11l8-7 8 7v9H4zM10 20v-6h4v6',
+    org: 'M12 4v4M5 20v-5h14v5M12 8v7M8 8h8M3 15h4v5H3zM17 15h4v5h-4zM10 15h4v5h-4z',
+    shield: 'M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z',
+    bell: 'M6 9a6 6 0 0112 0c0 6 2 7 2 7H4s2-1 2-7zM10 20h4'
   };
   const icon = (n, cls) => `<svg class="ico ${cls || ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${P[n]}"/></svg>`;
 
-  const S = { rq: { items: [], f: { tab: 'open', type: '', st: '', q: '' }, loaded: false, canManage: false }, req: null, token: sessionStorage.getItem(TKEY) || '', boot: null, box: 'todo', list: [], total: 0, sel: new Set(), q: '', formId: '', doc: null, cmp: null, view: '', refCands: null };
+  const S = { org: { tab: 'chart', f: { q: '', org: '', team: '', st: '' }, chart: null, users: [], ns: null }, shr: null, dash: null, fo: '', ft: '', rq: { items: [], f: { tab: 'open', type: '', st: '', q: '' }, loaded: false, canManage: false }, req: null, token: sessionStorage.getItem(TKEY) || '', boot: null, box: 'todo', list: [], total: 0, sel: new Set(), q: '', formId: '', doc: null, cmp: null, view: '', refCands: null };
   const isMe = r => S.boot && S.boot.me.roles.includes(r);
   // ---------- 규칙·매뉴얼 도구 ----------
   const DAY = 86400000;
@@ -86,7 +95,7 @@
   function renderLogin(msg) {
     const name = CFG.APP_NAME || '라이브 전자결재';
     app.innerHTML = `<div class="center"><div class="card login"><div class="logo">LIVE</div><h1>${esc(name)}</h1>
-      <p class="sub">회사 구글 계정(@liveorals.com, @liveliveh.com)으로 로그인하세요.<br>그 외 구글 계정은 게스트 공간으로 들어갑니다.</p>
+      <p class="sub">회사 구글 계정(@liveorals.com, @liveliveh.com) 또는 지메일로 로그인하세요.<br>처음 로그인하면 최고관리자 승인 후 사용할 수 있어요.</p>
       ${DEMO ? demoWho() : '<div id="gbtn"></div>'}${msg ? `<p class="err">${esc(msg)}</p>` : ''}
       ${DEMO ? (CFG.API_URL ? '<p><a href="./">회사 계정 로그인으로 돌아가기</a></p>' : '') : '<div class="sep"></div><p class="sub">로그인 없이 가짜 데이터로 둘러볼 수도 있어요.</p><a class="btn wide" href="?demo=1">로그인 없이 체험하기</a>'}</div></div>`;
     if (DEMO) return;
@@ -103,23 +112,25 @@
   }
 
   async function renderRegister(me) {
-    const teams = await run(() => api('teams')) || [];
+    const tm = await run(() => api('teams')) || { orgs: [], teams: [] };
     app.innerHTML = `<div class="center"><form class="card" id="regf"><h3>처음 오셨네요</h3><p class="sub">${esc(me.email)}</p>
       <label class="fl req"><span>이름</span><input name="name" required value="${esc(me.name)}"></label>
-      <label class="fl req"><span>소속</span><select name="ct">${teams.map(t => `<option value="${esc(t.company + '|' + t.team)}">${esc(t.company + ' · ' + t.team)}</option>`).join('')}</select></label>
-      <label class="fl"><span>직급</span><input name="title" list="titles" placeholder="예: 대리"></label>
-      <datalist id="titles">${['사원', '주임', '대리', '과장', '차장', '부장', '팀장', '부팀장', '실장', '소장', '반장', '원장'].map(t => `<option>${t}</option>`).join('')}</datalist>
-      <button class="btn pri wide">가입 요청</button><p class="sub">관리자가 승인하면 메일로 알려 드립니다.</p></form></div>`;
+      <label class="fl req"><span>사업장</span><select name="org" id="reg-org">${tm.orgs.map(o => `<option value="${esc(o.orgId)}">${esc(o.name)} · ${esc(o.fullName)}</option>`).join('')}</select></label>
+      <label class="fl req"><span>부서</span><select name="team" id="reg-team"></select></label>
+      <label class="fl"><span>직급</span><select name="title">${['', ...TITLES].map(t => `<option value="${t}">${t || '선택'}</option>`).join('')}</select></label>
+      <button class="btn pri wide">가입 요청</button><p class="sub">최고관리자가 승인하면 메일로 알려 드립니다.</p></form></div>`;
+    const fill = () => { $('#reg-team').innerHTML = tm.teams.filter(t => t.orgId === $('#reg-org').value).map(t => `<option value="${esc(t.teamId)}">${esc(t.name)}</option>`).join(''); };
+    $('#reg-org').onchange = fill; fill();
     $('#regf').onsubmit = async e => {
       e.preventDefault();
-      const f = Object.fromEntries(new FormData(e.target)), ct = f.ct.split('|');
-      const u = await run(() => api('register', { name: f.name, company: ct[0], team: ct[1], title: f.title }), $('#regf button'));
+      const fd = Object.fromEntries(new FormData(e.target));
+      const u = await run(() => api('register', { name: fd.name, teamId: fd.team, title: fd.title }), $('#regf button'));
       if (u) renderPending(u);
     };
   }
   function renderPending(u) {
     app.innerHTML = `<div class="center"><div class="card login"><div class="logo">LIVE</div><h1>승인 대기 중</h1>
-      <p class="sub">${esc(u.name)}님, 관리자 승인 후 사용할 수 있습니다.</p><button class="btn" data-a="reload">다시 확인</button>
+      <p class="sub">${esc(u.name)}님, 최고관리자 승인 후 사용할 수 있습니다.<br>승인되면 메일로 알려 드려요.</p><button class="btn" data-a="reload">다시 확인</button>
       <p><button class="link" data-a="logout">다른 계정으로 로그인</button></p></div></div>`;
   }
 
@@ -144,12 +155,14 @@
         <aside class="side" id="side">
           <div class="brand"><span class="logo sm">LIVE</span>${esc(b.config.appName)}${DEMO ? '<span class="demo">체험</span>' : ''}${b.guest ? '<span class="demo">게스트</span>' : ''}</div>
           <button class="btn pri wide" data-a="new">${icon('plus')} 문서 작성</button>
+          <nav class="mainnav"><a href="#/dashboard" data-v="dashboard">${icon('home')}대시보드</a></nav>
           <a class="rulebtn" href="#/rules" data-v="rules">${icon('book')}<span>규칙·매뉴얼<small>지결 작성 기준, 바뀐 규칙</small></span>${(() => { const n = G().list.filter(g => isNew(g.updatedAt)).length; return n ? `<em>NEW ${n}</em>` : ''; })()}</a>
           <a class="reqbtn" href="#/requests" data-v="requests">${icon('msg')}<span>개선 요청<small>불편·수정 요청을 올려 주세요</small></span>${(b.requests && b.requests.open) ? `<em>${b.requests.open}</em>` : ''}</a>
           <nav id="boxes" style="margin-top:6px"></nav>
           <div class="sep"></div>
-          <nav>${isMe('admin') || isMe('finance') ? `<a href="#/box/all" data-box="all">${icon('inbox')}전체 문서</a>` : ''}
-            <a href="#/lines" data-v="lines">${icon('check')}내 결재선</a>${isMe('admin') ? `<a href="#/admin" data-v="admin">${icon('file')}사용자 관리</a>` : ''}</nav>
+          <nav><a href="#/box/all" data-box="all">${icon('inbox')}전체 문서<small class="nb">공유받은 문서 포함</small></a>
+            <a href="#/lines" data-v="lines">${icon('check')}내 결재선</a>
+            ${b.guest ? '' : `<a href="#/org" data-v="org">${icon('org')}조직·인원${b.adminPending ? `<em>${b.adminPending}</em>` : ''}</a>`}</nav>
           <div class="me"><b>${esc(b.me.name)}</b><span>${esc(b.me.company)} · ${esc(b.me.team)} ${esc(b.me.title)}</span><span><button class="link" data-a="logout">로그아웃</button></span></div>
         </aside>
         <main class="main" id="main"></main>
@@ -157,10 +170,10 @@
       </div>
       <section class="sheet" id="sheet"></section>
       <nav class="tabbar">
+        <a href="#/dashboard" data-v="dashboard">${icon('home')}홈</a>
         <a href="#/box/todo" data-tab="todo">${icon('check')}결재대기<em id="tb-todo"></em></a>
-        <a href="#/box/progress" data-tab="progress">${icon('clock')}진행중</a>
         <button data-a="new" class="fab" aria-label="문서 작성"><span>${icon('plus')}</span></button>
-        <a href="#/rules" data-v="rules">${icon('book')}규칙<em>${G().list.some(g => isNew(g.updatedAt, 7)) ? 'N' : ''}</em></a>
+        <a href="#/box/progress" data-tab="progress">${icon('clock')}진행중</a>
         <button data-a="menu">${icon('menu')}더보기</button>
       </nav>
       <div class="scrim" data-a="scrim"></div>`;
@@ -185,7 +198,9 @@
     const h = location.hash.replace(/^#\/?/, '').split('/');
     closeDrawer();
     if (h[0] === 'doc' && h[1]) { if (S.view !== 'list') loadList(); return openDoc(h[1]); }
-    if (h[0] === 'admin') return renderAdmin();
+    if (h[0] === '' || h[0] === 'dashboard') return renderDashboard();
+    if (h[0] === 'org') return renderOrg(h[1]);
+    if (h[0] === 'admin') { location.replace('#/org/people'); return; }
     if (h[0] === 'rules') return renderRules(h[1]);
     if (h[0] === 'requests') return renderRequests();
     if (h[0] === 'req' && h[1]) { if (S.view === 'requests' && S.rq.loaded) return openReq(h[1]); return renderRequests(h[1]); }
@@ -210,15 +225,18 @@
         <button class="btn sm" data-a="csv">${icon('down')} CSV</button></div>
       ${S.boot.guest ? '<p class="hint">게스트 공간입니다. 회사 문서·직원은 보이지 않고, 결재선에는 게스트끼리만 넣을 수 있어요. 혼자 써 보려면 결재선에 본인을 넣으면 자동 승인돼요.</p>' : ''}
       <div class="tools"><div class="q">${icon('search')}<input id="q" type="search" placeholder="제목, 문서번호, 기안자 검색" value="${esc(S.q)}"></div>
-        <select id="ff"><option value="">모든 서식</option>${S.boot.forms.map(f => `<option value="${f.formId}" ${S.formId === f.formId ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select></div>
+        <select id="ff"><option value="">모든 서식</option>${S.boot.forms.map(f => `<option value="${f.formId}" ${S.formId === f.formId ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select>
+        ${(S.boot.orgs || []).length ? `<select id="fo"><option value="">모든 사업장</option>${S.boot.orgs.map(o => `<option value="${o.orgId}" ${S.fo === o.orgId ? 'selected' : ''}>${esc(o.name)}</option>`).join('')}</select>
+        <select id="ft"><option value="">모든 부서</option>${S.boot.teams.filter(t => !S.fo || t.orgId === S.fo).map(t => `<option value="${t.teamId}" ${S.ft === t.teamId ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>` : ''}</div>
       <div id="rows" class="rows${S.box === 'todo' ? ' ck' : ''}"><div class="empty"><div class="spin" style="margin:auto"></div></div></div>`;
     let t;
     $('#q').oninput = e => { clearTimeout(t); t = setTimeout(() => { S.q = e.target.value.trim(); fetchList(); }, 300); };
     $('#ff').onchange = e => { S.formId = e.target.value; fetchList(); };
+    if ($('#fo')) { $('#fo').onchange = e => { S.fo = e.target.value; S.ft = ''; loadList(); }; $('#ft').onchange = e => { S.ft = e.target.value; fetchList(); }; }
     await fetchList();
   }
   async function fetchList() {
-    const r = await run(() => api('list', { box: S.box, q: S.q, formId: S.formId, limit: 300 }));
+    const r = await run(() => api('list', { box: S.box, q: S.q, formId: S.formId, orgId: S.fo, teamId: S.ft, limit: 300 }));
     if (!r) return;
     S.list = r.items; S.total = r.total; S.sel.clear(); S.listed = true;
     S.boot.counts = r.counts; renderBoxes(); renderRows();
@@ -232,13 +250,13 @@
     updateBulk();
   }
   function rowHtml(x, ck) {
-    const line = x.line.map(s => `<span class="dot s-${s.s}${s.k ? ' lk' : ''}" title="${esc(s.l + ' · ' + (SS[s.s] || ''))}">${esc(s.n)}</span>`).join('<i class="arr">›</i>');
+    const line = x.line.map(s => `<span class="dot s-${s.s}${s.k ? ' lk' : ''}" title="${esc(s.l + ' · ' + (SS[s.s] || ''))}">${esc(s.n)}${s.s === 'pending' ? '<i class="nd">결재 안 함</i>' : ''}</span>`).join('<i class="arr">›</i>');
     const on = S.doc && S.doc.doc.docId === x.docId ? ' on' : '';
     return `<div class="row${on}" data-doc="${esc(x.docId)}">
       ${ck ? `<label class="ck" data-stop><input type="checkbox" data-sel="${esc(x.docId)}" ${S.sel.has(x.docId) ? 'checked' : ''} aria-label="선택"></label>` : ''}
       <div class="c-form"><span class="chip k-${esc(x.kind)}">${esc(x.formName)}</span><small>${esc(x.docNo || '번호 없음')}</small></div>
       <div class="c-title"><b>${esc(x.title || '(제목 없음)')}</b>${x.category ? `<small>${esc(x.category)}</small>` : ''}</div>
-      <div class="c-who">${esc(x.authorName)}<small>${esc(x.team)}</small></div>
+      <div class="c-who">${esc(x.authorName)}<small>${esc(x.org ? x.org + ' · ' : '')}${esc(x.team)}</small></div>
       <div class="c-amt">${won(x.amount)}</div>
       <div class="c-line">${line}</div>
       <div class="c-st"><span class="badge b-${x.status}">${ST[x.status] || x.status}</span><small>${day(x.submittedAt || x.createdAt)}</small></div></div>`;
@@ -281,7 +299,7 @@
     const g = S.doc, d = g.doc, c = g.can, f = g.form;
     const line = groupSteps(g.steps).map(rows => `<div class="stp${rows.some(r => r.status === 'pending') ? ' now' : ''}">
         <div class="sl">${esc(rows[0].label)}${rows[0].locked === 'Y' ? icon('lock') : ''}${rows.length > 1 ? `<span>· ${rows[0].mode === 'OR' ? '1명' : '전원'}</span>` : ''}</div>
-        ${rows.map(r => `<div class="sp s-${r.status}"><b>${esc(r.approverName)}</b><small>${SS[r.status] || r.status}${r.actedAt ? ' · ' + day(r.actedAt) : ''}</small>${r.comment ? `<q>${esc(r.comment)}</q>` : ''}</div>`).join('')}</div>`).join('');
+        ${rows.map(r => `<div class="sp s-${r.status}"><b>${esc(r.approverName)}</b><small>${r.status === 'pending' ? '결재 안 함 · ' + (dleft(r.pendingAt) > 0 ? dleft(r.pendingAt) + '일째' : '오늘부터') : (SS[r.status] || r.status)}${r.actedAt ? ' · ' + day(r.actedAt) : ''}</small>${r.comment ? `<q>${esc(r.comment)}</q>` : ''}</div>`).join('')}</div>`).join('');
     const fields = (f.fields || []).filter(fd => visible(fd, d.data || {})).map(fd => `<div class="fv"><dt>${esc(fd.label)}</dt><dd>${fieldView(fd, (d.data || {})[fd.key])}</dd></div>`).join('');
     const files = (d.files || []).map(x => `<div class="file">${icon('clip')}<span>${esc(x.name)}</span><button class="btn sm" data-a="dl" data-f="${esc(x.fileId)}">받기</button></div>`).join('');
     const acts = [];
@@ -298,6 +316,7 @@
       <div class="pb">
         <h2>${esc(d.title || '(제목 없음)')}</h2>
         <div class="meta">${esc(d.authorName)} · ${esc(d.team)} · ${day(d.submittedAt || d.createdAt)}${d.amount !== '' && d.amount != null ? ' · <b>' + won(d.amount) + '</b>' : ''}</div>
+        ${g.share ? `<div class="shr"><span class="chip">${icon('shield')} ${esc(g.share.org || '')} · ${esc(g.share.visLabel)}</span>${g.share.with.map(w => `<span class="chip">${esc(w.kind)}: ${esc(w.name)}</span>`).join('')}${c.share ? '<button class="btn sm" data-a="share-edit">공유 설정</button>' : ''}</div>` : ''}
         ${line ? `<div class="line">${line}</div>` : ''}
         <dl class="fields">${fields}</dl>
         ${files ? `<h4>첨부 ${d.files.length}</h4><div class="files">${files}</div>` : ''}
@@ -322,11 +341,13 @@
       d.onclick = null;
       d.innerHTML = `<form method="dialog" class="dlg"><h3>${esc(title)}</h3>${o.text ? `<p class="sub">${esc(o.text)}</p>` : ''}
         ${o.input === false ? '' : `<textarea rows="3" placeholder="${esc(o.placeholder || '')}">${esc(o.value || '')}</textarea>`}
+        ${o.check ? `<label class="ckl"><input type="checkbox" id="ask-ck"> ${esc(o.check)}</label>` : ''}
         <div class="row-btn"><button value="" class="btn">취소</button><button value="ok" class="btn ${o.bad ? 'bad' : 'pri'}">${esc(o.ok || '확인')}</button></div></form>`;
       d.onclose = () => {
         if (d.returnValue !== 'ok') return res(null);
         const v = o.input === false ? '' : $('textarea', d).value.trim();
         if (o.required && !v) { toast('내용을 입력해 주세요', true); return res(null); }
+        ask.checked = !!($('#ask-ck', d) && $('#ask-ck', d).checked);
         res(v);
       };
       d.returnValue = '';
@@ -375,7 +396,7 @@
     if (!f) return toast('서식을 찾을 수 없습니다', true);
     const saved = S.boot.lines.find(l => l.formId === formId);
     const defs = {}; (f.fields || []).forEach(fd => { if (fd.def != null) defs[fd.key] = fd.def; });
-    S.cmp = from || { docId: '', formId, title: '', data: defs, files: [], cc: [], line: clone(saved ? saved.steps : (f.defaultLine || [])) };
+    S.cmp = from || { docId: '', formId, title: '', data: defs, files: [], cc: [], visibility: '', shareWith: [], line: clone(saved ? saved.steps : (f.defaultLine || [])) };
     S.cmp.other = {};
     if (!from && saved) S.cmp.cc = clone(saved.cc || []);
     renderCompose();
@@ -391,10 +412,11 @@
           <div style="display:flex;gap:8px;margin-top:8px"><label class="btn sm">${icon('clip')} 파일 추가<input type="file" multiple hidden id="c-file"></label>
           <label class="btn sm">사진 촬영<input type="file" accept="image/*" capture="environment" hidden id="c-cam"></label></div></section>
         <section class="blk"><h4>결재선</h4>
-          <div class="lr"><select id="c-lines"><option value="">내 결재선 불러오기</option>${S.boot.lines.map(l => `<option value="${esc(l.lineId)}">${esc(l.name)}</option>`).join('')}${(f.defaultLine || []).length ? '<option value="_default">서식 기본 결재선</option>' : ''}</select>
+          <div class="lr"><select id="c-lines"><option value="">내 결재선 불러오기</option>${S.boot.lines.map(l => `<option value="${esc(l.lineId)}">${esc(l.name)}${l.shared ? ' · 공용' + (l.mine ? '' : ' (' + esc(l.ownerName) + ')') : ''}</option>`).join('')}${(f.defaultLine || []).length ? '<option value="_default">서식 기본 결재선</option>' : ''}</select>
             <button class="btn sm" data-a="line-save">이 결재선 저장</button></div>
           <div id="c-line"></div></section>
         <section class="blk"><h4>참조자</h4><div class="chips" id="c-cc"></div></section>
+        <section class="blk"><h4>공개 범위·공유</h4><div class="chips" id="c-share"></div></section>
       </div>
       <div class="pa"><button class="btn" data-a="c-save">임시저장</button><button class="btn pri" data-a="c-submit">상신</button></div>`);
     $('#c-title').oninput = e => { c.title = e.target.value; };
@@ -406,7 +428,7 @@
     };
     const onFiles = e => { addFiles(Array.from(e.target.files)); e.target.value = ''; };
     $('#c-file').onchange = onFiles; $('#c-cam').onchange = onFiles;
-    drawFields(); drawFiles(); drawLine(); drawCc();
+    drawFields(); drawFiles(); drawLine(); drawCc(); drawCmpShare();
   }
   function drawFields() {
     const c = S.cmp, f = formOf(c.formId), box = $('#c-fields');
@@ -534,7 +556,7 @@
       if (fd.type === 'table' && Array.isArray(data[fd.key])) data[fd.key] = data[fd.key].filter(r => Object.values(r).some(v => String(v || '').trim()));
     });
     const ref = (f.fields || []).find(fd => fd.type === 'docref');
-    return { docId: c.docId, formId: c.formId, title: c.title.trim(), data, files: c.files.filter(x => x.fileId), cc: c.cc, line: c.line, refs: ref ? (data[ref.key] || []) : [] };
+    return { docId: c.docId, formId: c.formId, title: c.title.trim(), data, files: c.files.filter(x => x.fileId), cc: c.cc, line: c.line, refs: ref ? (data[ref.key] || []) : [], visibility: c.visibility || '', shareWith: c.shareWith || [] };
   }
   async function pickRefDoc(key) {
     if (!S.refCands) { const r = await run(() => api('list', { box: 'done', limit: 200 })); S.refCands = r ? r.items : []; }
@@ -684,25 +706,189 @@
       <div class="pa"><button class="btn" data-a="close-sheet">취소</button><button class="btn pri" data-a="g-save" data-g="${esc(x.guideId)}">저장</button></div>`);
   }
 
-  async function renderAdmin() {
-    S.view = 'admin'; markNav(); closePanel();
-    $('#main').innerHTML = '<div class="empty"><div class="spin" style="margin:auto"></div></div>';
-    const users = await run(() => api('adminUsers'));
-    const teams = await run(() => api('teams'));
-    if (!users || !teams) return;
-    const rank = { pending: 0, active: 1, left: 2 };
-    users.sort((a, b) => (rank[a.status] - rank[b.status]) || String(a.company + a.team).localeCompare(b.company + b.team));
-    const roles = r => String(r || '').split(',');
-    $('#main').innerHTML = `<div class="tb"><h2>사용자 관리<small> 승인대기 ${users.filter(u => u.status === 'pending').length}명</small></h2></div>
-      <p class="hint">재무 = 지출결의서 협조에 자동으로 붙는 사람. 전결 = 결재 차례에 전결 버튼이 보이는 사람. 서식·팀·설정(재무 위치, 리마인드 일수)은 DB 시트의 Forms·Teams·Config 탭에서 고칩니다.</p>
-      <div class="ulist">${users.map(u => `<div class="urow ${esc(u.status)}" data-u="${esc(u.email)}">
-        <div><b>${esc(u.name)}</b><small>${esc(u.email)}</small></div>
-        <select data-f="ct">${teams.map(t => `<option value="${esc(t.company + '|' + t.team)}" ${t.company === u.company && t.team === u.team ? 'selected' : ''}>${esc(t.company + ' · ' + t.team)}</option>`).join('')}</select>
-        <input data-f="title" value="${esc(u.title)}" placeholder="직급">
-        <div class="roles">${[['admin', '관리자'], ['finance', '재무'], ['decide', '전결']].map(([r, l]) => `<label><input type="checkbox" data-r="${r}" ${roles(u.roles).includes(r) ? 'checked' : ''}>${l}</label>`).join('')}</div>
-        <select data-f="status">${[['pending', '승인대기'], ['active', '사용'], ['left', '퇴사']].map(([v, l]) => `<option value="${v}" ${u.status === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
-        <button class="btn sm pri" data-a="u-save">저장</button></div>`).join('')}</div>`;
+  // ---------- 공개 범위·공유 ----------
+  const keyName = k => {
+    const t = k.slice(0, 1), v = k.slice(2);
+    if (t === 'u') return person(v).name;
+    if (t === 't') { const x = (S.boot.teams || []).find(y => y.teamId === v); return x ? x.name : v; }
+    const o = (S.boot.orgs || []).find(y => y.orgId === v); return o ? o.name + ' 전체' : v;
+  };
+  const keyKind = k => ({ u: '사람', t: '부서', o: '사업장' }[k.slice(0, 1)]);
+  const defVisLabel = () => VISS[S.boot.defaultVis] || '';
+  function shareChips(list) { return list.length ? list.map(k => `<span class="pchip">${esc(keyKind(k))} · ${esc(keyName(k))}<button type="button" data-sx="${esc(k)}">${icon('x')}</button></span>`).join('') : '<small>추가로 공유한 대상이 없습니다</small>'; }
+  function shareDialog(cur) {
+    return new Promise(res => {
+      const d = $('#dlg'), st = { v: cur.visibility || '', w: (cur.shareWith || []).slice() };
+      d.onclick = null;
+      d.innerHTML = `<div class="dlg"><h3>공개 범위·공유</h3>
+        <label class="fl"><span>누가 볼 수 있나요</span><select id="sv"><option value="">기본 (${esc(defVisLabel())})</option>${Object.keys(VISS).map(k => `<option value="${k}">${esc(VISS[k])}</option>`).join('')}</select></label>
+        <p class="sub" style="margin:4px 0 0">결재선·참조자, 대표·재무·최고관리자는 항상 볼 수 있어요.</p>
+        <h4>추가로 공유할 대상</h4><div class="chips" id="sc"></div>
+        <input id="sq" placeholder="사업장, 부서, 사람 이름으로 찾기" autocomplete="off" style="margin-top:8px"><div id="sl" class="plist" style="max-height:30vh"></div>
+        <div class="row-btn"><button class="btn" data-x="1">취소</button><button class="btn pri" data-ok="1">적용</button></div></div>`;
+      $('#sv', d).value = st.v;
+      const draw = () => {
+        $('#sc', d).innerHTML = shareChips(st.w);
+        const q = $('#sq', d).value.trim();
+        const items = [];
+        (S.boot.orgs || []).forEach(o => items.push(['o:' + o.orgId, o.name + ' 전체', '사업장']));
+        (S.boot.teams || []).forEach(t => items.push(['t:' + t.teamId, t.name, (S.boot.orgs.find(o => o.orgId === t.orgId) || {}).name || '']));
+        S.boot.people.forEach(p => items.push(['u:' + p.email, p.name, (p.company || '') + ' · ' + (p.team || '') + ' ' + (p.title || '')]));
+        const list = items.filter(x => !st.w.includes(x[0]) && (!q || (x[1] + x[2]).includes(q))).slice(0, 40);
+        $('#sl', d).innerHTML = list.map(x => `<button type="button" class="pi" data-sa="${esc(x[0])}"><b>${esc(x[1])}</b><span>${esc(x[2])}</span></button>`).join('') || '<div class="empty">찾는 대상이 없습니다</div>';
+      };
+      draw();
+      $('#sq', d).oninput = draw;
+      let done = false;
+      d.onclick = e => {
+        const x = e.target.closest('[data-sx]'), ad = e.target.closest('[data-sa]');
+        if (x) { st.w = st.w.filter(k => k !== x.dataset.sx); draw(); }
+        else if (ad) { st.w.push(ad.dataset.sa); draw(); }
+        else if (e.target.closest('[data-ok]')) { done = true; d.close(); res({ visibility: $('#sv', d).value, shareWith: st.w }); }
+        else if (e.target.closest('[data-x]')) d.close();
+      };
+      d.onclose = () => { if (!done) res(null); };
+      d.showModal();
+    });
   }
+  function drawCmpShare() {
+    const el = $('#c-share'); if (!el) return;
+    const c = S.cmp;
+    el.innerHTML = `<span class="chip">${icon('shield')} ${esc(c.visibility ? VISS[c.visibility] : '기본 · ' + defVisLabel())}</span>${(c.shareWith || []).map(k => `<span class="chip">${esc(keyKind(k))} · ${esc(keyName(k))}</span>`).join('')}<button type="button" class="btn sm" data-a="c-share">바꾸기</button>`;
+  }
+  function formDialog(title, html, ok) {
+    return new Promise(res => {
+      const d = $('#dlg'); d.onclick = null;
+      d.innerHTML = `<form method="dialog" class="dlg"><h3>${esc(title)}</h3>${html}<div class="row-btn"><button value="" class="btn">취소</button><button value="ok" class="btn pri">${esc(ok || '저장')}</button></div></form>`;
+      d.onclose = () => res(d.returnValue === 'ok' ? Object.fromEntries(new FormData($('form', d))) : null);
+      d.returnValue = ''; d.showModal();
+    });
+  }
+  const teamOpts = (sel, only) => (S.boot.orgs || []).map(o => `<optgroup label="${esc(o.name)}">${S.boot.teams.filter(t => t.orgId === o.orgId && (!only || only === t.orgId)).map(t => `<option value="${esc(t.teamId)}" ${t.teamId === sel ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</optgroup>`).join('');
+
+  // ---------- 대시보드 ----------
+  const bar = (v, max, cls) => `<span class="dh-bar"><i class="${cls || ''}" style="width:${max ? Math.max(3, Math.round(v / max * 100)) : 0}%"></i></span>`;
+  const nd = n => n >= 7 ? 'bad' : n >= 3 ? 'warn' : '';
+  const dn = n => n > 0 ? n + '일째' : '오늘부터';
+  async function renderDashboard() {
+    S.view = 'dashboard'; markNav(); closePanel();
+    $('#main').innerHTML = '<div class="empty"><div class="spin" style="margin:auto"></div></div>';
+    const d = await run(() => api('dashboard'));
+    if (!d) return;
+    S.dash = d;
+    const m = d.me, mx = Math.max(1, ...d.months.map(x => x.done)), px = Math.max(1, ...d.people.map(p => p.pending)), tx = Math.max(1, ...d.types.map(t => t.amount));
+    const docRow = x => `<a class="dh-row" href="#/doc/${esc(x.docId)}"><div><b>${esc(x.title || '(제목 없음)')}</b><small>${esc(x.formName)} · ${esc(x.authorName)}${x.amount ? ' · ' + won(x.amount) : ''}</small></div><span class="dh-days ${nd(x.days)}">결재 안 함 · ${dn(x.days)}</span></a>`;
+    const who = p => `<em class="${nd(p.days)}">${esc(p.name)} ${dn(p.days)}</em>`;
+    $('#main').innerHTML = `<div class="tb"><h2>대시보드<small>${esc(S.boot.me.name)}님 · ${d.scope === 'all' ? '전체 문서' : '볼 수 있는 문서'} ${d.total}건 기준</small></h2></div>
+      <div class="dh-kpi">
+        <a href="#/box/todo" class="dh-k ${m.todo ? 'hot' : ''}"><small>내가 결재할 것</small><b>${m.todo}<i>건</i></b><span>${m.todo ? '가장 오래된 것 ' + m.oldest + '일째 결재 안 함' : '밀린 결재가 없어요'}</span></a>
+        <a href="#/box/progress" class="dh-k"><small>내가 올려서 진행 중</small><b>${m.progress}<i>건</i></b><span>누가 결재 안 했는지 아래에서 확인</span></a>
+        <a href="#/box/rejected" class="dh-k ${m.rejected ? 'warn' : ''}"><small>반려·회수 (30일)</small><b>${m.rejected}<i>건</i></b><span>다시 올릴 문서</span></a>
+        <a href="#/box/done" class="dh-k"><small>이번 달 완료</small><b>${m.doneMonth}<i>건</i></b><span>내가 올린 문서</span></a>
+        <a href="#/box/draft" class="dh-k"><small>임시저장</small><b>${m.drafts}<i>건</i></b><span>이어서 작성</span></a>
+      </div>
+      <div class="dh-grid">
+        <section class="dh-card"><h3>지금 결재할 문서 <a href="#/box/todo">전체 보기 ›</a></h3>${d.todo.length ? d.todo.map(docRow).join('') : '<div class="empty sm">결재할 문서가 없습니다</div>'}</section>
+        <section class="dh-card"><h3>내가 올린 문서, 누가 결재 안 했나</h3>${d.myDocs.length ? d.myDocs.map(x => `<a class="dh-row" href="#/doc/${esc(x.docId)}"><div><b>${esc(x.title)}</b><small>${esc(x.docNo)}</small></div><span class="dh-who">${x.status === 'rejected' ? '<em class="bad">반려됨</em>' : x.pending.map(who).join('')}</span></a>`).join('') : '<div class="empty sm">진행 중인 내 문서가 없습니다</div>'}</section>
+        <section class="dh-card wide"><h3>결재가 밀린 문서 <small>${d.waitingTotal}건 진행 중 · 오래된 순</small></h3>${d.waiting.length ? d.waiting.map(x => `<a class="dh-row" href="#/doc/${esc(x.docId)}"><div><b>${esc(x.title || '(제목 없음)')}</b><small>${esc(x.docNo)} · ${esc(x.authorName)} · ${esc(x.formName)}</small></div><span class="dh-who">${x.pending.map(who).join('')}</span></a>`).join('') : '<div class="empty sm">진행 중인 문서가 없습니다</div>'}</section>
+        <section class="dh-card"><h3>결재 안 한 사람 <small>미결 건수와 가장 오래된 일수</small></h3>${d.people.length ? d.people.map(p => `<div class="dh-line"><b>${esc(p.name)}</b>${bar(p.pending, px, nd(p.maxDays))}<span>${p.pending}건 · 최대 ${p.maxDays}일</span></div>`).join('') : '<div class="empty sm">미결이 없습니다</div>'}</section>
+        <section class="dh-card"><h3>사업장별</h3><div class="dh-orgs">${d.orgs.map(o => `<div><b>${esc(o.name)}</b><small>진행 ${o.progress} · 완료 ${o.done} · 반려 ${o.rejected}</small><span>이번 달 완료 금액 ${man(o.amountMonth)}원</span></div>`).join('') || '<div class="empty sm">자료 없음</div>'}</div>
+          <h4>부서별</h4>${d.teams.map(t => `<div class="dh-line"><b>${esc(t.name)}<small>${esc(t.org)}</small></b><span>진행 ${t.progress} · 완료 ${t.done}${t.rejected ? ' · 반려 ' + t.rejected : ''}</span></div>`).join('')}</section>
+        <section class="dh-card"><h3>월별 완료 건수</h3>${d.months.map(x => `<div class="dh-line"><b>${esc(x.ym.slice(2).replace('-', '.'))}</b>${bar(x.done, mx)}<span>${x.done}건 · ${man(x.amount)}원</span></div>`).join('')}</section>
+        <section class="dh-card"><h3>이번 달 유형별 금액</h3>${d.types.length ? d.types.map(t => `<div class="dh-line"><b>${esc(t.type)}</b>${bar(t.amount, tx, 'ok')}<span>${t.n}건 · ${man(t.amount)}원</span></div>`).join('') : '<div class="empty sm">이번 달 완료 문서가 없습니다</div>'}</section>
+      </div>`;
+  }
+
+  // ---------- 조직·인원 ----------
+  const ORG_TABS = [['chart', '조직도'], ['people', '인원 관리', 1], ['settings', '부서·공유 설정', 1], ['notify', '알림']];
+  async function renderOrg(tab) {
+    const adm = isMe('admin');
+    tab = ORG_TABS.some(t => t[0] === tab && (!t[2] || adm)) ? tab : 'chart';
+    S.view = 'org'; S.org.tab = tab; markNav(); closePanel();
+    $('#main').innerHTML = '<div class="empty"><div class="spin" style="margin:auto"></div></div>';
+    const ch = await run(() => api('orgChart'));
+    if (!ch) return;
+    S.org.chart = ch;
+    if (adm && tab === 'people') { const u = await run(() => api('adminUsers')); if (!u) return; S.org.users = u; }
+    S.org.ns = null;
+    if (adm && tab === 'notify') S.org.ns = await run(() => api('notifyStatus'));
+    const pend = ch.pending || 0;
+    $('#main').innerHTML = `<div class="tb"><h2>조직·인원<small>${adm && pend ? ' 승인 대기 ' + pend + '명' : ''}</small></h2></div>
+      <div class="tabs">${ORG_TABS.filter(t => !t[2] || adm).map(t => `<a href="#/org/${t[0]}" class="${t[0] === tab ? 'on' : ''}">${t[1]}${t[0] === 'people' && pend ? `<em>${pend}</em>` : ''}</a>`).join('')}</div>
+      <div id="orgbody"></div>`;
+    ({ chart: drawOrgChart, people: drawPeople, settings: drawOrgSettings, notify: drawNotify })[tab]();
+  }
+  function drawOrgChart() {
+    const ch = S.org.chart, adm = isMe('admin');
+    $('#orgbody').innerHTML = `${adm && ch.pending ? `<div class="hint warn">로그인 승인을 기다리는 사람이 ${ch.pending}명 있어요. <a href="#/org/people">인원 관리에서 승인하기 ›</a></div>` : ''}
+      ${ch.orgs.map(o => `<section class="oc"><h3>${esc(o.name)} <small>${esc(o.fullName)} · 문서 기본 공개: ${esc(VISS[o.defaultVisibility] || '')}</small></h3>
+        ${o.managed && o.managed.length ? `<p class="sub">관리 대상: ${o.managed.map(esc).join(' · ')}</p>` : ''}
+        <div class="oc-grid">${o.teams.map(t => `<div class="oc-t"><b>${esc(t.name)}<small>${t.members.filter(m => m.status === 'active').length}명</small></b>
+          ${t.members.length ? t.members.map(m => `<div class="oc-m ${m.status === 'pending' ? 'pend' : ''}"><span>${esc(m.name)}${m.isLeader ? ' <i>부서장</i>' : ''}</span><small>${esc(m.title || '')}${m.status === 'pending' ? ' · 승인 대기' : ''}</small></div>`).join('') : '<small>구성원 없음</small>'}</div>`).join('')}</div></section>`).join('')}`;
+  }
+  function peopleRows() {
+    const fl = S.org.f, q = fl.q.trim();
+    const rank = { pending: 0, active: 1, left: 2 };
+    return S.org.users.filter(u => (!q || (u.name + u.email + u.title).includes(q)) && (!fl.org || u.orgId === fl.org) && (!fl.team || u.teamId === fl.team) && (!fl.st || u.status === fl.st))
+      .sort((a, b) => (rank[a.status] - rank[b.status]) || String(a.orgId + a.teamId).localeCompare(b.orgId + b.teamId) || a.name.localeCompare(b.name));
+  }
+  function drawPeople() {
+    const fl = S.org.f, pend = S.org.users.filter(u => u.status === 'pending').length;
+    $('#orgbody').innerHTML = `<p class="hint">처음 로그인한 사람, 플로우에서 가져온 사람은 <b>승인 대기</b>로 들어옵니다. 최고관리자가 승인해야 로그인할 수 있어요. 부서·직급·권한은 줄 안에서 바로 고치고 저장하면 됩니다.</p>
+      <div class="tools"><div class="q">${icon('search')}<input id="pf-q" type="search" placeholder="이름, 이메일 검색" value="${esc(fl.q)}"></div>
+        <select id="pf-o"><option value="">모든 사업장</option>${S.boot.orgs.map(o => `<option value="${o.orgId}" ${fl.org === o.orgId ? 'selected' : ''}>${esc(o.name)}</option>`).join('')}</select>
+        <select id="pf-t"><option value="">모든 부서</option>${S.boot.teams.filter(t => !fl.org || t.orgId === fl.org).map(t => `<option value="${t.teamId}" ${fl.team === t.teamId ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>
+        <select id="pf-s"><option value="">모든 상태</option>${[['pending', '승인 대기'], ['active', '사용'], ['left', '퇴사']].map(([v, l]) => `<option value="${v}" ${fl.st === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div class="tb">${pend ? `<button class="btn pri sm" data-a="u-approve-all">대기 ${pend}명 전체 승인</button><button class="btn sm" data-a="u-approve-sel" id="selBtn" disabled>선택 승인</button>` : ''}<span class="grow"></span><button class="btn sm" data-a="u-add">+ 인원 추가</button></div>
+      <div class="ulist" id="ulist"></div>`;
+    $('#pf-q').oninput = () => { fl.q = $('#pf-q').value; drawPeopleList(); };
+    $('#pf-o').onchange = e => { fl.org = e.target.value; fl.team = ''; drawPeople(); };
+    $('#pf-t').onchange = e => { fl.team = e.target.value; drawPeopleList(); };
+    $('#pf-s').onchange = e => { fl.st = e.target.value; drawPeopleList(); };
+    drawPeopleList();
+  }
+  function drawPeopleList() {
+    const list = peopleRows();
+    $('#ulist').innerHTML = list.map(u => `<div class="urow2 ${esc(u.status)}" data-u="${esc(u.email)}">
+        <div class="u1">${u.status === 'pending' ? `<label class="ck"><input type="checkbox" data-usel="${esc(u.email)}"></label>` : ''}<div><b>${esc(u.name)}${u.status === 'pending' ? ' <span class="badge b-pending">승인 대기</span>' : ''}</b><small>${esc(u.email)}</small></div></div>
+        <select data-f="team">${teamOpts(u.teamId)}</select>
+        <select data-f="title">${['', ...TITLES, ...(TITLES.includes(u.title) || !u.title ? [] : [u.title])].map(t => `<option value="${esc(t)}" ${t === (u.title || '') ? 'selected' : ''}>${esc(t || '직급')}</option>`).join('')}</select>
+        <div class="roles">${ROLE_DEFS.map(([r, l, h]) => `<label title="${esc(h)}"><input type="checkbox" data-r="${r}" ${(u.roles || []).includes(r) ? 'checked' : ''}>${l}</label>`).join('')}<label title="부서 구성원 목록 맨 위"><input type="checkbox" data-f="leader" ${u.isLeader ? 'checked' : ''}>부서장</label></div>
+        <select data-f="status">${[['pending', '승인 대기'], ['active', '사용'], ['left', '퇴사']].map(([v, l]) => `<option value="${v}" ${u.status === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+        <div class="ub">${u.status === 'pending' ? '<button class="btn sm pri" data-a="u-approve">승인</button>' : ''}<button class="btn sm" data-a="u-save2">저장</button></div></div>`).join('') || '<div class="empty">조건에 맞는 사람이 없습니다</div>';
+    $$('[data-usel]').forEach(c => c.onchange = () => { const b = $('#selBtn'), n = $$('[data-usel]:checked').length; if (b) { b.disabled = !n; b.textContent = n ? `선택 승인 (${n})` : '선택 승인'; } });
+  }
+  function drawOrgSettings() {
+    const ch = S.org.chart;
+    $('#orgbody').innerHTML = `<p class="hint">사업장마다 문서 기본 공개 범위를 정하고, 부서마다 따로 바꾸거나 다른 부서에 문서를 열어 줄 수 있어요. 대표·재무·최고관리자는 설정과 관계없이 모든 문서를 봅니다.</p>
+      ${ch.orgs.map(o => `<section class="oc" data-org="${esc(o.orgId)}"><h3>${esc(o.name)} <small>${esc(o.fullName)}</small></h3>
+        <div class="oset"><label class="fl"><span>문서 기본 공개</span><select data-of="defaultVisibility">${['org', 'team'].map(k => `<option value="${k}" ${o.defaultVisibility === k ? 'selected' : ''}>${esc(VISS[k])}</option>`).join('')}</select></label>
+          <label class="fl"><span>알림 채널</span><select data-of="channel">${[['flow', '플로우 개인 메시지'], ['gchat', '구글챗 공간'], ['mail', '메일만']].map(([k, l]) => `<option value="${k}" ${o.channel === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+          <label class="fl"><span>문서번호 앞자리</span><input data-of="prefix" value="${esc(o.prefix)}" maxlength="10"></label>
+          <button class="btn sm pri" data-a="org-save">사업장 저장</button></div>
+        <div class="tset">${o.teams.map(t => `<div class="trow" data-t="${esc(t.teamId)}" data-o="${esc(o.orgId)}">
+          <input data-tf="name" value="${esc(t.name)}" aria-label="부서 이름">
+          <select data-tf="leader"><option value="">부서장 없음</option>${t.members.filter(m => m.status === 'active').map(m => `<option value="${esc(m.email)}" ${m.email === t.leaderEmail ? 'selected' : ''}>${esc(m.name)} ${esc(m.title || '')}</option>`).join('')}</select>
+          <select data-tf="visibility"><option value="">사업장 기본</option>${Object.keys(VISS).map(k => `<option value="${k}" ${t.visibility === k ? 'selected' : ''}>${esc(VISS[k])}</option>`).join('')}</select>
+          <details class="shd"><summary>문서 열어 줄 부서 ${t.shareTeams.length}개</summary><div>${S.boot.teams.filter(x => x.teamId !== t.teamId).map(x => `<label><input type="checkbox" data-ts="${esc(x.teamId)}" ${t.shareTeams.includes(x.teamId) ? 'checked' : ''}>${esc(x.name)}<small> ${esc((S.boot.orgs.find(z => z.orgId === x.orgId) || {}).name || '')}</small></label>`).join('')}</div></details>
+          <button class="btn sm" data-a="team-save">저장</button></div>`).join('')}</div>
+        <button class="btn sm" data-a="team-add" data-o="${esc(o.orgId)}">+ 부서 추가</button></section>`).join('')}`;
+  }
+  function drawNotify() {
+    const me = S.boot.me, n = me.notify || {}, o = S.boot.orgs.find(x => x.orgId === me.orgId) || {}, ns = S.org.ns;
+    const chn = { flow: ['flow', '플로우 개인 메시지'], gchat: ['gchat', '구글챗 (공간에서 @멘션)'] }[o.channel];
+    $('#orgbody').innerHTML = `<section class="oc"><h3>내 알림 <small>결재 차례, 결과, 댓글(문의)이 오면 알려 드려요</small></h3>
+        <label class="sw"><input type="checkbox" data-a="n-toggle" data-k="mail" ${n.mail !== false ? 'checked' : ''}> 메일</label>
+        ${chn ? `<label class="sw"><input type="checkbox" data-a="n-toggle" data-k="${chn[0]}" ${n[chn[0]] !== false ? 'checked' : ''}> ${chn[1]} <small>(${esc(o.name || '')})</small></label>` : ''}
+        <div style="margin-top:10px"><button class="btn sm" data-a="n-test">나에게 테스트 알림 보내기</button></div></section>
+      ${ns ? `<section class="oc"><h3>연결 상태 <small>최고관리자만 보여요</small></h3>
+        <div class="ns"><span class="${ns.flow.key && ns.flow.bot ? 'ok' : 'bad'}">플로우 알림봇 ${ns.flow.key && ns.flow.bot ? '연결됨' : '연결 안 됨'}</span>
+          ${ns.gchat.map(g => `<span class="${g.hook ? 'ok' : (g.channel === 'gchat' ? 'bad' : '')}">${esc(g.name)} 구글챗 ${g.hook ? '연결됨' : (g.channel === 'gchat' ? '연결 안 됨' : '사용 안 함')}</span>`).join('')}
+          <span class="${ns.failed ? 'bad' : 'ok'}">최근 실패 ${ns.failed}건</span></div>
+        <p class="sub">연결 값(플로우 API 키·알림봇, 구글챗 웹훅 주소)은 Apps Script의 스크립트 속성에 넣습니다. 화면에는 표시하지 않아요.</p>
+        <h4>최근 발송 기록</h4><div class="nlog">${ns.recent.length ? ns.recent.map(r => `<div class="${r.ok === 'Y' ? '' : 'bad'}"><small>${day(r.at)}</small> ${esc(r.channel)} · ${esc(person(r.to).name)} · ${esc(r.event)}${r.ok === 'Y' ? '' : ' · 실패 ' + esc(r.info || '')}</div>`).join('') : '<small>기록이 없습니다</small>'}</div></section>` : ''}`;
+  }
+  async function orgBoot() { const nb = await run(() => api('boot')); if (nb) S.boot = nb; }
 
   // ---------- 클릭 처리 ----------
   const ACT = {
@@ -753,8 +939,8 @@
       const v = await ask('임시저장 문서를 삭제할까요?', { input: false, ok: '삭제', bad: true }); if (v === null) return;
       if (await run(() => api('remove', { docId: S.doc.doc.docId }), b)) { toast('삭제했습니다'); closePanel(); fetchList(); }
     },
-    edit: () => { const d = S.doc.doc; newCmp(d.formId, { docId: d.docId, formId: d.formId, title: d.title, data: clone(d.data || {}), files: clone(d.files || []), cc: clone(d.cc || []), line: clone(d.line || []) }); },
-    copy: () => { const d = S.doc.doc; newCmp(d.formId, { docId: '', formId: d.formId, title: d.title, data: clone(d.data || {}), files: clone(d.files || []), cc: clone(d.cc || []), line: clone(d.line || []) }); },
+    edit: () => { const d = S.doc.doc; newCmp(d.formId, { docId: d.docId, formId: d.formId, title: d.title, data: clone(d.data || {}), files: clone(d.files || []), cc: clone(d.cc || []), line: clone(d.line || []), visibility: d.visibility || '', shareWith: clone(d.shareWith || []) }); },
+    copy: () => { const d = S.doc.doc; newCmp(d.formId, { docId: '', formId: d.formId, title: d.title, data: clone(d.data || {}), files: clone(d.files || []), cc: clone(d.cc || []), line: clone(d.line || []), visibility: d.visibility || '', shareWith: clone(d.shareWith || []) }); },
     dl: async b => {
       const r = await run(() => api('file', { docId: S.doc.doc.docId, fileId: b.dataset.f }), b);
       if (!r) return;
@@ -779,9 +965,10 @@
     'cc-del': b => { S.cmp.cc = S.cmp.cc.filter(x => x !== b.dataset.e); drawCc(); },
     'line-save': async () => {
       if (!S.cmp.line.length) return toast('결재자를 먼저 넣어 주세요', true);
-      const name = await ask('결재선 이름', { required: true, placeholder: '예: 출고 기본, 마케팅 지출', ok: '저장' });
+      const name = await ask('결재선 이름', { required: true, placeholder: '예: 출고 기본, 마케팅 지출', ok: '저장', check: '다른 사람·사업장도 쓸 수 있게 공유 (공용 결재선)' });
       if (!name) return;
-      const l = await run(() => api('lineSave', { name, formId: S.cmp.formId, steps: S.cmp.line, cc: S.cmp.cc }));
+      const l = await run(() => api('lineSave', { name, formId: S.cmp.formId, steps: S.cmp.line, cc: S.cmp.cc, shared: ask.checked }));
+      if (l) l.mine = true;
       if (l) { S.boot.lines.push(l); toast('결재선을 저장했습니다'); renderComposeKeep(); }
     },
     'line-del': async b => {
@@ -858,12 +1045,51 @@
       location.hash = '#/doc/' + g.doc.docId;
       loadList();
     },
-    'u-save': async b => {
-      const row = b.closest('[data-u]'), ct = $('[data-f=ct]', row).value.split('|');
-      const patch = { company: ct[0], team: ct[1], title: $('[data-f=title]', row).value, status: $('[data-f=status]', row).value, roles: $$('[data-r]:checked', row).map(x => x.dataset.r).join(',') };
+    'u-save2': async b => {
+      const row = b.closest('[data-u]'), tm = S.boot.teams.find(t => t.teamId === $('[data-f=team]', row).value);
+      const patch = { teamId: tm ? tm.teamId : '', title: $('[data-f=title]', row).value, status: $('[data-f=status]', row).value, isLeader: $('[data-f=leader]', row).checked, roles: $$('[data-r]:checked', row).map(x => x.dataset.r).join(',') };
       const r = await run(() => api('adminUpdateUser', { email: row.dataset.u, patch }), b);
-      if (r) { toast('저장했습니다'); row.className = 'urow ' + r.status; const nb = await run(() => api('boot')); if (nb) S.boot = nb; }
-    }
+      if (r) { toast('저장했습니다'); await orgBoot(); renderOrg('people'); }
+    },
+    'u-approve': async b => { const e = b.closest('[data-u]').dataset.u; if (await run(() => api('adminBulk', { emails: [e], op: 'approve' }), b)) { toast('승인했습니다. 메일로 알려 드렸어요'); await orgBoot(); renderOrg('people'); } },
+    'u-approve-sel': async b => { const emails = $$('[data-usel]:checked').map(x => x.dataset.usel); if (!emails.length) return; const r = await run(() => api('adminBulk', { emails, op: 'approve' }), b); if (r) { toast(r.done + '명을 승인했습니다'); await orgBoot(); renderOrg('people'); } },
+    'u-approve-all': async b => {
+      const emails = S.org.users.filter(u => u.status === 'pending').map(u => u.email);
+      const v = await ask('대기 ' + emails.length + '명을 모두 승인할까요?', { input: false, ok: '전체 승인', text: '승인된 사람은 바로 로그인할 수 있고 승인 메일을 받습니다. 부서·직급은 승인 후에도 고칠 수 있어요.' }); if (v === null) return;
+      const r = await run(() => api('adminBulk', { emails, op: 'approve' }), b); if (r) { toast(r.done + '명을 승인했습니다'); await orgBoot(); renderOrg('people'); }
+    },
+    'u-add': async () => {
+      const f = await formDialog('인원 추가', `<label class="fl req"><span>이메일</span><input name="email" type="email" required placeholder="gmail, @liveorals.com, @liveliveh.com"></label>
+        <label class="fl req"><span>이름</span><input name="name" required></label>
+        <label class="fl req"><span>부서</span><select name="teamId">${teamOpts('')}</select></label>
+        <label class="fl"><span>직급</span><select name="title">${['', ...TITLES].map(t => `<option value="${t}">${t || '선택'}</option>`).join('')}</select></label>
+        <p class="sub">추가하면 바로 사용할 수 있습니다.</p>`, '추가');
+      if (!f) return;
+      const r = await run(() => api('adminUpdateUser', { email: f.email, create: true, patch: { name: f.name, teamId: f.teamId, title: f.title, status: 'active' } }));
+      if (r) { toast('추가했습니다'); await orgBoot(); renderOrg('people'); }
+    },
+    'org-save': async b => {
+      const el = b.closest('[data-org]'), d = { orgId: el.dataset.org };
+      $$('[data-of]', el).forEach(x => { d[x.dataset.of] = x.value; });
+      if (await run(() => api('orgSave', d), b)) { toast('저장했습니다'); await orgBoot(); renderOrg('settings'); }
+    },
+    'team-save': async b => {
+      const row = b.closest('[data-t]');
+      const d = { teamId: row.dataset.t, orgId: row.dataset.o, name: $('[data-tf=name]', row).value, leaderEmail: $('[data-tf=leader]', row).value, visibility: $('[data-tf=visibility]', row).value, shareTeams: $$('[data-ts]:checked', row).map(x => x.dataset.ts) };
+      if (await run(() => api('teamSave', d), b)) { toast('저장했습니다'); await orgBoot(); renderOrg('settings'); }
+    },
+    'team-add': async b => {
+      const f = await formDialog('부서 추가', '<label class="fl req"><span>부서 이름</span><input name="name" required maxlength="40"></label>', '추가'); if (!f) return;
+      if (await run(() => api('teamSave', { orgId: b.dataset.o, name: f.name, visibility: '', shareTeams: [] }))) { toast('부서를 추가했습니다'); await orgBoot(); renderOrg('settings'); }
+    },
+    'n-toggle': async b => { const r = await run(() => api('prefsSave', { [b.dataset.k]: b.checked })); if (r) { S.boot.me.notify = r.notify; toast(b.checked ? '켰습니다' : '껐습니다'); } else b.checked = !b.checked; },
+    'n-test': async b => { const r = await run(() => api('notifyTest'), b); if (r) toast(r.ok ? '보냈습니다. 메일과 메신저를 확인해 보세요' : '메일은 보냈지만 메신저 전송은 실패했어요: ' + r.info, !r.ok); },
+    'share-edit': async () => {
+      const g = S.doc, sh = g.share;
+      const r = await shareDialog({ visibility: sh.visibility === S.boot.defaultVis ? '' : sh.visibility, shareWith: sh.with.map(w => w.key) }); if (!r) return;
+      afterAct(await run(() => api('shareSet', { docId: g.doc.docId, visibility: r.visibility, shareWith: r.shareWith })), '공개 범위를 바꿨습니다');
+    },
+    'c-share': async () => { const r = await shareDialog({ visibility: S.cmp.visibility || '', shareWith: S.cmp.shareWith || [] }); if (r) { S.cmp.visibility = r.visibility; S.cmp.shareWith = r.shareWith; drawCmpShare(); } }
   };
   function renderComposeKeep() { const sel = $('#c-lines'); if (sel) sel.innerHTML = '<option value="">내 결재선 불러오기</option>' + S.boot.lines.map(l => `<option value="${esc(l.lineId)}">${esc(l.name)}</option>`).join(''); }
   function saveBlob(blob, name) {

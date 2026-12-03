@@ -23,13 +23,13 @@ var PUBLIC_ACTIONS = { me: 1, teams: 1, register: 1 };
 // 데이터를 바꾸는 동작은 잠금(LockService) 안에서 실행
 var WRITE_ACTIONS = {
   register: 1, save: 1, submit: 1, act: 1, bulkApprove: 1, withdraw: 1, addApprover: 1,
-  comment: 1, remove: 1, lineSave: 1, lineDelete: 1, adminUpdateUser: 1, guideSave: 1, reqSave: 1, reqAct: 1
+  comment: 1, remove: 1, lineSave: 1, lineDelete: 1, adminUpdateUser: 1, adminBulk: 1, teamSave: 1, orgSave: 1, shareSet: 1, prefsSave: 1, guideSave: 1, reqSave: 1, reqAct: 1
 };
 
 var ROUTES = {
   me: function (d, c) { return { email: c.email, name: c.name, user: c.user ? Engine.publicUser(c.user) : null }; },
-  teams: function () { return Db.rows('Teams').map(Db.strip); },
-  register: function (d, c) { return Engine.register(d, c); },
+  teams: function () { return Org.publicTeams(); },
+  register: function (d, c) { return Org.register(d, c); },
   boot: function (d, c) { return Engine.boot(c); },
   list: function (d, c) { return Engine.list(d, c); },
   get: function (d, c) { return Engine.getDoc(d.docId, c); },
@@ -45,8 +45,17 @@ var ROUTES = {
   lineDelete: function (d, c) { return Engine.lineDelete(d, c); },
   upload: function (d, c) { return Out.upload(d, c); },
   file: function (d, c) { return Out.file(d, c); },
-  adminUsers: function (d, c) { return Engine.adminUsers(c); },
-  adminUpdateUser: function (d, c) { return Engine.adminUpdateUser(d, c); },
+  adminUsers: function (d, c) { return Org.users(c); },
+  adminUpdateUser: function (d, c) { return Org.saveUser(d, c); },
+  adminBulk: function (d, c) { return Org.bulk(d, c); },
+  orgChart: function (d, c) { return Org.chart(c); },
+  teamSave: function (d, c) { return Org.teamSave(d, c); },
+  orgSave: function (d, c) { return Org.orgSave(d, c); },
+  shareSet: function (d, c) { return Engine.shareSet(d, c); },
+  dashboard: function (d, c) { return Dash.build(d, c); },
+  prefsSave: function (d, c) { return Org.prefsSave(d, c); },
+  notifyStatus: function (d, c) { return Notify.status(c); },
+  notifyTest: function (d, c) { return Notify.test(c); },
   legacySearch: function (d, c) { return Legacy.search(d, c); },
   guides: function (d, c) { return Engine.guides(c); },
   guideSave: function (d, c) { return Engine.guideSave(d, c); },
@@ -75,7 +84,6 @@ function doPost(e) {
       if (!lock) { lock = LockService.getScriptLock(); lock.waitLock(20000); }
       user = Db.one('Users', 'email', auth.email) || Engine.registerGuest(auth);
     }
-    if (user && Engine.isGuest(user) !== !!auth.guest) throw err_('auth_domain', '계정 종류가 맞지 않습니다. 관리자에게 문의해 주세요');
     if (!PUBLIC_ACTIONS[req.action] && (!user || user.status !== 'active')) throw err_('not_active', '관리자 승인 후 사용할 수 있습니다');
     var ctx = { email: auth.email, name: auth.name, user: user };
     return json_({ ok: true, data: fn(req.data || {}, ctx) });
@@ -87,7 +95,12 @@ function doPost(e) {
   }
 }
 
-/** 구글 로그인 ID 토큰 검증: 우리 앱용 토큰인지, 허용 도메인(회사 계정)인지 확인 */
+/**
+ * 구글 로그인 ID 토큰 검증. 로그인은 지메일(@gmail.com)과 회사 계정(@liveorals.com, @liveliveh.com)만 허용한다.
+ * 이 목록에 있는 계정도 처음에는 '승인 대기'이고, 최고관리자가 승인해야 쓸 수 있다.
+ */
+var COMPANY_DOMAINS = ['liveorals.com', 'liveliveh.com'];
+var GMAIL_DOMAINS = ['gmail.com', 'googlemail.com'];
 function verifyToken_(token) {
   if (!token) throw err_('auth_required', '로그인이 필요합니다');
   var key = 'tok:' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, token)).slice(0, 40);
@@ -98,15 +111,15 @@ function verifyToken_(token) {
   if (res.getResponseCode() !== 200) throw err_('auth_expired', '로그인이 만료되었습니다');
   var t = JSON.parse(res.getContentText());
   var email = String(t.email || '').toLowerCase();
-  var domain = email.split('@')[1] || '';
-  var allowed = (prop_('ALLOWED_DOMAINS') || 'liveorals.com,liveliveh.com').split(',').map(function (s) { return s.trim().toLowerCase(); });
+  var domain = email.split('@')[1] || '', hd = String(t.hd || '').toLowerCase();
   if (t.aud !== prop_('CLIENT_ID')) throw err_('auth_bad_client', '다른 앱의 로그인 정보입니다');
   if (String(t.email_verified) !== 'true') throw err_('auth_unverified', '확인되지 않은 계정입니다');
-  // hd = 회사 Workspace 도메인. liveorals.com은 liveliveh.com 조직의 보조 도메인이라 hd가 다를 수 있어 둘 다 허용 목록에 있으면 통과
-  var company = allowed.indexOf(domain) >= 0 && allowed.indexOf(String(t.hd || '').toLowerCase()) >= 0;
-  // 그 외 구글 계정은 게스트. Config guestMode=off 이면 막는다.
-  if (!company && String(Db.cfg('guestMode', 'auto')) === 'off') throw err_('auth_domain', '회사 계정(' + allowed.join(', ') + ')으로만 로그인할 수 있습니다');
-  var out = { email: email, name: t.name || email, guest: !company };
+  // liveorals.com은 liveliveh.com 조직의 보조 도메인이라 hd가 다를 수 있어 둘 다 회사 목록에 있으면 통과
+  var company = COMPANY_DOMAINS.indexOf(domain) >= 0 && COMPANY_DOMAINS.indexOf(hd) >= 0;
+  var gmail = GMAIL_DOMAINS.indexOf(domain) >= 0 && !hd;
+  if (!company && !gmail) throw err_('auth_domain', '지메일(@gmail.com) 또는 회사 계정(@liveorals.com, @liveliveh.com)으로만 로그인할 수 있습니다');
+  // guestMode=auto 이면 지메일 처음 로그인 사람은 승인 없이 게스트 공간으로 (기본값 off = 최고관리자 승인)
+  var out = { email: email, name: t.name || email, guest: gmail && String(Db.cfg('guestMode', 'off')) === 'auto' };
   var ttl = Math.max(60, Math.min(3000, Number(t.exp) - Math.floor(Date.now() / 1000) - 60));
   cache.put(key, JSON.stringify(out), ttl);
   return out;
@@ -126,13 +139,17 @@ function esc_(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, functio
  * 행은 지우지 않는다(상태값으로 표시). 그래야 행 번호가 바뀌지 않는다.
  */
 var SCHEMA = {
-  Users: ['email', 'name', 'company', 'team', 'title', 'isLeader', 'roles', 'status', 'createdAt', 'updatedAt'],
-  Teams: ['company', 'team', 'parent', 'leaderEmail', 'order'],
+  // 사용자: company/team은 화면에 보이는 이름(사업장·부서). 실제 연결은 orgId/teamId. roles = admin(최고관리자) ceo(대표) finance(재무) decide(전결) viewAll(전체 열람) editor(규칙 편집) guest
+  Users: ['email', 'name', 'company', 'team', 'title', 'isLeader', 'roles', 'status', 'createdAt', 'updatedAt', 'orgId', 'teamId', 'approvedBy', 'approvedAt', 'notify', 'flowId'],
+  // 사업장(조직 단위). defaultVisibility: org(사업장 전체 공개) / team(부서만) / private(결재선·참조·지정 공유만). channel = 알림 기본 채널(flow / gchat / mail)
+  Orgs: ['orgId', 'name', 'fullName', 'kind', 'prefix', 'defaultVisibility', 'channel', 'managed', 'order', 'active', 'note'],
+  Teams: ['company', 'team', 'parent', 'leaderEmail', 'order', 'teamId', 'orgId', 'code', 'shareTeams', 'visibility', 'active'],
+  NotifyLog: ['at', 'to', 'channel', 'event', 'ok', 'info'],
   Forms: ['formId', 'name', 'kind', 'active', 'order', 'financeCoop', 'attach', 'amountField', 'guide', 'fields', 'defaultLine'],
-  MyLines: ['lineId', 'owner', 'name', 'formId', 'steps', 'cc', 'order', 'updatedAt'],
+  MyLines: ['lineId', 'owner', 'name', 'formId', 'steps', 'cc', 'order', 'updatedAt', 'shared'],
   Docs: ['docId', 'docNo', 'formId', 'formName', 'kind', 'company', 'team', 'title', 'author', 'authorName', 'amount', 'category',
     'status', 'curSeq', 'data', 'files', 'cc', 'refs', 'line', 'pdfFileId', 'createdAt', 'submittedAt', 'doneAt', 'updatedAt',
-    'source', 'legacyNo', 'legacyId'],
+    'source', 'legacyNo', 'legacyId', 'orgId', 'teamId', 'visibility', 'shareWith'],
   Steps: ['docId', 'seq', 'label', 'mode', 'approver', 'approverName', 'status', 'locked', 'actedAt', 'comment', 'pendingAt'],
   History: ['docId', 'at', 'actor', 'action', 'detail'],
   Comments: ['docId', 'at', 'author', 'authorName', 'text'],
@@ -151,7 +168,7 @@ var SCHEMA = {
   Legacy: ['legacyId', 'legacyNo', 'company', 'kind', 'formName', 'title', 'author', 'createdAt', 'status', 'evidence', 'amount',
     'line', 'body', 'files', 'importedAt']
 };
-var JSON_COLS = { fields: 'a', defaultLine: 'a', steps: 'a', cc: 'a', files: 'a', refs: 'a', line: 'a', data: 'o', checklist: 'a', prev: 'o' };
+var JSON_COLS = { fields: 'a', defaultLine: 'a', steps: 'a', cc: 'a', files: 'a', refs: 'a', line: 'a', data: 'o', checklist: 'a', prev: 'o', managed: 'a', shareTeams: 'a', shareWith: 'a', notify: 'o' };
 
 var Db = (function () {
   var ss_ = null, cache = {};
@@ -215,6 +232,434 @@ var Db = (function () {
   return { ss: ss, rows: rows, insert: insert, insertMany: insertMany, update: update, find: find, one: one, cfg: cfg, setCfg: setCfg, strip: strip, reset: reset };
 })();
 
+// ===== Org.gs =====
+/**
+ * 사업장(조직)·부서·인원 관리와 문서 열람 범위(가시성).
+ *
+ * 사업장 2개를 분리해서 관리한다.
+ *  - LAO  라오 = 라이브오랄스(주식회사 라브). 기본 공개 범위 = 사업장 전체(같은 사업장 문서는 서로 자동으로 볼 수 있음)
+ *  - LIVE 라이브 = 라이브치과병원 관리부서(인사·재무·시설·기획실). 강남점·인천점·주식회사 라브를 관리한다.
+ * 두 사업장은 문서가 서로 보이지 않는 것이 기본이고, 참조·협조·결재선은 서로 걸 수 있다(결재선에 사람을 넣으면 그 문서가 보인다).
+ *
+ * 문서 열람 규칙 (canView)
+ *  1) 기안자 본인, 임시저장은 기안자만
+ *  2) 최고관리자·대표·재무팀·전체열람 권한자는 모든 문서
+ *  3) 결재선에 있거나 참조자인 사람
+ *  4) 문서의 '추가 공유' 대상(사람 u: / 부서 t: / 사업장 o:)
+ *  5) 공개 범위: org = 같은 사업장 전체, team = 같은 부서(+ 부서 설정에서 공유한 다른 부서), private = 위 1~4만
+ */
+var Org = (function () {
+  var VIS = { org: '사업장 전체', team: '우리 부서만', 'private': '비공개 (결재선·참조자만)' };
+  var ROLE_KEYS = ['admin', 'ceo', 'finance', 'decide', 'viewAll', 'editor'];
+  var STATUS = ['pending', 'active', 'left'];
+
+  function roles(u) { return String(u && u.roles || '').split(',').map(function (s) { return s.trim(); }).filter(String); }
+  function has(u, r) { return roles(u).indexOf(r) >= 0; }
+  function isGuest(u) { return has(u, 'guest'); }
+  function asArr(v) { return Array.isArray(v) ? v : []; }
+
+  function orgList() { return Db.rows('Orgs').filter(function (o) { return String(o.active) !== 'N'; }).sort(function (a, b) { return Number(a.order) - Number(b.order); }); }
+  function teamList() { return Db.rows('Teams').filter(function (t) { return t.teamId && String(t.active) !== 'N'; }).sort(function (a, b) { return Number(a.order) - Number(b.order); }); }
+  function orgById(id) { return id ? Db.one('Orgs', 'orgId', id) : null; }
+  function teamById(id) { return id ? Db.one('Teams', 'teamId', id) : null; }
+  function orgName(id) { var o = orgById(id); return o ? o.name : ''; }
+  function teamName(id) { var t = teamById(id); return t ? t.team : ''; }
+  function prefixOf(u) { var o = u && orgById(u.orgId); return (o && o.prefix) || Db.cfg('docPrefix', '라브'); }
+
+  /** 새 문서의 기본 공개 범위: 부서 설정 > 사업장 설정 */
+  function defaultVisibility(orgId, teamId) {
+    if (orgId === 'GUEST') return 'private';
+    var t = teamById(teamId);
+    if (t && t.visibility && VIS[t.visibility]) return t.visibility;
+    var o = orgById(orgId);
+    return (o && VIS[o.defaultVisibility]) ? o.defaultVisibility : 'org';
+  }
+
+  /** 문서를 볼 수 있는가 */
+  function canView(d, st, c) {
+    var u = c.user, e = c.email;
+    if (d.author === e) return true;
+    if (d.status === 'draft' || d.status === 'deleted') return false;
+    var guestDoc = String(d.orgId) === 'GUEST', g = isGuest(u);
+    if (g !== guestDoc) return false;
+    if (!g && (has(u, 'admin') || has(u, 'ceo') || has(u, 'finance') || has(u, 'viewAll'))) return true;
+    if ((st || []).some(function (r) { return r.approver === e; })) return true;
+    if (asArr(d.cc).indexOf(e) >= 0) return true;
+    var sw = asArr(d.shareWith);
+    if (sw.indexOf('u:' + e) >= 0 || (u.teamId && sw.indexOf('t:' + u.teamId) >= 0) || (u.orgId && sw.indexOf('o:' + u.orgId) >= 0)) return true;
+    var vis = d.visibility || defaultVisibility(d.orgId, d.teamId);
+    if (vis === 'org') return !!d.orgId && d.orgId === u.orgId;
+    if (vis === 'team') {
+      if (d.teamId && d.teamId === u.teamId) return true;
+      var t = teamById(d.teamId);
+      return !!(t && asArr(t.shareTeams).indexOf(u.teamId) >= 0);
+    }
+    return false;
+  }
+
+  /** 공유 대상 정리: u:이메일 / t:부서ID / o:사업장ID 만 허용 */
+  function cleanShare(list, c) {
+    var seen = {}, ppl = {};
+    Db.rows('Users').forEach(function (u) { if (u.status === 'active') ppl[u.email] = u; });
+    return asArr(list).map(String).filter(function (k) {
+      if (seen[k]) return false; seen[k] = 1;
+      var p = k.slice(0, 2), id = k.slice(2);
+      if (p === 'u:') return !!ppl[id] && isGuest(ppl[id]) === isGuest(c.user);
+      if (p === 't:') return !!teamById(id);
+      if (p === 'o:') return !!orgById(id);
+      return false;
+    }).slice(0, 30);
+  }
+  function shareLabel(k) {
+    var p = k.slice(0, 2), id = k.slice(2);
+    if (p === 'u:') { var u = Db.one('Users', 'email', id); return { key: k, kind: '사람', name: u ? u.name : id }; }
+    if (p === 't:') return { key: k, kind: '부서', name: teamName(id) || id };
+    return { key: k, kind: '사업장', name: orgName(id) || id };
+  }
+
+  // ---------- 조직도 ----------
+  function pub(u) { return { email: u.email, name: u.name, title: u.title, isLeader: truthy_(u.isLeader), roles: roles(u), status: u.status, orgId: u.orgId, teamId: u.teamId, flowId: u.flowId }; }
+  function chart(c) {
+    var admin = has(c.user, 'admin'), guest = isGuest(c.user);
+    var users = Db.rows('Users').filter(function (u) { return isGuest(u) === guest && (u.status === 'active' || (admin && u.status === 'pending')); });
+    var teams = teamList();
+    var out = orgList().map(function (o) {
+      var ot = teams.filter(function (t) { return t.orgId === o.orgId; });
+      return {
+        orgId: o.orgId, name: o.name, fullName: o.fullName, kind: o.kind, prefix: o.prefix, defaultVisibility: o.defaultVisibility, channel: o.channel, managed: asArr(o.managed),
+        teams: ot.map(function (t) {
+          return {
+            teamId: t.teamId, name: t.team, code: t.code, leaderEmail: t.leaderEmail, visibility: t.visibility || '', shareTeams: asArr(t.shareTeams),
+            members: users.filter(function (u) { return u.teamId === t.teamId; }).sort(function (a, b) { return (truthy_(b.isLeader) ? 1 : 0) - (truthy_(a.isLeader) ? 1 : 0); }).map(pub)
+          };
+        })
+      };
+    });
+    return { orgs: out, vis: VIS, pending: users.filter(function (u) { return u.status === 'pending'; }).length, guest: guest };
+  }
+  /** 가입 화면용 (로그인만 되면 볼 수 있음) */
+  function publicTeams() {
+    return { orgs: orgList().map(function (o) { return { orgId: o.orgId, name: o.name, fullName: o.fullName, kind: o.kind }; }),
+      teams: teamList().map(function (t) { return { teamId: t.teamId, orgId: t.orgId, name: t.team }; }) };
+  }
+
+  // ---------- 인원 관리 (최고관리자만) ----------
+  function needAdmin(c) { if (!has(c.user, 'admin') || isGuest(c.user)) throw err_('forbidden', '최고관리자만 할 수 있습니다'); }
+  function users(c) {
+    needAdmin(c);
+    return Db.rows('Users').map(function (u) { var o = Db.strip(u); o.roles = roles(u); return o; });
+  }
+  function cleanRoles(v) {
+    var list = Array.isArray(v) ? v : String(v || '').split(',');
+    var out = []; list.forEach(function (r) { r = String(r).trim(); if (ROLE_KEYS.indexOf(r) >= 0 && out.indexOf(r) < 0) out.push(r); });
+    return out.join(',');
+  }
+  function adminCount(exceptEmail) { return Db.rows('Users').filter(function (u) { return u.status === 'active' && has(u, 'admin') && !isGuest(u) && u.email !== exceptEmail; }).length; }
+
+  /** 인원 추가·수정. d.patch 형식(기존)과 d 직접 형식 모두 받는다 */
+  function saveUser(d, c) {
+    needAdmin(c);
+    var email = String(d.email || '').trim().toLowerCase(), p = d.patch || d;
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw err_('invalid', '이메일 형식이 올바르지 않습니다');
+    var u = Db.one('Users', 'email', email), t = nowIso_(), created = false;
+    if (!u) {
+      if (!d.create) throw err_('invalid', '사용자를 찾을 수 없습니다');
+      var dom = email.split('@')[1];
+      if (['gmail.com', 'googlemail.com', 'liveorals.com', 'liveliveh.com'].indexOf(dom) < 0) throw err_('invalid', '지메일, @liveorals.com, @liveliveh.com 주소만 등록할 수 있습니다');
+      Db.insert('Users', { email: email, name: String(p.name || email.split('@')[0]).slice(0, 30), company: '', team: '', title: '', isLeader: '', roles: '', status: 'pending', createdAt: t, updatedAt: t, orgId: '', teamId: '', approvedBy: '', approvedAt: '', notify: {}, flowId: email });
+      u = Db.one('Users', 'email', email); created = true;
+    }
+    var patch = { updatedAt: t }, wasPending = u.status === 'pending';
+    ['name', 'title', 'flowId'].forEach(function (k) { if (k in p) patch[k] = String(p[k] == null ? '' : p[k]).slice(0, 60); });
+    if ('isLeader' in p) patch.isLeader = truthy_(p.isLeader) ? 'Y' : '';
+    if ('orgId' in p || 'teamId' in p) {
+      var tm = teamById('teamId' in p ? p.teamId : u.teamId);
+      var og = orgById(tm ? tm.orgId : ('orgId' in p ? p.orgId : u.orgId));
+      if ('teamId' in p && p.teamId && !tm) throw err_('invalid', '부서를 찾을 수 없습니다');
+      patch.teamId = tm ? tm.teamId : ''; patch.team = tm ? tm.team : '';
+      patch.orgId = og ? og.orgId : ''; patch.company = og ? og.name : '';
+    }
+    if ('roles' in p) {
+      patch.roles = isGuest(u) ? 'guest' : cleanRoles(p.roles);
+      if (has(u, 'admin') && !has({ roles: patch.roles }, 'admin') && u.status === 'active' && adminCount(email) < 1) throw err_('invalid', '최고관리자가 한 명도 남지 않게 됩니다');
+      if (u.email === c.email && has(u, 'admin') && !has({ roles: patch.roles }, 'admin')) throw err_('invalid', '내 최고관리자 권한은 스스로 뺄 수 없습니다');
+    }
+    if ('status' in p) {
+      if (STATUS.indexOf(p.status) < 0) throw err_('invalid', '잘못된 상태입니다');
+      if (u.email === c.email && p.status !== 'active') throw err_('invalid', '내 계정은 스스로 막을 수 없습니다');
+      if (u.status === 'active' && p.status !== 'active' && has(u, 'admin') && adminCount(email) < 1) throw err_('invalid', '최고관리자가 한 명도 남지 않게 됩니다');
+      patch.status = p.status;
+      if (p.status === 'active' && u.status !== 'active') { patch.approvedBy = c.email; patch.approvedAt = t; }
+    }
+    Db.update('Users', u, patch);
+    if (wasPending && u.status === 'active') Notify.send(u.email, '가입이 승인되었습니다', '이제 라이브 전자결재를 사용할 수 있습니다.', prop_('APP_URL') || '', { skipPrefs: true });
+    var o = Db.strip(u); o.roles = roles(u); o.created = created;
+    return o;
+  }
+  /** 승인 대기자 여러 명 한 번에 승인/거절 */
+  function bulk(d, c) {
+    needAdmin(c);
+    var op = d.op === 'reject' ? 'left' : 'active', done = 0;
+    asArr(d.emails).slice(0, 100).forEach(function (e) {
+      var u = Db.one('Users', 'email', String(e).toLowerCase());
+      if (u && u.status === 'pending' && u.email !== c.email) { saveUser({ email: u.email, patch: { status: op } }, c); done++; }
+    });
+    return { done: done };
+  }
+  /** 가입 요청 (처음 로그인한 사람이 직접) */
+  function register(d, c) {
+    if (c.user) return pub(c.user);
+    var tm = teamById(d.teamId), og = orgById(tm ? tm.orgId : d.orgId);
+    if (!tm || !og) throw err_('invalid', '사업장과 부서를 골라 주세요');
+    var t = nowIso_();
+    Db.insert('Users', { email: c.email, name: String(d.name || c.name).slice(0, 30), company: og.name, team: tm.team, title: String(d.title || '').slice(0, 30), isLeader: '', roles: '', status: 'pending',
+      createdAt: t, updatedAt: t, orgId: og.orgId, teamId: tm.teamId, approvedBy: '', approvedAt: '', notify: {}, flowId: c.email });
+    var u = Db.one('Users', 'email', c.email);
+    Db.rows('Users').filter(function (x) { return x.status === 'active' && has(x, 'admin') && !isGuest(x); }).forEach(function (a) {
+      Notify.send(a.email, '가입 승인 요청: ' + u.name, u.name + ' (' + u.email + ', ' + og.name + ' ' + tm.team + ') 님이 가입을 요청했습니다.', (prop_('APP_URL') || '') + '#/org/people', { skipPrefs: true });
+    });
+    return pub(u);
+  }
+  /** 내 알림 채널 설정 */
+  function prefsSave(d, c) {
+    var n = c.user.notify || {};
+    ['mail', 'flow', 'gchat'].forEach(function (k) { if (k in d) n[k] = !!d[k]; });
+    Db.update('Users', c.user, { notify: n, updatedAt: nowIso_() });
+    return { notify: n };
+  }
+
+  // ---------- 부서·사업장 설정 (최고관리자만) ----------
+  function teamSave(d, c) {
+    needAdmin(c);
+    var name = String(d.name || '').trim().slice(0, 40);
+    if (!name) throw err_('invalid', '부서 이름을 입력해 주세요');
+    var og = orgById(d.orgId);
+    if (!og) throw err_('invalid', '사업장을 골라 주세요');
+    var vis = (d.visibility && VIS[d.visibility]) ? d.visibility : '';
+    var share = asArr(d.shareTeams).filter(function (id) { return !!teamById(id) && id !== d.teamId; });
+    var t = d.teamId ? teamById(d.teamId) : null;
+    var patch = { company: og.name, team: name, orgId: og.orgId, leaderEmail: String(d.leaderEmail || ''), visibility: vis, shareTeams: share, active: d.active === false ? 'N' : 'Y' };
+    if ('code' in d) patch.code = String(d.code || '').slice(0, 10);
+    if (t) {
+      Db.update('Teams', t, patch);
+      Db.rows('Users').forEach(function (u) { if (u.teamId === t.teamId && (u.team !== name || u.orgId !== og.orgId)) Db.update('Users', u, { team: name, orgId: og.orgId, company: og.name }); });
+    } else {
+      var n = Number(Db.cfg('teamSeq', 100)) + 1; Db.setCfg('teamSeq', n, '부서 일련번호 (자동)');
+      patch.teamId = 'T' + n; patch.parent = ''; patch.order = 100 + n; patch.code = patch.code || '';
+      Db.insert('Teams', patch);
+    }
+    if (patch.leaderEmail) { var ld = Db.one('Users', 'email', patch.leaderEmail); if (ld && !truthy_(ld.isLeader)) Db.update('Users', ld, { isLeader: 'Y' }); }
+    return chart(c);
+  }
+  function orgSave(d, c) {
+    needAdmin(c);
+    var o = orgById(d.orgId);
+    if (!o) throw err_('invalid', '사업장을 찾을 수 없습니다');
+    var patch = {};
+    if ('name' in d) patch.name = String(d.name).trim().slice(0, 30) || o.name;
+    if ('fullName' in d) patch.fullName = String(d.fullName).slice(0, 60);
+    if (d.defaultVisibility && VIS[d.defaultVisibility]) patch.defaultVisibility = d.defaultVisibility;
+    if (d.channel && ['flow', 'gchat', 'mail'].indexOf(d.channel) >= 0) patch.channel = d.channel;
+    if ('prefix' in d) patch.prefix = String(d.prefix).trim().slice(0, 10) || o.prefix;
+    Db.update('Orgs', o, patch);
+    if (patch.name) Db.rows('Users').forEach(function (u) { if (u.orgId === o.orgId && u.company !== patch.name) Db.update('Users', u, { company: patch.name }); });
+    return chart(c);
+  }
+
+  return {
+    VIS: VIS, roles: roles, has: has, isGuest: isGuest, orgById: orgById, teamById: teamById, orgName: orgName, teamName: teamName, prefixOf: prefixOf,
+    defaultVisibility: defaultVisibility, canView: canView, cleanShare: cleanShare, shareLabel: shareLabel, chart: chart, publicTeams: publicTeams,
+    users: users, saveUser: saveUser, bulk: bulk, register: register, prefsSave: prefsSave, teamSave: teamSave, orgSave: orgSave, orgList: orgList, teamList: teamList
+  };
+})();
+
+// ===== Notify.gs =====
+/**
+ * 알림: 결재 요청·반려·완료·댓글·리마인드를 메일 + 사업장별 메신저로 보낸다.
+ *  - 라오(라이브오랄스): 플로우 개인 채팅으로 (플로우 알림봇 API)
+ *  - 라이브(병원 관리부서): 구글챗 공간으로 (입력 웹훅 + 받는 사람 @멘션)
+ * 사업장별 기본 채널은 Orgs.channel, 사람마다 메일·플로우·구글챗을 끌 수 있다(내 알림 설정).
+ *
+ * 연결 값 (프로젝트 설정 > 스크립트 속성, 비밀이므로 코드·시트에 넣지 않는다)
+ *   FLOW_API_KEY          플로우 개발자 포털에서 발급한 API 키 (x-flow-api-key)
+ *   FLOW_BOT_ID           플로우 알림봇 ID
+ *   GCHAT_WEBHOOK_LIVE    구글챗 공간의 웹훅 주소 (사업장 ID 뒤에 붙여 GCHAT_WEBHOOK_<orgId>)
+ * 값이 없으면 그 채널은 조용히 건너뛰고 NotifyLog에 '미연결'로 남긴다. 메일은 항상 동작한다.
+ */
+var Notify = (function () {
+  function prefs(u) { var n = (u && u.notify) || {}; return { mail: n.mail !== false, flow: n.flow !== false, gchat: n.gchat !== false }; }
+  function channelOf(u) { var o = Org.orgById(u.orgId); return (o && o.channel) || 'mail'; }
+  function log(to, ch, ev, ok, info) {
+    try { Db.insert('NotifyLog', { at: nowIso_(), to: to, channel: ch, event: ev, ok: ok ? 'Y' : 'N', info: String(info || '').slice(0, 200) }); } catch (e) { /* 로그 실패는 무시 */ }
+  }
+  function trim(s, n) { s = String(s == null ? '' : s); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
+
+  function flowSend(u, title, text, url) {
+    var key = prop_('FLOW_API_KEY'), bot = prop_('FLOW_BOT_ID');
+    if (!key || !bot) return { ok: false, info: '플로우 미연결' };
+    var body = { receiverId: u.flowId || u.email, title: trim(title, 60), contents: trim(text, 1000) };
+    if (url) body.url = url;
+    var res = UrlFetchApp.fetch('https://api.flow.team/v1/bots/' + encodeURIComponent(bot) + '/notifications', {
+      method: 'post', contentType: 'application/json', headers: { 'x-flow-api-key': key }, payload: JSON.stringify(body), muteHttpExceptions: true
+    });
+    var code = res.getResponseCode(), txt = res.getContentText(), j = null;
+    try { j = JSON.parse(txt); } catch (e) { /* 본문이 JSON이 아님 */ }
+    var okFlag = code >= 200 && code < 300 && !(j && j.response && j.response.success === false);
+    return { ok: okFlag, info: okFlag ? 'HTTP ' + code : 'HTTP ' + code + ' ' + trim(txt, 120) };
+  }
+  function gchatSend(u, title, text, url) {
+    var hook = prop_('GCHAT_WEBHOOK_' + u.orgId);
+    if (!hook) return { ok: false, info: '구글챗 미연결' };
+    var msg = '<users/' + u.email + '> *' + title + '*\n' + text + (url ? '\n' + url : '');
+    var res = UrlFetchApp.fetch(hook, { method: 'post', contentType: 'application/json; charset=UTF-8', payload: JSON.stringify({ text: trim(msg, 3800) }), muteHttpExceptions: true });
+    var code = res.getResponseCode();
+    return { ok: code >= 200 && code < 300, info: 'HTTP ' + code + (code >= 300 ? ' ' + trim(res.getContentText(), 120) : '') };
+  }
+
+  /**
+   * 한 사람에게 알림. opts.skipPrefs = 개인 설정과 무관하게 보냄(가입 승인 등), opts.event = 로그용 이름
+   * 메일은 설정(기본 켜짐)에 따라, 메신저는 사업장 기본 채널로 보낸다.
+   */
+  function send(email, title, text, url, opts) {
+    opts = opts || {};
+    var u = Db.one('Users', 'email', email);
+    var ev = opts.event || title;
+    var body = function () { return '<p>' + esc_(text).replace(/\n/g, '<br>') + '</p>' + (url ? '<p><a href="' + esc_(url) + '">열기</a></p>' : ''); };
+    if (!u || u.status !== 'active') { Out.mail(email, title, body()); return; }
+    var p = prefs(u), ch = channelOf(u), skip = !!opts.skipPrefs;
+    if (skip || p.mail) { Out.mail(email, title, body()); log(email, 'mail', ev, true, ''); }
+    var r = null;
+    try {
+      if (ch === 'flow' && (skip || p.flow)) { r = flowSend(u, title, text, url); log(email, 'flow', ev, r.ok, r.info); }
+      else if (ch === 'gchat' && (skip || p.gchat)) { r = gchatSend(u, title, text, url); log(email, 'gchat', ev, r.ok, r.info); }
+    } catch (e) { log(email, ch, ev, false, e && e.message); }
+  }
+
+  /** 연결 상태 (최고관리자 화면) */
+  function status(c) {
+    if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 볼 수 있습니다');
+    var all = Db.rows('NotifyLog');
+    var recent = all.slice(-25).reverse().map(Db.strip);
+    var failed = all.slice(-100).filter(function (r) { return r.ok === 'N'; }).length;
+    return {
+      flow: { key: !!prop_('FLOW_API_KEY'), bot: !!prop_('FLOW_BOT_ID') },
+      gchat: Org.orgList().map(function (o) { return { orgId: o.orgId, name: o.name, channel: o.channel, hook: !!prop_('GCHAT_WEBHOOK_' + o.orgId) }; }),
+      recent: recent, failed: failed
+    };
+  }
+  /** 나에게 테스트 알림: 메일 + 내 사업장 메신저 */
+  function test(c) {
+    var u = c.user, ch = channelOf(u), url = (prop_('APP_URL') || '') + '#/dashboard';
+    var title = '[테스트] 라이브 전자결재 알림', text = u.name + '님, 알림이 잘 도착하는지 확인하는 테스트입니다.';
+    var out = { mail: true, channel: ch, ok: false, info: '' };
+    Out.mail(u.email, title, '<p>' + esc_(text) + '</p>');
+    var r = ch === 'flow' ? flowSend(u, title, text, url) : ch === 'gchat' ? gchatSend(u, title, text, url) : { ok: true, info: '메일만 사용' };
+    out.ok = r.ok; out.info = r.info;
+    log(u.email, ch === 'mail' ? 'mail' : ch, '테스트', r.ok, r.info);
+    return out;
+  }
+  return { send: send, status: status, test: test, prefs: prefs };
+})();
+
+// ===== Dash.gs =====
+/**
+ * 지결 대시보드: 내가 볼 수 있는 문서 기준으로 현황을 집계한다.
+ *  - 나의 할 일: 내가 결재할 문서(결재 안 함), 내 문서 진행·반려, 임시저장
+ *  - 결재 지연: 누가 얼마나 결재를 안 했는지(미결 일수)
+ *  - 사업장·부서별, 월별, 유형별 현황
+ * 열람 범위는 문서 열람 규칙(Org.canView)을 그대로 따른다.
+ */
+var Dash = (function () {
+  var DAY = 86400000;
+
+  function days(iso, now) { var t = new Date(iso).getTime(); return isNaN(t) ? 0 : Math.max(0, Math.floor((now - t) / DAY)); }
+  function num(v) { var n = Number(v); return isNaN(n) ? 0 : n; }
+  function ym(iso) { return String(iso || '').slice(0, 7); }
+
+  function build(d, c) {
+    var now = Date.now(), e = c.email, thisYm = ym(new Date(now + 9 * 3600000).toISOString());
+    var byDoc = {};
+    Db.rows('Steps').forEach(function (r) { (byDoc[r.docId] = byDoc[r.docId] || []).push(r); });
+    var drafts = 0, docs = [];
+    Db.rows('Docs').forEach(function (x) {
+      if (x.status === 'deleted') return;
+      if (x.status === 'draft') { if (x.author === e) drafts++; return; }
+      if (Org.canView(x, byDoc[x.docId] || [], c)) docs.push(x);
+    });
+    var teams = {}; Org.teamList().forEach(function (t) { teams[t.teamId] = t; });
+    var orgs = {}; Org.orgList().forEach(function (o) { orgs[o.orgId] = o; });
+
+    var me = { todo: 0, oldest: 0, progress: 0, rejected: 0, doneMonth: 0, drafts: drafts };
+    var todoList = [], myDocs = [], waiting = [], person = {}, orgStat = {}, teamStat = {}, month = {}, typeStat = {};
+
+    docs.forEach(function (x) {
+      var st = (byDoc[x.docId] || []).slice().sort(function (a, b) { return a.seq - b.seq; });
+      var pend = st.filter(function (r) { return r.status === 'pending'; });
+      var amt = num(x.amount), o = x.orgId || '-', t = x.teamId || '-';
+      orgStat[o] = orgStat[o] || { orgId: o, name: orgs[o] ? orgs[o].name : (o === 'GUEST' ? '게스트' : '기타'), progress: 0, done: 0, rejected: 0, amountMonth: 0 };
+      teamStat[t] = teamStat[t] || { teamId: t, name: teams[t] ? teams[t].team : '-', org: orgs[o] ? orgs[o].name : '', progress: 0, done: 0, rejected: 0 };
+      if (x.status === 'progress') { orgStat[o].progress++; teamStat[t].progress++; }
+      if (x.status === 'done') { orgStat[o].done++; teamStat[t].done++; }
+      if (x.status === 'rejected') { orgStat[o].rejected++; teamStat[t].rejected++; }
+
+      if (x.status === 'progress') {
+        var pd = pend.map(function (r) { return { name: r.approverName, email: r.approver, days: days(r.pendingAt || x.submittedAt, now), label: r.label, locked: r.locked === 'Y' }; });
+        var maxd = pd.reduce(function (m, r) { return Math.max(m, r.days); }, 0);
+        waiting.push({ docId: x.docId, docNo: x.docNo, title: x.title, authorName: x.authorName, formName: x.formName, amount: x.amount, days: maxd, pending: pd });
+        pend.forEach(function (r) {
+          var p = person[r.approver] = person[r.approver] || { email: r.approver, name: r.approverName, pending: 0, maxDays: 0, sumDays: 0 };
+          var dd = days(r.pendingAt || x.submittedAt, now); p.pending++; p.sumDays += dd; if (dd > p.maxDays) p.maxDays = dd;
+        });
+        if (pend.some(function (r) { return r.approver === e; })) {
+          var my = pend.filter(function (r) { return r.approver === e; })[0], dd2 = days(my.pendingAt || x.submittedAt, now);
+          me.todo++; if (dd2 > me.oldest) me.oldest = dd2;
+          todoList.push({ docId: x.docId, docNo: x.docNo, title: x.title, authorName: x.authorName, formName: x.formName, amount: x.amount, days: dd2 });
+        }
+      }
+      if (x.author === e) {
+        if (x.status === 'progress') { me.progress++; myDocs.push({ docId: x.docId, docNo: x.docNo, title: x.title, status: x.status, pending: pend.map(function (r) { return { name: r.approverName, days: days(r.pendingAt || x.submittedAt, now) }; }) }); }
+        if (x.status === 'rejected' && days(x.doneAt || x.updatedAt, now) <= 30) { me.rejected++; myDocs.push({ docId: x.docId, docNo: x.docNo, title: x.title, status: x.status, pending: [] }); }
+      }
+      var doneAt = ym(x.doneAt);
+      if (x.status === 'done' && doneAt) {
+        var m = month[doneAt] = month[doneAt] || { ym: doneAt, done: 0, amount: 0 };
+        m.done++; m.amount += amt;
+        if (doneAt === thisYm) {
+          if (x.author === e) me.doneMonth++;
+          orgStat[o].amountMonth += amt;
+          var tp = (x.data && x.data.expType) || x.formName;
+          var ts = typeStat[tp] = typeStat[tp] || { type: tp, n: 0, amount: 0 };
+          ts.n++; ts.amount += amt;
+        }
+      }
+    });
+
+    var months = [];
+    for (var i = 5; i >= 0; i--) {
+      var dt = new Date(now + 9 * 3600000); dt.setUTCDate(1); dt.setUTCMonth(dt.getUTCMonth() - i);
+      var k = dt.toISOString().slice(0, 7); months.push(month[k] || { ym: k, done: 0, amount: 0 });
+    }
+    var byDays = function (a, b) { return b.days - a.days; };
+    return {
+      me: me,
+      todo: todoList.sort(byDays).slice(0, 8),
+      myDocs: myDocs.slice(0, 6),
+      waiting: waiting.sort(byDays).slice(0, 12),
+      waitingTotal: waiting.length,
+      people: Object.keys(person).map(function (k) { var p = person[k]; p.avgDays = p.pending ? Math.round(p.sumDays / p.pending) : 0; delete p.sumDays; return p; })
+        .sort(function (a, b) { return b.maxDays - a.maxDays || b.pending - a.pending; }).slice(0, 12),
+      orgs: Object.keys(orgStat).map(function (k) { return orgStat[k]; }),
+      teams: Object.keys(teamStat).map(function (k) { return teamStat[k]; }).filter(function (t) { return t.progress + t.done + t.rejected > 0; })
+        .sort(function (a, b) { return (b.progress + b.done) - (a.progress + a.done); }).slice(0, 10),
+      months: months,
+      types: Object.keys(typeStat).map(function (k) { return typeStat[k]; }).sort(function (a, b) { return b.amount - a.amount; }).slice(0, 8),
+      scope: Org.has(c.user, 'admin') || Org.has(c.user, 'ceo') || Org.has(c.user, 'finance') || Org.has(c.user, 'viewAll') ? 'all' : 'visible',
+      total: docs.length
+    };
+  }
+  return { build: build };
+})();
+
 // ===== Engine.gs =====
 /**
  * 결재 규칙 엔진.
@@ -239,7 +684,7 @@ var Engine = (function () {
     return m;
   }
   function registerGuest(auth) {
-    var u = { email: auth.email, name: String(auth.name || auth.email).slice(0, 30), company: '게스트', team: '게스트', title: '', isLeader: '', roles: 'guest', status: 'active', createdAt: nowIso_(), updatedAt: nowIso_() };
+    var u = { email: auth.email, name: String(auth.name || auth.email).slice(0, 30), company: '게스트', team: '게스트', title: '', isLeader: '', roles: 'guest', status: 'active', createdAt: nowIso_(), updatedAt: nowIso_(), orgId: 'GUEST', teamId: '', approvedBy: 'system', approvedAt: nowIso_(), notify: {}, flowId: auth.email };
     Db.insert('Users', u);
     return Db.one('Users', 'email', auth.email);
   }
@@ -259,27 +704,14 @@ var Engine = (function () {
   function newId(p) { return (p || 'D') + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
   function num(v) { var s = String(v == null ? '' : v).replace(/[,\s원]/g, ''); if (s === '') return ''; var n = Number(s); return isNaN(n) ? '' : n; }
   function financeForm(formId) { var f = Db.one('Forms', 'formId', formId); return !!(f && truthy_(f.financeCoop)); }
-  function canView(d, st, c) {
-    return d.author === c.email || has(c.user, 'admin') || (has(c.user, 'finance') && financeForm(d.formId)) ||
-      st.some(function (r) { return r.approver === c.email; }) || (d.cc || []).indexOf(c.email) >= 0;
-  }
+  /** 문서 열람 규칙은 Org.gs (사업장·부서 공개 범위, 최고관리자·대표·재무는 전체) */
+  function canView(d, st, c) { return Org.canView(d, st, c); }
   function publicUser(u) {
-    return { email: u.email, name: u.name, company: u.company, team: u.team, title: u.title, isLeader: truthy_(u.isLeader), roles: roles(u), status: u.status };
+    return { email: u.email, name: u.name, company: u.company, team: u.team, title: u.title, isLeader: truthy_(u.isLeader), roles: roles(u), status: u.status, orgId: u.orgId, teamId: u.teamId, notify: Notify.prefs(u) };
   }
 
   // ---------- 가입 ----------
-  function register(d, c) {
-    if (c.user) return publicUser(c.user);
-    var u = {
-      email: c.email, name: String(d.name || c.name).slice(0, 30), company: d.company || '라브', team: d.team || '', title: d.title || '',
-      isLeader: '', roles: '', status: 'pending', createdAt: nowIso_(), updatedAt: nowIso_()
-    };
-    Db.insert('Users', u);
-    Db.rows('Users').filter(function (x) { return x.status === 'active' && has(x, 'admin'); }).forEach(function (a) {
-      Out.mail(a.email, '가입 승인 요청: ' + u.name, '<p>' + esc_(u.name) + ' (' + esc_(u.email) + ', ' + esc_(u.team) + ')님이 가입을 요청했습니다.</p><p><a href="' + (prop_('APP_URL') || '') + '#/admin">관리 화면 열기</a></p>');
-    });
-    return publicUser(u);
-  }
+  function register(d, c) { return Org.register(d, c); }
 
   // ---------- 첫 화면 데이터 ----------
   function boot(c) {
@@ -290,9 +722,9 @@ var Engine = (function () {
         return { formId: f.formId, name: f.name, kind: f.kind, financeCoop: !guest && truthy_(f.financeCoop), attach: f.attach, amountField: f.amountField, guide: guest ? '' : f.guide, fields: f.fields, defaultLine: guest ? [] : f.defaultLine };
       });
     var pm = activePeople(c);
-    var people = Object.keys(pm).map(function (e) { var u = pm[e]; return { email: u.email, name: u.name, company: u.company, team: u.team, title: u.title }; });
-    var lines = Db.rows('MyLines').filter(function (l) { return l.owner === c.email; })
-      .sort(function (a, b) { return a.order - b.order; }).map(Db.strip);
+    var people = Object.keys(pm).map(function (e) { var u = pm[e]; return { email: u.email, name: u.name, company: u.company, team: u.team, title: u.title, orgId: u.orgId, teamId: u.teamId, isLeader: truthy_(u.isLeader) }; });
+    var lines = Db.rows('MyLines').filter(function (l) { return l.owner === c.email || (truthy_(l.shared) && l.owner && !!pm[l.owner]); })
+      .sort(function (a, b) { return a.order - b.order; }).map(function (l) { var o = Db.strip(l); o.mine = l.owner === c.email; o.ownerName = pm[l.owner] ? pm[l.owner].name : ''; return o; });
     return {
       me: publicUser(c.user), forms: forms, people: people, lines: lines,
       finance: guest ? [] : financeUsers().map(function (u) { return u.email; }), guest: guest,
@@ -301,7 +733,11 @@ var Engine = (function () {
       guides: guides(c),
       options: optionLists(), frequent: frequentApprovers(c),
       requests: requestSummary(c),
-      config2: { appVersion: Db.cfg('appVersion', '0.5.0') }
+      config2: { appVersion: Db.cfg('appVersion', '0.6.0') },
+      adminPending: (!guest && Org.has(c.user, 'admin')) ? Db.rows('Users').filter(function (u) { return u.status === 'pending' && !Org.isGuest(u); }).length : 0,
+      orgs: guest ? [] : Org.orgList().map(function (o) { return { orgId: o.orgId, name: o.name, fullName: o.fullName, kind: o.kind, defaultVisibility: o.defaultVisibility, channel: o.channel }; }),
+      teams: guest ? [] : Org.teamList().map(function (t) { return { teamId: t.teamId, orgId: t.orgId, name: t.team }; }),
+      vis: Org.VIS, defaultVis: Org.defaultVisibility(guest ? 'GUEST' : c.user.orgId, c.user.teamId)
     };
   }
 
@@ -342,7 +778,7 @@ var Engine = (function () {
     var list = Object.keys(cnt).filter(function (e) { return ppl[e]; }).sort(function (a, b) { return cnt[b] - cnt[a]; });
     Object.keys(ppl).forEach(function (e) {
       var u = ppl[e];
-      if (list.indexOf(e) < 0 && e !== c.email && ((truthy_(u.isLeader) && u.team === c.user.team) || has(u, 'decide'))) list.push(e);
+      if (list.indexOf(e) < 0 && e !== c.email && ((truthy_(u.isLeader) && u.teamId && u.teamId === c.user.teamId) || has(u, 'decide'))) list.push(e);
     });
     return list.slice(0, 8);
   }
@@ -367,8 +803,6 @@ var Engine = (function () {
     var e = c.email, box = d.box || 'todo', byDoc = groupSteps();
     var st = function (x) { return byDoc[x.docId] || []; };
     var mineActed = function (x, s) { return st(x).some(function (r) { return r.approver === e && s.indexOf(r.status) >= 0; }); };
-    var finForms = {};
-    Db.rows('Forms').forEach(function (f) { if (truthy_(f.financeCoop)) finForms[f.formId] = 1; });
     var filters = {
       todo: function (x) { return x.status === 'progress' && mineActed(x, ['pending']); },
       progress: function (x) { return x.status === 'progress' && (x.author === e || mineActed(x, ['approved'])); },
@@ -376,15 +810,16 @@ var Engine = (function () {
       rejected: function (x) { return (x.status === 'rejected' || x.status === 'withdrawn') && (x.author === e || mineActed(x, ['rejected', 'approved'])); },
       cc: function (x) { return x.status !== 'draft' && (x.cc || []).indexOf(e) >= 0; },
       draft: function (x) { return x.status === 'draft' && x.author === e; },
-      all: function (x) { return x.status !== 'draft' && (has(c.user, 'admin') || finForms[x.formId]); }
+      all: function (x) { return x.status !== 'draft' && canView(x, st(x), c); }
     };
     if (!filters[box]) throw err_('invalid', '잘못된 문서함입니다');
-    if (box === 'all' && !has(c.user, 'admin') && !has(c.user, 'finance')) throw err_('forbidden', '권한이 없습니다');
     var q = String(d.q || '').trim().toLowerCase();
     var docs = Db.rows('Docs').filter(function (x) {
       if (x.status === 'deleted' || !filters[box](x)) return false;
       if (d.formId && x.formId !== d.formId) return false;
       if (d.status && x.status !== d.status) return false;
+      if (d.orgId && x.orgId !== d.orgId) return false;
+      if (d.teamId && x.teamId !== d.teamId) return false;
       var day = String(x.submittedAt || x.createdAt).slice(0, 10);
       if (d.from && day < d.from) return false;
       if (d.to && day > d.to) return false;
@@ -396,7 +831,7 @@ var Engine = (function () {
       total: docs.length,
       items: docs.slice(off, off + lim).map(function (x) {
         return {
-          docId: x.docId, docNo: x.docNo, formId: x.formId, formName: x.formName, kind: x.kind, title: x.title, authorName: x.authorName, team: x.team,
+          docId: x.docId, docNo: x.docNo, formId: x.formId, formName: x.formName, kind: x.kind, title: x.title, authorName: x.authorName, team: Org.teamName(x.teamId) || x.team, org: Org.orgName(x.orgId), visibility: x.visibility,
           amount: x.amount, category: x.category, status: x.status, submittedAt: x.submittedAt, createdAt: x.createdAt, doneAt: x.doneAt,
           line: st(x).slice().sort(function (a, b) { return a.seq - b.seq; }).map(function (r) { return { n: r.approverName, s: r.status, l: r.label, k: truthy_(r.locked) }; })
         };
@@ -425,8 +860,10 @@ var Engine = (function () {
         withdraw: isAuthor && d.status === 'progress' && !started,
         edit: isAuthor && d.status === 'draft', remove: isAuthor && d.status === 'draft',
         addApprover: d.status === 'progress' && (isAuthor || has(c.user, 'admin')),
-        comment: d.status !== 'draft', copy: isAuthor
-      }
+        comment: d.status !== 'draft', copy: isAuthor,
+        share: d.status !== 'draft' && (isAuthor || has(c.user, 'admin') || has(c.user, 'ceo'))
+      },
+      share: { visibility: d.visibility || Org.defaultVisibility(d.orgId, d.teamId), visLabel: Org.VIS[d.visibility || Org.defaultVisibility(d.orgId, d.teamId)], with: (d.shareWith || []).map(Org.shareLabel), org: Org.orgName(d.orgId), team: Org.teamName(d.teamId) }
     };
   }
 
@@ -454,10 +891,12 @@ var Engine = (function () {
       line: cleanLine(d.line, c), amount: f.amountField ? num(data[f.amountField]) : '',
       category: String(data.category || ''), updatedAt: nowIso_()
     };
+    if (d.visibility !== undefined || !prev) base.visibility = Org.VIS[d.visibility] ? d.visibility : Org.defaultVisibility(prev ? prev.orgId : (isGuest(c.user) ? 'GUEST' : c.user.orgId), prev ? prev.teamId : c.user.teamId);
+    if (d.shareWith !== undefined || !prev) base.shareWith = Org.cleanShare(d.shareWith || [], c);
     if (prev) return Db.update('Docs', prev, base);
     var nd = {
       docId: newId('D'), docNo: '', company: c.user.company || '라브', team: c.user.team || '', author: c.email, authorName: c.user.name,
-      status: 'draft', curSeq: '', pdfFileId: '', createdAt: nowIso_(), submittedAt: '', doneAt: '', source: 'native', legacyNo: '', legacyId: ''
+      status: 'draft', curSeq: '', pdfFileId: '', createdAt: nowIso_(), submittedAt: '', doneAt: '', source: 'native', legacyNo: '', legacyId: '', orgId: isGuest(c.user) ? 'GUEST' : (c.user.orgId || ''), teamId: c.user.teamId || ''
     };
     Object.keys(base).forEach(function (k) { nd[k] = base[k]; });
     Db.insert('Docs', nd);
@@ -509,7 +948,7 @@ var Engine = (function () {
 
   function issueNo(d, c) {
     var day = Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyyMMdd');
-    var prefix = (isGuest(c.user) ? 'GUEST' : Db.cfg('docPrefix', '라브')) + '-' + day + '-' + d.kind;
+    var prefix = (isGuest(c.user) ? 'GUEST' : Org.prefixOf(c.user)) + '-' + day + '-' + d.kind;
     var key = 'seq|' + prefix;
     var n = Number(Db.cfg(key, 0)) + 1;
     Db.setCfg(key, n, '문서번호 일련 (자동)');
@@ -641,7 +1080,9 @@ var Engine = (function () {
     var text = String(d.text || '').trim().slice(0, 2000);
     if (!text) throw err_('invalid', '내용을 입력해 주세요');
     Db.insert('Comments', { docId: x.docId, at: nowIso_(), author: c.email, authorName: c.user.name, text: text });
-    if (x.author !== c.email) Out.notify(x.author, x, '새 댓글');
+    var who = {}; who[x.author] = 1; steps(x.docId).forEach(function (r) { who[r.approver] = 1; });
+    delete who[c.email];
+    Object.keys(who).forEach(function (e) { Out.notify(e, x, '새 댓글 (' + c.user.name + '): ' + text.slice(0, 80)); });
     return getDoc(x.docId, c);
   }
 
@@ -659,10 +1100,10 @@ var Engine = (function () {
     if (!st.length) throw err_('invalid', '결재자를 1명 이상 넣어 주세요');
     var people = activePeople(c);
     var cc = (d.cc || []).filter(function (e) { return people[e]; });
-    var patch = { name: name, formId: d.formId || '', steps: st, cc: cc, updatedAt: nowIso_() };
+    var patch = { name: name, formId: d.formId || '', steps: st, cc: cc, updatedAt: nowIso_(), shared: d.shared ? 'Y' : '' };
     if (d.lineId) {
       var l = Db.one('MyLines', 'lineId', d.lineId);
-      if (!l || l.owner !== c.email) throw err_('forbidden', '내 결재선만 수정할 수 있습니다');
+      if (!l || (l.owner !== c.email && !has(c.user, 'admin'))) throw err_('forbidden', '내 결재선만 수정할 수 있습니다');
       return Db.strip(Db.update('MyLines', l, patch));
     }
     var nl = { lineId: newId('L'), owner: c.email, order: Date.now() };
@@ -672,26 +1113,21 @@ var Engine = (function () {
   }
   function lineDelete(d, c) {
     var l = Db.one('MyLines', 'lineId', d.lineId);
-    if (!l || l.owner !== c.email) throw err_('forbidden', '내 결재선만 삭제할 수 있습니다');
+    if (!l || (l.owner !== c.email && !has(c.user, 'admin'))) throw err_('forbidden', '내 결재선만 삭제할 수 있습니다');
     Db.update('MyLines', l, { owner: '', name: '(삭제) ' + l.name, updatedAt: nowIso_() });
     return true;
   }
 
-  // ---------- 관리자 ----------
-  function needAdmin(c) { if (!has(c.user, 'admin')) throw err_('forbidden', '관리자만 가능합니다'); }
-  function adminUsers(c) { needAdmin(c); return Db.rows('Users').map(Db.strip); }
-  function adminUpdateUser(d, c) {
-    needAdmin(c);
-    var u = Db.one('Users', 'email', d.email);
-    if (!u) throw err_('invalid', '사용자를 찾을 수 없습니다');
-    var wasPending = u.status === 'pending', p = {};
-    ['name', 'company', 'team', 'title', 'isLeader', 'roles', 'status'].forEach(function (k) { if (d.patch && k in d.patch) p[k] = d.patch[k]; });
-    if (p.roles && Array.isArray(p.roles)) p.roles = p.roles.join(',');
-    if (u.email === c.email && p.roles != null && String(p.roles).indexOf('admin') < 0) throw err_('invalid', '내 관리자 권한은 스스로 뺄 수 없습니다');
-    p.updatedAt = nowIso_();
-    Db.update('Users', u, p);
-    if (wasPending && u.status === 'active') Out.mail(u.email, '가입이 승인되었습니다', '<p>이제 라이브 전자결재를 사용할 수 있습니다.</p><p><a href="' + (prop_('APP_URL') || '') + '">열기</a></p>');
-    return Db.strip(u);
+  /** 공유 설정 변경: 공개 범위 + 추가 공유 대상 (기안자·최고관리자·대표) */
+  function shareSet(d, c) {
+    var x = doc(d.docId);
+    if (x.status === 'draft') throw err_('invalid', '상신 후에 바꿀 수 있습니다. 임시저장 문서는 작성 화면에서 설정해 주세요');
+    if (x.author !== c.email && !has(c.user, 'admin') && !has(c.user, 'ceo')) throw err_('forbidden', '기안자만 공유 설정을 바꿀 수 있습니다');
+    var vis = Org.VIS[d.visibility] ? d.visibility : (x.visibility || Org.defaultVisibility(x.orgId, x.teamId));
+    var sw = Org.cleanShare(d.shareWith || [], c);
+    Db.update('Docs', x, { visibility: vis, shareWith: sw, updatedAt: nowIso_() });
+    log(x.docId, c.email, '공유 설정', Org.VIS[vis] + (sw.length ? ' + ' + sw.map(function (k) { return Org.shareLabel(k).name; }).join(', ') : ''));
+    return getDoc(x.docId, c);
   }
 
   // ---------- 규칙·매뉴얼 ----------
@@ -856,15 +1292,14 @@ var Engine = (function () {
     });
     Object.keys(digest).forEach(function (to) {
       var url = prop_('APP_URL') || '';
-      var li = digest[to].map(function (it) { return '<li>' + esc_(it.x.docNo) + ' ' + esc_(it.x.title) + ' (' + esc_(it.x.authorName) + ', ' + it.days + '일째)</li>'; }).join('');
-      Out.mail(to, '결재 대기 ' + digest[to].length + '건', '<p>아래 문서가 결재를 기다리고 있습니다.</p><ul>' + li + '</ul><p><a href="' + url + '#/box/todo">결재 대기함 열기</a></p>');
+      Notify.send(to, '결재 대기 ' + digest[to].length + '건 (결재 안 함)', digest[to].map(function (it) { return '· ' + it.x.docNo + ' ' + it.x.title + ' (' + it.x.authorName + ', ' + it.days + '일째)'; }).join('\n'), url + '#/box/todo', { event: '리마인드' });
     });
   }
 
   return {
     publicUser: publicUser, register: register, registerGuest: registerGuest, isGuest: isGuest, guides: guides, guideSave: guideSave, requests: requests, reqGet: reqGet, reqSave: reqSave, reqAct: reqAct, optionLists: optionLists, boot: boot, list: list, getDoc: getDoc, save: save, submit: submit, act: act,
     bulkApprove: bulkApprove, withdraw: withdraw, addApprover: addApprover, comment: comment, remove: remove,
-    lineSave: lineSave, lineDelete: lineDelete, adminUsers: adminUsers, adminUpdateUser: adminUpdateUser, daily: daily,
+    lineSave: lineSave, lineDelete: lineDelete, shareSet: shareSet, daily: daily,
     _has: has
   };
 })();
@@ -959,11 +1394,11 @@ var Out = (function () {
     try { MailApp.sendEmail({ to: to, subject: '[라이브 전자결재] ' + subject, htmlBody: html, name: '라이브 전자결재' }); }
     catch (e) { console.error('mail fail', to, e); }
   }
+  /** 문서 관련 알림: 메일 + 사업장 메신저(플로우/구글챗). 자세한 규칙은 Notify.gs */
   function notify(to, d, what) {
     var url = (prop_('APP_URL') || '') + '#/doc/' + d.docId;
-    mail(to, what + ' - ' + d.title,
-      '<p><b>' + esc_(what) + '</b></p><p>' + esc_(d.docNo || '') + ' ' + esc_(d.title) + '<br>' + esc_(d.formName) + ' · 기안자 ' + esc_(d.authorName) +
-      (d.amount ? ' · ' + Number(d.amount).toLocaleString('ko-KR') + '원' : '') + '</p><p><a href="' + url + '">문서 열기</a></p>');
+    var text = (d.docNo || '') + ' ' + d.title + '\n' + d.formName + ' · 기안자 ' + d.authorName + (d.amount ? ' · ' + Number(d.amount).toLocaleString('ko-KR') + '원' : '');
+    Notify.send(to, what + ' - ' + d.title, text, url, { event: what });
   }
 
   return { upload: upload, checkFiles: checkFiles, file: file, pdf: pdf, mail: mail, notify: notify };
@@ -1212,13 +1647,14 @@ function setup() {
 
   // 3) 기본 데이터 (비어 있을 때만)
   if (!Db.rows('Config').length) Db.insertMany('Config', SEED_CONFIG);
+  if (!Db.rows('Orgs').length) Db.insertMany('Orgs', SEED_ORGS);
   if (!Db.rows('Teams').length) Db.insertMany('Teams', SEED_TEAMS);
   if (!Db.rows('Forms').length) Db.insertMany('Forms', SEED_FORMS);
 
   // 4) 실행 계정을 관리자로
   var me = Session.getEffectiveUser().getEmail().toLowerCase();
   if (!Db.one('Users', 'email', me)) {
-    Db.insert('Users', { email: me, name: '관리자', company: '라브', team: '개발팀', title: '', isLeader: '', roles: 'admin', status: 'active', createdAt: nowIso_(), updatedAt: nowIso_() });
+    Db.insert('Users', { email: me, name: '최고관리자', company: '라오', team: '전략기획팀(개발팀)', title: '', isLeader: '', roles: 'admin', status: 'active', createdAt: nowIso_(), updatedAt: nowIso_(), orgId: 'LAO', teamId: 'T1', approvedBy: 'system', approvedAt: nowIso_(), notify: {}, flowId: me });
   }
   upgrade_();
 
@@ -1233,6 +1669,26 @@ function setup() {
 
 /** 기존 DB를 새 버전에 맞춘다 (여러 번 실행해도 안전) */
 function upgrade_() {
+  // v0.6: 사업장·부서(플로우 조직도 기준), 로그인 정책, 문서 공개 범위
+  if (!Db.rows('Orgs').length) Db.insertMany('Orgs', SEED_ORGS);
+  if (!Db.rows('Teams').some(function (t) { return t.teamId; })) {
+    Db.rows('Teams').forEach(function (t) { Db.update('Teams', t, { active: 'N' }); });
+    Db.insertMany('Teams', SEED_TEAMS);
+  }
+  Db.rows('Users').forEach(function (u) {
+    if (u.orgId) return;
+    if (String(u.roles).indexOf('guest') >= 0) { Db.update('Users', u, { orgId: 'GUEST', flowId: u.email }); return; }
+    var tid = OLD_TEAM_MAP[u.team] || '', tm = Db.one('Teams', 'teamId', tid), og = tm && Db.one('Orgs', 'orgId', tm.orgId);
+    Db.update('Users', u, { orgId: og ? og.orgId : '', teamId: tid, team: tm ? tm.team : u.team, company: og ? og.name : u.company, flowId: u.email, approvedBy: u.status === 'active' ? 'system' : '', approvedAt: u.status === 'active' ? u.createdAt : '' });
+  });
+  Db.rows('Docs').forEach(function (d) {
+    if (d.orgId) return;
+    var au = Db.one('Users', 'email', d.author);
+    var oid = au ? au.orgId : '', tid2 = au ? au.teamId : '';
+    Db.update('Docs', d, { orgId: oid, teamId: tid2, visibility: Org.defaultVisibility(oid, tid2), shareWith: [] });
+  });
+  if (Number(Db.cfg('policyVersion', 0)) < 6) { Db.setCfg('guestMode', 'off', '지메일 처음 로그인: off=최고관리자 승인 후 사용, auto=게스트 자동 입장'); Db.setCfg('policyVersion', 6, '로그인·공개 범위 정책 버전 (자동)'); }
+  if (typeof importRoster_ === 'function') importRoster_(); // Roster.gs (실제 인원 명단. 공개 저장소에는 올리지 않는다)
   // v0.4: 지출결의서에 '지출 유형' 항목 추가
   var exp = Db.one('Forms', 'formId', 'EXP');
   if (exp && !(exp.fields || []).some(function (f) { return f.key === 'expType'; })) {
@@ -1308,15 +1764,26 @@ var SEED_CONFIG = [
   { key: 'remindDays', value: 2, note: '결재 대기 N일째부터 매일 09:00 리마인드 메일 (0=끔)' },
   { key: 'autoApproveDays', value: 0, note: 'N일 지나면 자동 승인 (0=끔, 재무 협조는 제외)' },
   { key: 'decideRules', value: '', note: '금액별 전결 기준 (추후 입력 예정)' },
-  { key: 'guestMode', value: 'auto', note: '회사 외 구글 계정: auto=게스트 공간으로 자동 입장, off=막음' },
+  { key: 'guestMode', value: 'off', note: '지메일 처음 로그인: off=최고관리자 승인 후 사용(기본), auto=승인 없이 게스트 공간으로 자동 입장' },
   { key: 'appVersion', value: '0.5.0', note: '현재 버전. 개선 요청을 반영완료로 바꿀 때 기본으로 붙는 버전 표시' },
   { key: 'optionLearnAt', value: 3, note: '드롭다운에 없는 값을 직접 입력해 이 횟수 이상 쓰이면 목록에 자동 추가' }
 ];
 
+/**
+ * 사업장 2개 (플로우 조직도 기준). 서로 분리되어 있고, 참조·협조·결재선은 서로 걸 수 있다.
+ *  LAO  라오 = 라이브오랄스(주식회사 라브). 같은 사업장 문서는 서로 보이는 것이 기본, 알림 = 플로우 개인 채팅
+ *  LIVE 라이브 = 라이브치과병원 관리부서. 강남점·인천점·주식회사 라브를 관리. 알림 = 구글챗
+ */
+var SEED_ORGS = [
+  { orgId: 'LAO', name: '라오', fullName: '라이브오랄스 (주식회사 라브)', kind: 'business', prefix: '라브', defaultVisibility: 'org', channel: 'flow', managed: [], order: 1, active: 'Y', note: '' },
+  { orgId: 'LIVE', name: '라이브', fullName: '라이브치과병원 관리부서', kind: 'admin', prefix: '라이브', defaultVisibility: 'team', channel: 'gchat', managed: ['라이브치과병원 강남점', '라이브치과병원 인천점', '주식회사 라브'], order: 2, active: 'Y', note: '' }
+];
 var SEED_TEAMS = [
-  ['라브', '개발팀'], ['라브', '마케팅팀'], ['라브', '국내 영업팀'], ['라브', '영업지원팀'], ['라브', '디자인팀'], ['라브', '해외 영업팀'], ['라브', '김포 물류팀'],
-  ['경영지원실', '인사팀'], ['경영지원실', '재무팀'], ['경영지원실', '시설팀'], ['대표', '대표']
-].map(function (r, i) { return { company: r[0], team: r[1], parent: '', leaderEmail: '', order: i + 1 }; });
+  ['T1', 'LAO', '전략기획팀(개발팀)', 1], ['T2', 'LAO', '디자인팀', 2], ['T3', 'LAO', '영업팀(국내,해외)', 3], ['T4', 'LAO', '마케팅팀', 4], ['T5', 'LAO', '물류팀', 5],
+  ['T6', 'LIVE', '인사팀', 6], ['T7', 'LIVE', '재무팀', 7], ['T8', 'LIVE', '시설팀', 8], ['T9', 'LIVE', '기획실', 9]
+].map(function (r) { return { company: r[1] === 'LAO' ? '라오' : '라이브', team: r[2], parent: '', leaderEmail: '', order: r[3], teamId: r[0], orgId: r[1], code: String(r[3]), shareTeams: [], visibility: '', active: 'Y' }; });
+// 예전 부서 이름 → 새 부서 (기존 사용자 연결용)
+var OLD_TEAM_MAP = { '개발팀': 'T1', '디자인팀': 'T2', '국내 영업팀': 'T3', '해외 영업팀': 'T3', '마케팅팀': 'T4', '김포 물류팀': 'T5', '인사팀': 'T6', '재무팀': 'T7', '시설팀': 'T8', '대표': 'T6', '영업지원팀': 'T3' };
 
 // 증빙방식: 마이라이브 라브 1년 사용 빈도 순 (전자세금계산서 404, 카드영수증 384, 증빙없음 214, 기타 192, ...)
 var EVIDENCE = ['전자세금계산서', '카드영수증', '증빙없음', '기타', '현금영수증', '간이영수증', '계산서', '종이세금계산서', '사업자지출증빙', '기부영수증', '종이계산서'];

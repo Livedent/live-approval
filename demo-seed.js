@@ -5,22 +5,32 @@
 (function (G) {
   'use strict';
   var L = '@liveorals.com', H = '@liveliveh.com';
-  G.DEMO_PEOPLE = [
-    ['jm.lee' + L, '이재명', '라브', '개발팀', '실장', 'Y', 'admin'],
-    ['sm.choi' + L, '최성민', '라브', '개발팀', '과장'], ['hh.won' + L, '원현호', '라브', '개발팀', '사원'],
-    ['hs.choi' + L, '최행순', '라브', '마케팅팀', '팀장', 'Y'], ['jy.bae' + L, '배지영', '라브', '마케팅팀', '대리'],
-    ['hj.park' + L, '박현진', '라브', '마케팅팀', '대리'], ['ye.lee' + L, '이예은', '라브', '마케팅팀', '사원'],
-    ['hj.kim' + L, '김혜진B', '라브', '마케팅팀', '사원'], ['he.jung' + L, '정하은', '라브', '마케팅팀', '사원'],
-    ['jk.jang' + L, '장재권', '라브', '국내 영업팀', '팀장', 'Y'], ['mr.oh' + L, '오미리', '라브', '국내 영업팀', '과장'],
-    ['jy.kim' + L, '김지영', '라브', '디자인팀', '과장', 'Y'], ['jw.lim' + L, '임준우', '라브', '디자인팀', '사원'], ['wr.park' + L, '박원렬', '라브', '디자인팀', '사원'],
-    ['jy.lee' + L, '이재연', '라브', '해외 영업팀', '과장', 'Y'],
-    ['jh.lee' + L, '이정호', '라브', '김포 물류팀', '부팀장', 'Y'], ['hc.choi' + L, '최형철', '라브', '김포 물류팀', '대리'],
-    ['bj.son' + L, '손복주', '라브', '김포 물류팀', '소장'], ['hr.kim' + L, '김화련', '라브', '김포 물류팀', '반장'], ['ms.kim' + L, '김미숙', '라브', '김포 물류팀', '반장'],
-    ['jy.ahn' + H, '안준영', '경영지원실', '인사팀', '팀장', 'Y'], ['ks.jang' + H, '장경선', '경영지원실', '인사팀', '대리'], ['sa.park' + H, '박수아', '경영지원실', '인사팀', '사원'],
-    ['mj.kim' + H, '김민주3', '경영지원실', '재무팀', '대리', '', 'finance'], ['my.sim' + H, '심미연', '경영지원실', '재무팀', '대리', '', 'finance'],
-    ['dh.kim' + H, '김대환', '경영지원실', '시설팀', '대리'], ['mj.song' + H, '송민재', '경영지원실', '시설팀', '대리'],
-    ['jw.choi' + H, '최정우', '대표', '대표', '원장', 'Y', 'decide']
-  ];
+  G.DEMO_PEOPLE = [['jm.lee@liveorals.com','이재명','라오','전략기획팀(개발팀)','실장','Y','admin'],
+    ['sm.choi@liveorals.com','최성민','라오','전략기획팀(개발팀)','과장'],
+    ['hh.won@liveorals.com','원현호','라오','전략기획팀(개발팀)','사원'],
+    ['hs.choi@liveorals.com','최행순','라오','마케팅팀','팀장','Y'],
+    ['jy.bae@liveorals.com','배지영','라오','마케팅팀','대리'],
+    ['hj.park@liveorals.com','박현진','라오','마케팅팀','대리'],
+    ['ye.lee@liveorals.com','이예은','라오','마케팅팀','사원'],
+    ['hj.kim@liveorals.com','김혜진','라오','마케팅팀','사원'],
+    ['he.jung@liveorals.com','정하은','라오','마케팅팀','사원'],
+    ['jk.jang@liveorals.com','장재권','라오','영업팀(국내,해외)','팀장','Y'],
+    ['mr.oh@liveorals.com','오미리','라오','영업팀(국내,해외)','과장'],
+    ['jy.lee@liveorals.com','이재연','라오','영업팀(국내,해외)','과장'],
+    ['jy.kim@liveorals.com','김지영','라오','디자인팀','과장','Y'],
+    ['jw.lim@liveorals.com','임준우','라오','디자인팀','사원'],
+    ['wr.park@liveorals.com','박원렬','라오','디자인팀','사원'],
+    ['jh.lee@liveorals.com','이정호','라오','물류팀','부팀장','Y'],
+    ['hc.choi@liveorals.com','최형철','라오','물류팀','대리'],
+    ['jy.ahn@liveliveh.com','안준영','라이브','인사팀','팀장','Y'],
+    ['ks.jang@liveliveh.com','장경선','라이브','인사팀','대리'],
+    ['sa.park@liveliveh.com','박수아','라이브','인사팀','사원'],
+    ['mj.kim@liveliveh.com','김민주3','라이브','재무팀','대리','','finance'],
+    ['my.sim@liveliveh.com','심미연','라이브','재무팀','대리','','finance'],
+    ['dh.kim@liveliveh.com','김대환','라이브','시설팀','대리'],
+    ['mj.song@liveliveh.com','송민재','라이브','시설팀','대리'],
+    ['ek.song@liveliveh.com','송은경','라이브','기획실','대표','Y','ceo'],
+    ['jw.choi@liveliveh.com','최정우','라이브','인사팀','대표','','ceo,decide']];
   var E = {};
   G.DEMO_PEOPLE.forEach(function (p) { E[p[1]] = p[0]; });
   G.DEMO_EMAIL = E;
@@ -30,9 +40,11 @@
     G.STUB_OWNER = E['이재명'];
     setup();
     var me = Db.one('Users', 'email', E['이재명']);
-    Db.update('Users', me, { name: '이재명', team: '개발팀', title: '실장', isLeader: 'Y' });
+    Db.update('Users', me, { name: '이재명', title: '실장', isLeader: 'Y' });
+    var tidOf = function (name) { var t = Db.rows('Teams').filter(function (x) { return x.team === name && x.teamId; })[0]; return t ? t : { teamId: '', orgId: '' }; };
     Db.insertMany('Users', G.DEMO_PEOPLE.slice(1).map(function (p) {
-      return { email: p[0], name: p[1], company: p[2], team: p[3], title: p[4], isLeader: p[5] || '', roles: p[6] || '', status: 'active', createdAt: nowIso_(), updatedAt: nowIso_() };
+      var tm = tidOf(p[3]);
+      return { email: p[0], name: p[1], company: p[2], team: p[3], title: p[4], isLeader: p[5] || '', roles: p[6] || '', status: 'active', createdAt: nowIso_(), updatedAt: nowIso_(), orgId: tm.orgId, teamId: tm.teamId, approvedBy: 'system', approvedAt: nowIso_(), notify: {}, flowId: p[0] };
     }));
     var step = function (names, label) { return { label: label || '승인', mode: 'AND', approvers: names.map(function (n) { return E[n]; }) }; };
 
@@ -77,7 +89,7 @@
     call(E['이재명'], 'lineSave', { name: '지출 기본', formId: 'EXP', steps: [step(['최정우'])] });
 
     // 7) 가입 대기자
-    call('new.user' + L, 'register', { name: '신규입사자', company: '라브', team: '영업지원팀', title: '사원' });
+    call('new.user' + L, 'register', { name: '신규입사자', teamId: 'T3', title: '사원' });
     G.MAIL_OUTBOX.length = 0;
   };
 })(typeof globalThis !== 'undefined' ? globalThis : window);

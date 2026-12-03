@@ -66,7 +66,8 @@
     const name = CFG.APP_NAME || '라이브 전자결재';
     app.innerHTML = `<div class="center"><div class="card login"><div class="logo">LIVE</div><h1>${esc(name)}</h1>
       <p class="sub">회사 구글 계정(@liveorals.com, @liveliveh.com)으로 로그인하세요</p>
-      ${DEMO ? demoWho() : '<div id="gbtn"></div>'}${msg ? `<p class="err">${esc(msg)}</p>` : ''}</div></div>`;
+      ${DEMO ? demoWho() : '<div id="gbtn"></div>'}${msg ? `<p class="err">${esc(msg)}</p>` : ''}
+      ${DEMO ? (CFG.API_URL ? '<p><a href="./">회사 계정 로그인으로 돌아가기</a></p>' : '') : '<div class="sep"></div><p class="sub">회사 계정이 없는 게스트는 가짜 데이터로 둘러볼 수 있어요.</p><a class="btn wide" href="?demo=1">게스트로 둘러보기</a>'}</div></div>`;
     if (DEMO) return;
     loadScript('https://accounts.google.com/gsi/client').then(() => {
       google.accounts.id.initialize({ client_id: CFG.CLIENT_ID, callback: r => { setToken(r.credential); start(); }, auto_select: true, cancel_on_tap_outside: false });
@@ -75,7 +76,7 @@
     }).catch(() => toast('구글 로그인 모듈을 불러오지 못했습니다', true));
   }
   function demoWho() {
-    return `<p><span class="demo">체험 모드</span> 데이터는 이 브라우저에만 저장됩니다. 누구로 들어갈까요?</p>
+    return `<p><span class="demo">게스트 체험</span> 실제 회사 데이터가 아닌 가짜 데이터이고, 이 브라우저에만 저장됩니다. 누구로 들어갈까요? (들어간 뒤 로그아웃하면 다른 사람으로 바꿔 결재 흐름을 볼 수 있어요)</p>
       <div class="who">${window.DEMO_PEOPLE.map(p => `<button data-a="demo-as" data-e="${esc(p[0])}"><b>${esc(p[1])}</b><small>${esc(p[3])}</small></button>`).join('')}</div>
       <p><button class="link" data-a="demo-reset">체험 데이터 처음으로</button></p>`;
   }

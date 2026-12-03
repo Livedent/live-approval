@@ -536,3 +536,5 @@ body.doc2-open .panel2 { display: flex; }
 .dashbtn.on { box-shadow: 0 0 0 2px #7aa5f0 inset; }
 .dashbtn .ico { width: 20px; height: 20px; }
 .rulebtn, .reqbtn { margin-top: 8px; }
+
+.chip.cpy { background: #e3f0ff; color: #1b4fa8; font-size: 11px; padding: 1px 7px; }

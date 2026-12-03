@@ -23,7 +23,7 @@ var PUBLIC_ACTIONS = { me: 1, teams: 1, register: 1 };
 // 데이터를 바꾸는 동작은 잠금(LockService) 안에서 실행
 var WRITE_ACTIONS = {
   register: 1, save: 1, submit: 1, act: 1, bulkApprove: 1, withdraw: 1, addApprover: 1,
-  comment: 1, remove: 1, lineSave: 1, lineDelete: 1, adminUpdateUser: 1, adminBulk: 1, teamSave: 1, orgSave: 1, attachFolderSave: 1, docEdit: 1, adminUpdateUsers: 1, sampleLoad: 1, sampleClear: 1, drivesSync: 1, shipCheck: 1, shipResync: 1, shareSet: 1, prefsSave: 1, guideSave: 1, reqSave: 1, reqAct: 1
+  comment: 1, remove: 1, lineSave: 1, lineDelete: 1, adminUpdateUser: 1, adminBulk: 1, teamSave: 1, orgSave: 1, attachFolderSave: 1, docEdit: 1, adminUpdateUsers: 1, sampleLoad: 1, sampleClear: 1, legacyCheck: 1, legacyImport: 1, legacyClear: 1, drivesSync: 1, shipCheck: 1, shipResync: 1, shareSet: 1, prefsSave: 1, guideSave: 1, reqSave: 1, reqAct: 1
 };
 
 var ROUTES = {
@@ -56,6 +56,9 @@ var ROUTES = {
   adminUpdateUsers: function (d, c) { return Org.saveUsers(d, c); },
   sampleLoad: function (d, c) { return Engine.sampleLoad(d, c); },
   sampleClear: function (d, c) { return Engine.sampleClear(d, c); },
+  legacyCheck: function (d, c) { return Engine.legacyCheck(d, c); },
+  legacyImport: function (d, c) { return Engine.legacyImport(d, c); },
+  legacyClear: function (d, c) { return Engine.legacyClear(d, c); },
   drivesSync: function (d, c) { var r = Drives.syncAll(c); r.chart = Org.chart(c); return r; },
   drivesStatus: function (d, c) { return Drives.status(c); },
   shipCheck: function (d, c) { return Ship.check(c); },
@@ -651,7 +654,7 @@ var Dash = (function () {
     Db.rows('Steps').forEach(function (r) { (byDoc[r.docId] = byDoc[r.docId] || []).push(r); });
     var drafts = 0, docs = [];
     Db.rows('Docs').forEach(function (x) {
-      if (x.status === 'deleted' || x.source === 'sample') return;
+      if (x.status === 'deleted' || x.source === 'sample' || x.source === 'legacy') return;
       if (x.status === 'draft') { if (x.author === e) drafts++; return; }
       if (Org.canView(x, byDoc[x.docId] || [], c)) docs.push(x);
     });
@@ -874,7 +877,7 @@ var Ship = (function () {
   function resync(d, c) {
     if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다');
     var x = Db.one('Docs', 'docId', d.docId);
-    if (!x || x.formId !== 'SHP' || !x.docNo || x.source === 'sample') throw err_('invalid', '상신된 출고요청서만 다시 쓸 수 있습니다');
+    if (!x || x.formId !== 'SHP' || !x.docNo || x.source === 'sample' || x.source === 'legacy') throw err_('invalid', '상신된 출고요청서만 다시 쓸 수 있습니다');
     if (!enabled(x)) throw err_('invalid', '발송리스트 시트가 지정되지 않았습니다');
     if (x.status === 'withdrawn' || x.status === 'deleted') throw err_('invalid', '회수·삭제된 문서입니다');
     var n = sync(x, x.status === 'done' ? '승인' : (x.status === 'rejected' ? '반려' : '예정'));
@@ -1159,8 +1162,9 @@ var Engine = (function () {
       draft: function (x) { return x.status === 'draft' && x.author === e; },
       all: function (x) { return x.status !== 'draft' && canView(x, st(x), c); },
       sample: function (x) { return x.source === 'sample' && canView(x, st(x), c); },
+      legacy: function (x) { return x.source === 'legacy' && canView(x, st(x), c); },
       // 내가 볼 수 있는 전체 문서 중 상태별 (다른 사람이 올린 문서 포함)
-      alldone: function (x) { return x.status === 'done' && x.source !== 'sample' && canView(x, st(x), c); },
+      alldone: function (x) { return x.status === 'done' && x.source !== 'sample' && x.source !== 'legacy' && canView(x, st(x), c); },
       allprogress: function (x) { return x.status === 'progress' && canView(x, st(x), c); },
       allrejected: function (x) { return (x.status === 'rejected' || x.status === 'withdrawn') && canView(x, st(x), c); }
     };
@@ -1184,7 +1188,7 @@ var Engine = (function () {
       items: docs.slice(off, off + lim).map(function (x) {
         return {
           docId: x.docId, docNo: x.docNo, formId: x.formId, formName: x.formName, kind: x.kind, title: x.title, authorName: x.authorName, team: Org.teamName(x.teamId) || x.team, org: Org.orgName(x.orgId), visibility: x.visibility,
-          sample: x.source === 'sample', amount: x.amount, category: x.category, status: x.status, submittedAt: x.submittedAt, createdAt: x.createdAt, doneAt: x.doneAt,
+          sample: x.source === 'sample', legacy: x.source === 'legacy', amount: x.amount, category: x.category, status: x.status, submittedAt: x.submittedAt, createdAt: x.createdAt, doneAt: x.doneAt,
           line: st(x).slice().sort(function (a, b) { return a.seq - b.seq; }).map(function (r) { return { n: r.approverName, s: r.status, l: r.label, k: truthy_(r.locked) }; })
         };
       }),
@@ -1212,9 +1216,9 @@ var Engine = (function () {
         withdraw: isAuthor && d.status === 'progress' && !started,
         edit: isAuthor && d.status === 'draft', remove: isAuthor && d.status === 'draft',
         addApprover: d.status === 'progress' && (isAuthor || has(c.user, 'admin')),
-        comment: d.status !== 'draft', copy: isAuthor || d.source === 'sample',
-        docEdit: d.source !== 'sample' && d.formId === 'SHP' && (isAuthor || has(c.user, 'admin')) && (d.status === 'progress' || d.status === 'done'),
-        shipResync: d.source !== 'sample' && d.formId === 'SHP' && has(c.user, 'admin') && !!d.docNo && d.status !== 'draft' && d.status !== 'withdrawn',
+        comment: d.status !== 'draft', copy: isAuthor || d.source === 'sample' || d.source === 'legacy',
+        docEdit: d.source !== 'sample' && d.source !== 'legacy' && d.formId === 'SHP' && (isAuthor || has(c.user, 'admin')) && (d.status === 'progress' || d.status === 'done'),
+        shipResync: d.source !== 'sample' && d.source !== 'legacy' && d.formId === 'SHP' && has(c.user, 'admin') && !!d.docNo && d.status !== 'draft' && d.status !== 'withdrawn',
         share: d.status !== 'draft' && (isAuthor || has(c.user, 'admin') || has(c.user, 'ceo'))
       },
       related: relatedDocs(d, c),
@@ -1430,7 +1434,7 @@ var Engine = (function () {
   /** 상신 후 출고요청서 내용 수정 (기안자·최고관리자). 발송리스트 시트도 같은 문서번호 줄을 함께 고친다 */
   function docEdit(d, c) {
     var x = doc(d.docId), f = form(x.formId);
-    if (x.formId !== 'SHP' || x.source === 'sample') throw err_('invalid', '출고요청서만 상신 후 내용을 고칠 수 있습니다 (예시 문서 제외)');
+    if (x.formId !== 'SHP' || x.source === 'sample' || x.source === 'legacy') throw err_('invalid', '출고요청서만 상신 후 내용을 고칠 수 있습니다 (예시 문서 제외)');
     if (x.author !== c.email && !has(c.user, 'admin')) throw err_('forbidden', '기안자나 최고관리자만 고칠 수 있습니다');
     if (x.status !== 'progress' && x.status !== 'done') throw err_('closed', '진행 중이거나 완료된 문서만 고칠 수 있습니다');
     var data = d.data || {}, title = String(d.title == null ? x.title : d.title).trim().slice(0, 200);
@@ -1475,6 +1479,51 @@ var Engine = (function () {
       added++;
     });
     return { added: added };
+  }
+  // ---------- 마이라이브에서 복사한 문서 ----------
+  /** 이미 복사한 마이라이브 문서번호·idx 찾기 (중복 방지용, 읽기만) */
+  function legacyCheck(d, c) {
+    if (!has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다');
+    var nos = {}, ids = {};
+    (d.items || []).forEach(function (s) { if (s.no) nos[String(s.no)] = 1; if (s.idx) ids[String(s.idx)] = 1; });
+    var found = [];
+    Db.rows('Docs').forEach(function (x) { if (x.status !== 'deleted' && x.source === 'legacy' && (nos[x.legacyNo] || ids[String(x.legacyId)])) found.push({ no: x.legacyNo, idx: x.legacyId, docNo: x.docNo }); });
+    return { found: found };
+  }
+  /** 최고관리자: 마이라이브 완료 문서를 '(복사)' 표시로 가져온다. 마이라이브 문서번호/idx가 같으면 건너뛴다.
+   *  결재·알림·시트·통계에는 영향이 없는 이전 기록(source=legacy). d.docs = [{ idx, no, formId, title, teamId, authorName, data, steps, files, at }] */
+  function legacyImport(d, c) {
+    if (!has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다');
+    var have = {}, haveNo = {};
+    Db.rows('Docs').forEach(function (x) { if (x.status !== 'deleted' && x.source === 'legacy') { have[String(x.legacyId)] = 1; haveNo[x.legacyNo] = 1; } });
+    var added = 0, skipped = [];
+    (d.docs || []).slice(0, 80).forEach(function (s) {
+      var idx = String(s.idx || ''), no = String(s.no || '');
+      if (!idx || !no) { skipped.push({ no: no, why: '번호 없음' }); return; }
+      if (have[idx] || haveNo[no]) { skipped.push({ no: no, why: '이미 복사됨' }); return; }
+      var f = Db.one('Forms', 'formId', s.formId), tm = Org.teamById(s.teamId);
+      if (!f || !tm || tm.orgId !== 'LAO') { skipped.push({ no: no, why: '서식·부서 확인 필요' }); return; }
+      var data = s.data && typeof s.data === 'object' ? s.data : {};
+      var at = /^\d{4}-\d{2}-\d{2}/.test(String(s.at || '')) ? new Date(String(s.at).slice(0, 10) + 'T09:00:00+09:00').toISOString() : nowIso_();
+      var id = newId('L'), title = String(s.title || '').replace(/^\(복사\)\s*/, '');
+      Db.insert('Docs', { docId: id, docNo: no + ' (복사)', formId: f.formId, formName: f.name, kind: f.kind, company: tm.company || '라오', team: tm.team, title: ('(복사) ' + title).slice(0, 200),
+        author: 'legacy', authorName: String(s.authorName || '').slice(0, 30), amount: f.amountField ? num(data[f.amountField]) : '', category: String(data.category || ''), status: 'done', curSeq: '', data: data,
+        files: (s.files || []).slice(0, 20).map(function (x) { return { kind: 'link', url: String(x.url || '').slice(0, 300), name: String(x.name || '').slice(0, 120) }; }), cc: [], refs: [], line: [], pdfFileId: '',
+        createdAt: at, submittedAt: at, doneAt: at, updatedAt: at, source: 'legacy', legacyNo: no, legacyId: idx, orgId: 'LAO', teamId: tm.teamId, visibility: 'org', shareWith: [] });
+      Db.insertMany('Steps', (s.steps || []).slice(0, 10).map(function (r, i) {
+        return { docId: id, seq: i + 1, label: String(r.label || '승인').slice(0, 10), mode: 'AND', approver: 'legacy', approverName: String(r.name || '').slice(0, 30), status: 'approved', locked: '', actedAt: at, comment: '', pendingAt: '' };
+      }));
+      log(id, 'system', '복사', '마이라이브 ' + no + ' 문서를 복사했습니다 (이전 기록)');
+      have[idx] = 1; haveNo[no] = 1; added++;
+    });
+    return { added: added, skipped: skipped };
+  }
+  /** 최고관리자: 복사한 문서 모두 숨기기 */
+  function legacyClear(d, c) {
+    if (!has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다');
+    var n = 0;
+    Db.rows('Docs').forEach(function (x) { if (x.source === 'legacy' && x.status !== 'deleted') { Db.update('Docs', x, { status: 'deleted', updatedAt: nowIso_() }); n++; } });
+    return { removed: n };
   }
   /** 최고관리자: 예시 문서 모두 지우기 (숨김 처리) */
   function sampleClear(d, c) {
@@ -1738,7 +1787,7 @@ var Engine = (function () {
 
   return {
     publicUser: publicUser, register: register, registerGuest: registerGuest, isGuest: isGuest, guides: guides, guideSave: guideSave, requests: requests, reqGet: reqGet, reqSave: reqSave, reqAct: reqAct, optionLists: optionLists, boot: boot, list: list, getDoc: getDoc, save: save, submit: submit, act: act,
-    bulkApprove: bulkApprove, docEdit: docEdit, sampleLoad: sampleLoad, sampleClear: sampleClear, withdraw: withdraw, addApprover: addApprover, comment: comment, remove: remove,
+    bulkApprove: bulkApprove, docEdit: docEdit, sampleLoad: sampleLoad, sampleClear: sampleClear, legacyCheck: legacyCheck, legacyImport: legacyImport, legacyClear: legacyClear, withdraw: withdraw, addApprover: addApprover, comment: comment, remove: remove,
     lineSave: lineSave, lineDelete: lineDelete, shareSet: shareSet, daily: daily,
     _has: has
   };

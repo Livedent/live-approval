@@ -6,6 +6,8 @@
   'use strict';
   const CFG = window.APP_CONFIG || {};
   const DEMO = !CFG.API_URL || new URLSearchParams(location.search).has('demo');
+  // 운영 주소에서는 '로그인 없이 체험(게스트 입장)'을 막는다 (개발용 localhost에서만 ?demo=1 동작)
+  if (DEMO && CFG.API_URL && /\.github\.io$/.test(location.hostname)) { location.replace(location.pathname); return; }
   const app = document.getElementById('app');
   const TKEY = DEMO ? 'la_demo_t' : 'la_t'; // 게스트(체험)와 실제 로그인을 섞지 않음
 
@@ -164,7 +166,7 @@
     app.innerHTML = `<div class="center"><div class="card login"><div class="logo">LIVE</div><h1>${esc(name)}</h1>
       <p class="sub">회사 구글 계정(@liveorals.com, @liveliveh.com) 또는 지메일로 로그인하세요.<br>처음 로그인하면 최고관리자 승인 후 사용할 수 있어요.</p>
       ${DEMO ? demoWho() : '<div id="gbtn"></div>'}${msg ? `<p class="err">${esc(msg)}</p>` : ''}
-      ${DEMO ? (CFG.API_URL ? '<p><a href="./">회사 계정 로그인으로 돌아가기</a></p>' : '') : '<div class="sep"></div><p class="sub">로그인 없이 가짜 데이터로 둘러볼 수도 있어요.</p><a class="btn wide" href="?demo=1">로그인 없이 체험하기</a>'}</div></div>`;
+      ${DEMO ? (CFG.API_URL ? '<p><a href="./">회사 계정 로그인으로 돌아가기</a></p>' : '') : ''}</div></div>`;
     if (DEMO) return;
     loadScript('https://accounts.google.com/gsi/client').then(() => {
       google.accounts.id.initialize({ client_id: CFG.CLIENT_ID, callback: r => { setToken(r.credential); start(); }, auto_select: true, cancel_on_tap_outside: false });
@@ -242,7 +244,7 @@
           <nav id="boxes" style="margin-top:6px"></nav>
           <div class="sep"></div>
           <nav><a href="#/box/all" data-box="all">${icon('inbox')}전체 문서<small class="nb">공유받은 문서 포함</small></a>
-            ${b.guest ? '' : `<a href="#/box/sample" data-box="sample">${icon('book')}예시 문서<small class="nb">작성 참고용</small></a>`}
+            ${b.guest ? '' : `<a href="#/box/sample" data-box="sample">${icon('book')}예시 문서<small class="nb">작성 참고용</small></a><a href="#/box/legacy" data-box="legacy">${icon('inbox')}복사 문서<small class="nb">마이라이브에서 복사</small></a>`}
             <a href="#/lines" data-v="lines">${icon('check')}내 결재선</a>
             ${b.guest ? '' : `<a href="#/org" data-v="org">${icon('org')}조직·인원${b.adminPending ? `<em>${b.adminPending}</em>` : ''}</a>`}</nav>
           <div class="me"><b>${esc(b.me.name)}</b><span>${esc(b.me.company)} · ${esc(b.me.team)} ${esc(b.me.title)}</span><span><button class="link" data-a="logout">로그아웃</button></span></div>
@@ -299,7 +301,7 @@
   // ---------- 목록 ----------
   async function loadList() {
     S.view = 'list'; S.listed = false; markNav();
-    const name = ({ sample: '예시 문서', alldone: '전체 결재 완료', allprogress: '전체 진행 중', allrejected: '전체 반려·회수' })[S.box] || (BOXES.find(b => b[0] === S.box) || ['all', '전체 문서'])[1];
+    const name = ({ sample: '예시 문서', legacy: '복사 문서 (마이라이브에서 복사)', alldone: '전체 결재 완료', allprogress: '전체 진행 중', allrejected: '전체 반려·회수' })[S.box] || (BOXES.find(b => b[0] === S.box) || ['all', '전체 문서'])[1];
     const recent = G().logs.find(l => isNew(l.at, 7));
     const rg = recent && G().list.find(g => g.guideId === recent.guideId);
     $('#main').innerHTML = `${rg ? `<a class="rulebar" href="#/rules/${esc(rg.guideId)}">${icon('book')}<span><b>최근 바뀐 규칙</b> ${day(recent.at)} · ${esc(rg.title)}: ${esc(recent.note)}</span><i>보기 ›</i></a>` : ''}
@@ -339,7 +341,7 @@
     return `<div class="row${on}" data-doc="${esc(x.docId)}">
       ${ck ? `<label class="ck" data-stop><input type="checkbox" data-sel="${esc(x.docId)}" ${S.sel.has(x.docId) ? 'checked' : ''} aria-label="선택"></label>` : ''}
       <div class="c-form"><span class="chip k-${esc(x.kind)}">${esc(x.formName)}</span><small>${esc(x.docNo || '번호 없음')}</small></div>
-      <div class="c-title"><b>${x.sample ? '<span class="chip smp">예시</span> ' : ''}${esc(x.title || '(제목 없음)')}</b>${x.category ? `<small>${esc(x.category)}</small>` : ''}</div>
+      <div class="c-title"><b>${x.sample ? '<span class="chip smp">예시</span> ' : ''}${x.legacy ? '<span class="chip cpy">복사</span> ' : ''}${esc(x.title || '(제목 없음)')}</b>${x.category ? `<small>${esc(x.category)}</small>` : ''}</div>
       <div class="c-who">${esc(x.authorName)}<small>${esc(x.org ? x.org + ' · ' : '')}${esc(x.team)}</small></div>
       <div class="c-amt">${won(x.amount)}</div>
       <div class="c-line">${line}</div>
@@ -407,6 +409,7 @@
         ${line ? `<div class="line">${line}</div>` : ''}
         <dl class="fields">${fields}</dl>
         ${(g.related || []).length ? `<h4>연관 문서 ${g.related.length}</h4><div class="rel">${g.related.map(x => `<a href="#/doc/${esc(x.docId)}" data-a="open-rel" data-id="${esc(x.docId)}"><div><b>${esc(x.title || '(제목 없음)')}</b><small>${esc(x.dir)} · ${esc(x.formName)} · ${esc(x.docNo)}</small></div><span class="badge b-${x.status}">${ST[x.status] || x.status}</span></a>`).join('')}</div>${ro ? '' : '<p class="sub" style="font-size:12px;margin:6px 0 0">누르면 오른쪽에 나란히 열려요 (PC)</p>'}` : ''}
+        ${d.source === 'legacy' ? `<p class="hint">마이라이브에서 <b>복사</b>한 문서입니다 (원본 번호 ${esc(d.legacyNo)}). 이전 기록이라 결재·알림·대시보드 통계에는 포함되지 않아요. 원본 첨부파일은 마이라이브에 있습니다.</p>` : ''}
         ${d.source === 'sample' ? '<p class="hint">작성 참고용 예시 문서입니다. 마이라이브 실제 문서를 정리했고 개인정보(연락처·주소·계좌 등)는 가렸어요. 위 "이 예시로 새 문서 작성"을 누르면 내용이 복사된 새 문서가 열려요.</p>' : ''}
         ${d.formId === 'SHP' && d.docNo && d.source !== 'sample' ? '<p class="hint">발송리스트 시트에 이 문서번호로 입력됩니다 (상신 = 예정, 최종 승인 = 승인). 내용을 고칠 때는 위 "내용 수정"을 쓰세요.</p>' : ''}
         ${files ? `<h4>첨부 ${d.files.length}</h4><div class="files">${files}</div>` : ''}

@@ -232,6 +232,42 @@ dialog::backdrop { background: rgba(16, 24, 40, .45); }
 .roles label { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
 .lcard { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: flex; gap: 10px; align-items: center; margin-bottom: 8px; }
 
+/* 규칙·매뉴얼 */
+.rulebtn { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: #fff7e6; border: 1px solid #f5d9a3; color: #7a4b00; font-weight: 700; }
+.rulebtn small { display: block; font-weight: 500; color: #a0712a; font-size: 11px; }
+.rulebtn em { margin-left: auto; font-style: normal; font-size: 11px; background: #e8590c; color: #fff; border-radius: 999px; padding: 1px 7px; white-space: nowrap; }
+.rulebtn.on { box-shadow: 0 0 0 2px #f0b44c inset; }
+.rulebar { display: flex; align-items: center; gap: 10px; background: #fff7e6; border: 1px solid #f5d9a3; color: #7a4b00; border-radius: 12px; padding: 10px 14px; margin-bottom: 14px; }
+.rulebar span { flex: 1; min-width: 0; }
+.rulebar i { font-style: normal; font-weight: 700; white-space: nowrap; }
+.rulebar.sm { padding: 8px 12px; font-size: 13px; }
+.newb { display: inline-block; margin-left: 6px; font-size: 11px; font-weight: 700; color: #fff; background: #e8590c; border-radius: 6px; padding: 1px 6px; vertical-align: 1px; }
+.gpanel { border: 1px solid #c9d6fb; background: #f5f8ff; border-radius: 12px; padding: 12px 14px; margin-bottom: 16px; }
+.gh { display: flex; align-items: center; gap: 8px; color: var(--pri-d); }
+.gpanel .sub { margin: 6px 0 8px; font-size: 13px; }
+.gk { display: flex; gap: 10px; align-items: baseline; font-size: 13px; margin: 4px 0; flex-wrap: wrap; }
+.gk > span { color: var(--sub); min-width: 70px; }
+.gk code { background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; font-size: 12px; }
+.gchk { display: grid; gap: 6px; margin: 10px 0; }
+.gchk label { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; cursor: pointer; }
+.gchk input { margin-top: 2px; }
+.rlog { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 4px 16px 10px; margin: 14px 0; }
+.rlog ul { margin: 0; padding-left: 18px; }
+.rlog li { margin: 4px 0; }
+.rules { display: grid; gap: 10px; }
+.rcard { background: #fff; border: 1px solid var(--line); border-radius: 12px; color: var(--text); margin: 0; }
+.rcard summary { padding: 14px 16px; cursor: pointer; display: grid; gap: 2px; list-style: none; }
+.rcard summary::-webkit-details-marker { display: none; }
+.rcard[open] summary { border-bottom: 1px solid var(--line2); }
+.rt { font-size: 16px; font-weight: 700; }
+.rv { color: var(--mute); }
+.rb { padding: 6px 18px 16px; line-height: 1.65; }
+.rb h5 { font-size: 14px; margin: 16px 0 4px; color: var(--pri-d); }
+.rb ul { margin: 4px 0; padding-left: 20px; }
+.rb ul.ck li::marker { content: '☐  '; }
+.rb pre { white-space: pre-wrap; background: var(--gray-w); border-radius: 10px; padding: 10px 12px; font-size: 13px; font-family: inherit; }
+.ra { display: flex; gap: 8px; margin-top: 12px; }
+
 /* 태블릿: 문서 보기는 오른쪽 오버레이 */
 @media (max-width: 1279px) {
   .panel { position: fixed; inset: 0 0 0 auto; width: min(560px, 100%); z-index: 30; box-shadow: -12px 0 40px rgba(16, 24, 40, .18); display: none; }

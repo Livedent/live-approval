@@ -23,7 +23,7 @@ var PUBLIC_ACTIONS = { me: 1, teams: 1, register: 1 };
 // 데이터를 바꾸는 동작은 잠금(LockService) 안에서 실행
 var WRITE_ACTIONS = {
   register: 1, save: 1, submit: 1, act: 1, bulkApprove: 1, withdraw: 1, addApprover: 1,
-  comment: 1, remove: 1, lineSave: 1, lineDelete: 1, adminUpdateUser: 1
+  comment: 1, remove: 1, lineSave: 1, lineDelete: 1, adminUpdateUser: 1, guideSave: 1
 };
 
 var ROUTES = {
@@ -47,7 +47,9 @@ var ROUTES = {
   file: function (d, c) { return Out.file(d, c); },
   adminUsers: function (d, c) { return Engine.adminUsers(c); },
   adminUpdateUser: function (d, c) { return Engine.adminUpdateUser(d, c); },
-  legacySearch: function (d, c) { return Legacy.search(d, c); }
+  legacySearch: function (d, c) { return Legacy.search(d, c); },
+  guides: function (d, c) { return Engine.guides(c); },
+  guideSave: function (d, c) { return Engine.guideSave(d, c); }
 };
 
 function doGet() {
@@ -131,11 +133,15 @@ var SCHEMA = {
   History: ['docId', 'at', 'actor', 'action', 'detail'],
   Comments: ['docId', 'at', 'author', 'authorName', 'text'],
   Config: ['key', 'value', 'note'],
+  // 규칙·매뉴얼 (화면에서 관리자·재무가 고침, 고칠 때마다 GuideLog에 이력)
+  Guides: ['guideId', 'title', 'formId', 'expType', 'summary', 'body', 'checklist', 'template', 'titleFormat', 'evidence', 'calc', 'order',
+    'active', 'version', 'updatedAt', 'updatedBy', 'note'],
+  GuideLog: ['guideId', 'version', 'at', 'by', 'byName', 'note', 'prev'],
   // 마이라이브 기존 문서 보관용 (읽기 전용 아카이브, 이관할 때만 채움)
   Legacy: ['legacyId', 'legacyNo', 'company', 'kind', 'formName', 'title', 'author', 'createdAt', 'status', 'evidence', 'amount',
     'line', 'body', 'files', 'importedAt']
 };
-var JSON_COLS = { fields: 'a', defaultLine: 'a', steps: 'a', cc: 'a', files: 'a', refs: 'a', line: 'a', data: 'o' };
+var JSON_COLS = { fields: 'a', defaultLine: 'a', steps: 'a', cc: 'a', files: 'a', refs: 'a', line: 'a', data: 'o', checklist: 'a', prev: 'o' };
 
 var Db = (function () {
   var ss_ = null, cache = {};
@@ -281,7 +287,8 @@ var Engine = (function () {
       me: publicUser(c.user), forms: forms, people: people, lines: lines,
       finance: guest ? [] : financeUsers().map(function (u) { return u.email; }), guest: guest,
       config: { appName: Db.cfg('appName', '라이브 전자결재'), financeLabel: Db.cfg('financeLabel', '협조'), financePosition: Db.cfg('financePosition', 'beforeLast') },
-      counts: counts(c)
+      counts: counts(c),
+      guides: guides(c)
     };
   }
 
@@ -631,6 +638,36 @@ var Engine = (function () {
     return Db.strip(u);
   }
 
+  // ---------- 규칙·매뉴얼 ----------
+  var GUIDE_FIELDS = ['title', 'formId', 'expType', 'summary', 'body', 'checklist', 'template', 'titleFormat', 'evidence', 'calc', 'order', 'active'];
+  function canEditGuide(u) { return has(u, 'admin') || has(u, 'finance') || has(u, 'editor'); }
+  function guides(c) {
+    var list = Db.rows('Guides').filter(function (g) { return truthy_(g.active); })
+      .sort(function (a, b) { return a.order - b.order; }).map(Db.strip);
+    var logs = Db.rows('GuideLog').slice(-30).reverse().map(function (l) { var o = Db.strip(l); delete o.prev; return o; });
+    return { list: list, logs: logs, canEdit: canEditGuide(c.user) };
+  }
+  function guideSave(d, c) {
+    if (!canEditGuide(c.user)) throw err_('forbidden', '규칙은 관리자·재무만 고칠 수 있습니다');
+    var note = String(d.note || '').trim().slice(0, 300);
+    if (!note) throw err_('invalid', '무엇이 바뀌었는지 한 줄 적어 주세요');
+    var patch = {};
+    GUIDE_FIELDS.forEach(function (k) { if (k in d) patch[k] = k === 'checklist' ? (d.checklist || []).map(String).filter(String).slice(0, 20) : d[k]; });
+    if (patch.title != null && !String(patch.title).trim()) throw err_('invalid', '제목을 입력해 주세요');
+    var t = nowIso_(), g = d.guideId ? Db.one('Guides', 'guideId', d.guideId) : null, prev = null;
+    if (g) {
+      prev = {}; GUIDE_FIELDS.forEach(function (k) { prev[k] = g[k]; });
+      patch.version = Number(g.version || 1) + 1; patch.updatedAt = t; patch.updatedBy = c.user.name; patch.note = note;
+      Db.update('Guides', g, patch);
+    } else {
+      g = { guideId: newId('G'), active: 'Y', order: 99, version: 1, updatedAt: t, updatedBy: c.user.name, note: note };
+      Object.keys(patch).forEach(function (k) { g[k] = patch[k]; });
+      Db.insert('Guides', g);
+    }
+    Db.insert('GuideLog', { guideId: g.guideId, version: g.version || 1, at: t, by: c.email, byName: c.user.name, note: note, prev: prev || {} });
+    return guides(c);
+  }
+
   // ---------- 매일 트리거: 리마인드, 자동 승인 ----------
   function daily() {
     var dow = Number(Utilities.formatDate(new Date(), 'Asia/Seoul', 'u'));
@@ -659,7 +696,7 @@ var Engine = (function () {
   }
 
   return {
-    publicUser: publicUser, register: register, registerGuest: registerGuest, isGuest: isGuest, boot: boot, list: list, getDoc: getDoc, save: save, submit: submit, act: act,
+    publicUser: publicUser, register: register, registerGuest: registerGuest, isGuest: isGuest, guides: guides, guideSave: guideSave, boot: boot, list: list, getDoc: getDoc, save: save, submit: submit, act: act,
     bulkApprove: bulkApprove, withdraw: withdraw, addApprover: addApprover, comment: comment, remove: remove,
     lineSave: lineSave, lineDelete: lineDelete, adminUsers: adminUsers, adminUpdateUser: adminUpdateUser, daily: daily,
     _has: has
@@ -766,6 +803,180 @@ var Out = (function () {
   return { upload: upload, checkFiles: checkFiles, file: file, pdf: pdf, mail: mail, notify: notify };
 })();
 
+// ===== Guides.gs =====
+/**
+ * 규칙·매뉴얼 첫 내용 (설치할 때 한 번만 Guides 탭에 들어간다).
+ * 이후 수정은 화면의 '규칙·매뉴얼'에서 하고, 고칠 때마다 GuideLog 탭에 이력이 남는다.
+ * 근거: 마이라이브 라브 지출결의서 2025-11-25 ~ 2026-12-02 중 공동구매·인플루언서 172건과 반려·메모.
+ * 본문 표기: '## 제목', '- 항목', '**굵게**'
+ */
+var SEED_GUIDES = [
+  {
+    guideId: 'G-COMMON', title: '지출결의서 공통 규칙', formId: 'EXP', expType: '',
+    summary: '모든 지출결의서에 해당. 결재선, 지급일, 자주 반려되는 이유.',
+    body: [
+      '## 업체 vs 개인, 이것부터 구분',
+      '- **업체** = 사업자등록증이 있음(개인사업자 포함). 세금계산서(간이과세자는 현금영수증)를 받고 VAT 포함 금액을 줌.',
+      '- **개인** = 사업자가 없음(프리랜서). 사업소득 3.3%를 떼고 줌. 신분증·통장사본 필요.',
+      '- 헷갈리면 사업자등록증 유무로 판단. 개인으로 올렸다가 사업자로 확인돼 다시 올린 사례가 있음.',
+      '## 결재선',
+      '- 재무 협조(심미연·김민주3)는 자동으로 붙음.',
+      '- **개인(3.3%) 건은 인사팀 장경선 대리를 첫 결재자로**: 사업소득 신고를 인사팀이 함.',
+      '- 그 다음 팀장, 마지막 최정우 원장님.',
+      '## 지급일',
+      '- 개인(3.3%) 건: **매월 5일·20일** 지급. 귀속월 기준이라 마감이 지나면 다음 회차로 넘어감. (예: 12월 귀속 → 12/20 또는 1/5)',
+      '- 마감일은 인사팀 사업소득 시트 기입 기준. 늦으면 반려되거나 지급일이 밀림.',
+      '## 자주 반려되는 이유 (실제 사례)',
+      '- 지급 마감이 지남 (11/5 마감 지나 반려, 12월 귀속 건 반려)',
+      '- 사업자가 있는데 개인으로 올림, 또는 그 반대',
+      '- 정산내역(엑셀) 빠짐',
+      '- 같은 건 중복 상신',
+      '## 공통 주의',
+      '- 예금주가 본인·업체명과 다르면 메모에 이유 (예: 배우자 명의, 사업자명 변경)',
+      '- 주민등록번호는 본문에 쓰지 말고 신분증 사본으로 첨부',
+      '- 관리시트 링크를 메모에 넣기',
+      '- 출금 계좌: 하나은행 라브(재무팀 지정 계좌)'
+    ].join('\n'),
+    checklist: ['업체/개인 구분 확인 (사업자등록증 유무)', '개인이면 장경선 대리를 첫 결재자로', '같은 건을 이미 올리지 않았는지 확인'],
+    template: '', titleFormat: '', evidence: '', calc: ''
+  },
+  {
+    guideId: 'G-GB-BIZ', title: '공동구매 정산 - 업체', formId: 'EXP', expType: '공동구매 정산 - 업체',
+    summary: '공구 셀러가 사업자(개인사업자 포함)라 세금계산서를 받는 경우. 공구 정산의 대부분(1년 60건).',
+    body: [
+      '## 제목',
+      '- {월}월 {셀러명} 공동구매 정산-{제품} ({공구기간}) / {업체명} / {금액}원',
+      '## 증빙·첨부',
+      '- 증빙방식: **전자세금계산서** (간이과세자는 현금영수증)',
+      '- 필수 첨부: **정산내역 엑셀**(공구 기간, 판매 수량, 수수료), 세금계산서 또는 발행내역 캡처',
+      '- 처음 거래하는 업체: 사업자등록증, 통장사본 추가',
+      '## 결재선',
+      '- 기안자 → 국내 영업팀장 → 최정우 원장님 (+ 재무 협조 자동)',
+      '## 반려·확인 사례',
+      '- 세금계산서만 붙이고 정산내역 엑셀을 빠뜨려 반려 → 엑셀 추가 후 통과',
+      '- 사업자명이 바뀌어 통장 이름이 다를 때는 메모로 동일 사업자임을 설명'
+    ].join('\n'),
+    checklist: ['셀러가 사업자인지 확인 (사업자등록증)', '정산내역 엑셀 첨부', '세금계산서 첨부, 금액 = 정산내역 합계', '예금주 = 사업자명 (다르면 메모)', '제목에 공구 기간 표기', '메모에 관리시트 링크'],
+    template: [
+      '1. 결제분류 : 지급수수료 (공동구매 판매 수수료)',
+      '2. 업체명 : {업체명} (셀러 {셀러명})',
+      '3. 공구 기간 : {시작일} ~ {종료일} / 제품 : {제품}',
+      '4. 결제금액 : {금액}원 (VAT 포함) - 정산내역 합계와 동일',
+      '5. 결제방식 : 계좌이체',
+      '6. 입금 : {은행} / 예금주 {예금주}',
+      '7. 출금 : 하나은행 라브(재무)',
+      '8. 증빙 : 전자세금계산서, 정산내역 엑셀',
+      '9. 메모 : 관리시트 링크 {링크}'
+    ].join('\n'),
+    titleFormat: '{월}월 {셀러명} 공동구매 정산-{제품} ({기간}) / {업체명} / {금액}원',
+    evidence: '전자세금계산서', calc: ''
+  },
+  {
+    guideId: 'G-GB-IND', title: '공동구매 정산 - 개인', formId: 'EXP', expType: '공동구매 정산 - 개인',
+    summary: '사업자가 없는 개인 셀러(프리랜서)에게 판매 수수료를 줄 때. 사업소득 3.3% 원천징수.',
+    body: [
+      '## 제목',
+      '- {월}월 {셀러명} 공동구매 정산-{제품} ({기간}) / 개인 / 세전 {금액}원',
+      '## 금액',
+      '- 금액 칸에는 **세전** 금액. 본문에 소득세·지방소득세·세후 실지급액을 같이 적기.',
+      '- 소득세 = 세전 × 3% (10원 미만 버림), 지방소득세 = 소득세 × 10% (10원 미만 버림)',
+      '- 예: 세전 43,200원 → 소득세 1,290 + 지방소득세 120 → 실지급 41,790원 (재무 사업소득 시트와 같은 방식)',
+      '## 증빙·첨부',
+      '- 증빙방식: **기타** (세금계산서 아님. 실제로 7건 중 2건이 전자세금계산서로 잘못 선택됨)',
+      '- 필수 첨부: 신분증 사본, 통장사본, 정산내역 엑셀',
+      '## 결재선·지급일',
+      '- 기안자 → **장경선 대리(인사)** → 팀장/실장 → 최정우 원장님 (+ 재무 협조 자동)',
+      '- 지급일 매월 5일·20일. 사업소득 시트 기입이 늦으면 다음 회차로 밀림'
+    ].join('\n'),
+    checklist: ['사업자등록증이 정말 없는지 확인 (있으면 업체 유형)', '신분증·통장사본·정산내역 첨부', '예금주 = 본인', '세전 금액 입력, 세후는 아래 계산기로 확인', '지급일(5일·20일) 마감 확인', '주민번호를 본문에 쓰지 않음'],
+    template: [
+      '1. 결제분류 : 지급수수료 (공동구매 판매 수수료, 사업소득)',
+      '2. 받는 사람 : 개인(프리랜서) {이름} / 셀러 {셀러명}',
+      '3. 공구 기간 : {시작일} ~ {종료일} / 제품 : {제품}',
+      '4. 결제금액 : 세전 {세전}원 / 소득세 {소득세}원 / 지방소득세 {지방세}원 / 실지급 {세후}원',
+      '5. 결제방식 : 계좌이체 (지급일 {5일 또는 20일})',
+      '6. 입금 : {은행} / 예금주 {이름}',
+      '7. 출금 : 하나은행 라브(재무)',
+      '8. 증빙 : 신분증 사본, 통장사본, 정산내역 (3.3% 사업소득 신고)',
+      '9. 메모 : 관리시트 링크 {링크}'
+    ].join('\n'),
+    titleFormat: '{월}월 {셀러명} 공동구매 정산-{제품} ({기간}) / 개인 / 세전 {금액}원',
+    evidence: '기타', calc: 'withholding33'
+  },
+  {
+    guideId: 'G-INF-IND', title: '인플루언서 - 개인', formId: 'EXP', expType: '인플루언서 - 개인',
+    summary: '사업자 없는 인플루언서의 협찬·원고료·모델료. 반려가 가장 많은 유형(1년 38건 중 6건).',
+    body: [
+      '## 제목',
+      "- 한 명: 인플루언서 '{이름}' 영상 협찬 대금 (세전 {금액}원 / 세후 {금액}원)",
+      '- 여러 명: 인플루언서 영상 협찬 대금 ({N}명 / 세전 합계 {금액}원 / 세후 합계 {금액}원)',
+      '## 금액',
+      '- 금액 칸에는 **세전 합계**. 본문에 사람별 세전·세후와 합계를 적고, 사람별 합계 = 총액인지 확인.',
+      '- 3.3% 계산은 공동구매 개인과 같음 (아래 계산기 사용)',
+      '## 증빙·첨부',
+      '- 증빙방식: **기타**',
+      '- 필수 첨부: 사람별 신분증 사본, 통장사본',
+      '- 서류가 덜 온 사람은 빼고 따로 올리기',
+      '## 결재선·지급일',
+      '- 기안자 → **장경선 대리(인사)** → 최정우 원장님 (+ 재무 협조 자동)',
+      '- 지급일 매월 5일·20일, 귀속월 기준. **반려 사유 1위가 지급 마감**',
+      '## 반려 사례',
+      '- 11/5 지급 마감 지나 반려',
+      '- 12월 귀속 건을 12/5 지급으로 올려 반려 (12/20 또는 1/5 가능)',
+      '- 사업자 있는 인플루언서를 개인으로 올려 반려 → 업체 유형으로 세금계산서 받아 다시 올림',
+      '- 같은 묶음을 두 번 올려 중복결재로 반려'
+    ].join('\n'),
+    checklist: ['사업자등록증이 없는지 확인 (있으면 업체 유형)', '지급일 마감 확인 (5일·20일, 귀속월)', '사람별 신분증·통장사본 첨부', '사람별 세후 합계 = 총액', '예금주가 본인이 아니면 관계·사유 메모', '같은 사람·같은 건 중복 상신 아님'],
+    template: [
+      "1. 결제분류 : 광고선전비 (인플루언서 협찬, 사업소득)",
+      '2. 받는 사람 : 개인(프리랜서) {N}명',
+      '3. 콘텐츠 : {채널·계정} / 제품 {제품} / 업로드 {날짜·링크}',
+      '4. 결제금액 : 세전 합계 {세전}원 / 소득세 {소득세}원 / 지방소득세 {지방세}원 / 세후 합계 {세후}원',
+      '5. 결제방식 : 계좌이체 (지급일 {5일 또는 20일})',
+      '6. 사람별 입금 : [1] {이름} ({계정}) 세전 {금액} / 세후 {금액} / {은행} 예금주 {이름}',
+      '7. 출금 : 하나은행 라브(재무)',
+      '8. 증빙 : 신분증 사본, 통장사본 (3.3% 사업소득 신고)',
+      '9. 메모 : 관리시트 링크 {링크}'
+    ].join('\n'),
+    titleFormat: "인플루언서 '{이름}' 영상 협찬 대금 (세전 {금액}원 / 세후 {금액}원)",
+    evidence: '기타', calc: 'withholding33'
+  },
+  {
+    guideId: 'G-INF-BIZ', title: '인플루언서 - 업체', formId: 'EXP', expType: '인플루언서 - 업체',
+    summary: '대행사·MCN·체험단·영상제작사, 또는 사업자 있는 인플루언서. 세금계산서를 받음.',
+    body: [
+      '## 제목',
+      '- {업체명} {캠페인명} 협찬 대금 ({건수}건 / {금액}원, VAT 포함)',
+      '## 금액',
+      '- 금액 칸에는 VAT 포함 총액. 본문에 공급가액 + 세액 = 총액',
+      '- 선금·잔금으로 나눠 주면 제목과 본문에 회차 표기 (예: 1차 선금 50%)',
+      '## 증빙·첨부',
+      '- 증빙방식: **전자세금계산서**. 발행 전이면 메모에 "발행 요청, 받으면 추가 첨부"',
+      '- 필수 첨부: 견적서 또는 계약서, 세금계산서',
+      '- 처음 거래: 사업자등록증, 통장사본',
+      '## 결재선',
+      '- 기안자 → 마케팅팀장 → 최정우 원장님 (+ 재무 협조 자동)',
+      '## 본문에 꼭 넣을 것',
+      '- 캠페인 목적, 제품별 건수, 2차 활용 조건(기간·매체), 업로드 링크 또는 성과',
+      '- 원장님이 "어떤 콘텐츠였고 결과는?"을 물은 사례가 있음 → 결과를 미리 적기'
+    ].join('\n'),
+    checklist: ['견적서 또는 계약서 첨부', '세금계산서 첨부 (발행 전이면 메모)', '공급가액 + 세액 = 총액', '2차 활용 조건 적기', '선금·잔금이면 회차 표기', '업로드 링크·성과 적기'],
+    template: [
+      '1. 결제분류 : 광고선전비 (인플루언서 협찬)',
+      '2. 업체명 : {업체명} (사업자등록번호 {번호})',
+      '3. 캠페인 : {캠페인명} / 제품별 건수 {제품 N건}',
+      '4. 결제금액 : 공급가액 {공급가}원 + 세액 {세액}원 = {총액}원 ({선금/잔금 회차})',
+      '5. 결제방식 : 계좌이체',
+      '6. 입금 : {은행} / 예금주 {업체명}',
+      '7. 출금 : 하나은행 라브(재무)',
+      '8. 증빙 : 전자세금계산서, 견적서·계약서',
+      '9. 메모 : 2차 활용 {조건} / 업로드·성과 {링크} / 관리시트 {링크}'
+    ].join('\n'),
+    titleFormat: '{업체명} {캠페인명} 협찬 대금 ({건수}건 / {금액}원, VAT 포함)',
+    evidence: '전자세금계산서', calc: ''
+  }
+];
+
 // ===== Setup.gs =====
 /**
  * 최초 설치와 기본 데이터. setup()은 여러 번 실행해도 안전하다(있는 것은 건드리지 않음).
@@ -802,6 +1013,7 @@ function setup() {
   if (!Db.rows('Config').length) Db.insertMany('Config', SEED_CONFIG);
   if (!Db.rows('Teams').length) Db.insertMany('Teams', SEED_TEAMS);
   if (!Db.rows('Forms').length) Db.insertMany('Forms', SEED_FORMS);
+  upgrade_();
 
   // 4) 실행 계정을 관리자로
   var me = Session.getEffectiveUser().getEmail().toLowerCase();
@@ -816,6 +1028,29 @@ function setup() {
   Logger.log('DB 시트: ' + ss.getUrl());
   Logger.log('폴더: ' + root.getUrl());
   Logger.log('남은 일: 스크립트 속성에 CLIENT_ID, APP_URL 입력 → 웹 앱 배포');
+}
+
+/** 기존 DB를 새 버전에 맞춘다 (여러 번 실행해도 안전) */
+function upgrade_() {
+  // v0.4: 지출결의서에 '지출 유형' 항목 추가
+  var exp = Db.one('Forms', 'formId', 'EXP');
+  if (exp && !(exp.fields || []).some(function (f) { return f.key === 'expType'; })) {
+    Db.update('Forms', exp, { fields: [EXP_TYPE_FIELD].concat(exp.fields || []) });
+  }
+  if (exp) {
+    var fs = exp.fields || [], amt = fs.filter(function (f) { return f.key === 'amount'; })[0];
+    if (amt && amt.label !== AMOUNT_LABEL) { amt.label = AMOUNT_LABEL; Db.update('Forms', exp, { fields: fs }); }
+  }
+  // v0.4: 규칙·매뉴얼 기본 내용
+  if (!Db.rows('Guides').length) {
+    var t = nowIso_();
+    Db.insertMany('Guides', SEED_GUIDES.map(function (g, i) {
+      return { guideId: g.guideId, title: g.title, formId: g.formId || '', expType: g.expType || '', summary: g.summary, body: g.body, checklist: g.checklist || [],
+        template: g.template || '', titleFormat: g.titleFormat || '', evidence: g.evidence || '', calc: g.calc || '', order: i + 1, active: 'Y', version: 1,
+        updatedAt: t, updatedBy: '시스템', note: '초안: 마이라이브 라브 지결 172건 분석 (재무·인사 확인 필요)' };
+    }));
+    Db.insertMany('GuideLog', SEED_GUIDES.map(function (g) { return { guideId: g.guideId, version: 1, at: nowIso_(), by: 'system', byName: '시스템', note: '초안 등록', prev: {} }; }));
+  }
 }
 
 function dailyJob() {
@@ -849,14 +1084,19 @@ var SEED_TEAMS = [
 
 var EVIDENCE = ['전자세금계산서', '종이세금계산서', '계산서', '종이계산서', '현금영수증', '사업자지출증빙', '간이영수증', '카드영수증', '기부영수증', '기타', '증빙없음'];
 
+var AMOUNT_LABEL = '금액(원) - 업체: VAT 포함 총액 / 개인: 세전 금액';
+var EXP_TYPE_FIELD = { key: 'expType', label: '지출 유형 (업체 = 사업자등록증 있음·세금계산서 / 개인 = 사업자 없음·원천징수 3.3%)', type: 'select',
+  options: ['일반 비용', '공동구매 정산 - 업체', '공동구매 정산 - 개인', '인플루언서 - 업체', '인플루언서 - 개인'], required: true };
+
 var SEED_FORMS = [
   {
     formId: 'EXP', name: '지출결의서', kind: '지출', active: 'Y', order: 1, financeCoop: 'Y', attach: 'required_unless:evidence=증빙없음', amountField: 'amount',
     guide: '재무 협조(심미연·김민주3)는 자동으로 붙고 뺄 수 없습니다. 발주 건은 사전승인 기안을 참조 문서로 연결해 주세요.',
     fields: [
+      EXP_TYPE_FIELD,
       { key: 'category', label: '구분', type: 'select', options: ['일반', '당일', '사후보고', '월말결산', '부서운영비'], required: true },
       { key: 'payee', label: '지급처', type: 'text', required: true },
-      { key: 'amount', label: '금액(원, VAT 포함)', type: 'money', required: true },
+      { key: 'amount', label: AMOUNT_LABEL, type: 'money', required: true },
       { key: 'payDate', label: '지급 예정일', type: 'date', required: true },
       { key: 'evidence', label: '증빙방식', type: 'select', options: EVIDENCE, required: true },
       { key: 'noEvidenceReason', label: '증빙없음 사유', type: 'textarea', required: true, showIf: { field: 'evidence', eq: '증빙없음' } },

@@ -24,12 +24,31 @@
     check: 'M5 12l5 5L20 7', clock: 'M12 7v5l3 2M12 21a9 9 0 110-18 9 9 0 010 18z', done: 'M4 6h16M4 12h16M4 18h10', menu: 'M4 7h16M4 12h16M4 17h16',
     plus: 'M12 5v14M5 12h14', x: 'M6 6l12 12M18 6L6 18', search: 'M11 18a7 7 0 110-14 7 7 0 010 14zM20 20l-4-4', lock: 'M7 11V8a5 5 0 0110 0v3M6 11h12v9H6z',
     clip: 'M8 12l6-6a3 3 0 014 4l-8 8a5 5 0 01-7-7l7-7', down: 'M12 4v12M7 11l5 5 5-5M5 20h14', up: 'M12 19V7M7 12l5-5 5 5', dn: 'M12 5v12M7 12l5 5 5-5',
-    inbox: 'M4 13l2-8h12l2 8M4 13v6h16v-6M4 13h5l1 2h4l1-2h5', file: 'M7 3h7l5 5v13H7zM14 3v5h5'
+    inbox: 'M4 13l2-8h12l2 8M4 13v6h16v-6M4 13h5l1 2h4l1-2h5', file: 'M7 3h7l5 5v13H7zM14 3v5h5',
+    book: 'M4 5a2 2 0 012-2h13v16H6a2 2 0 00-2 2zM4 5v16M8 7h7M8 11h7'
   };
   const icon = (n, cls) => `<svg class="ico ${cls || ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${P[n]}"/></svg>`;
 
   const S = { token: sessionStorage.getItem(TKEY) || '', boot: null, box: 'todo', list: [], total: 0, sel: new Set(), q: '', formId: '', doc: null, cmp: null, view: '', refCands: null };
   const isMe = r => S.boot && S.boot.me.roles.includes(r);
+  // ---------- 규칙·매뉴얼 도구 ----------
+  const DAY = 86400000;
+  const isNew = (at, days) => at && (Date.now() - new Date(at).getTime()) < (days || 14) * DAY;
+  const G = () => (S.boot && S.boot.guides) || { list: [], logs: [], canEdit: false };
+  function md(s) {
+    const out = []; let ul = false;
+    String(s || '').split('\n').forEach(line => {
+      let h = esc(line).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+      if (/^- /.test(line)) { if (!ul) { out.push('<ul>'); ul = true; } out.push('<li>' + h.slice(2) + '</li>'); return; }
+      if (ul) { out.push('</ul>'); ul = false; }
+      if (/^## /.test(line)) out.push('<h5>' + h.slice(3) + '</h5>'); else if (line.trim()) out.push('<p>' + h + '</p>');
+    });
+    if (ul) out.push('</ul>');
+    return out.join('');
+  }
+  /** 사업소득 3.3%: 소득세 3%(10원 미만 버림), 지방소득세 = 소득세의 10%(10원 미만 버림) */
+  function w33(gross) { const g = Math.floor(Number(gross) || 0); const tax = Math.floor(g * 0.03 / 10) * 10; const loc = Math.floor(tax * 0.1 / 10) * 10; return { g, tax, loc, net: g - tax - loc }; }
+  const guideFor = (formId, expType) => G().list.find(x => x.formId === formId && (x.expType || '') === (expType || ''));
   const person = e => (S.boot.people.find(p => p.email === e) || { name: e, team: '' });
 
   let toastT;
@@ -124,7 +143,8 @@
         <aside class="side" id="side">
           <div class="brand"><span class="logo sm">LIVE</span>${esc(b.config.appName)}${DEMO ? '<span class="demo">체험</span>' : ''}${b.guest ? '<span class="demo">게스트</span>' : ''}</div>
           <button class="btn pri wide" data-a="new">${icon('plus')} 문서 작성</button>
-          <nav id="boxes" style="margin-top:10px"></nav>
+          <a class="rulebtn" href="#/rules" data-v="rules">${icon('book')}<span>규칙·매뉴얼<small>지결 작성 기준, 바뀐 규칙</small></span>${(() => { const n = G().list.filter(g => isNew(g.updatedAt)).length; return n ? `<em>NEW ${n}</em>` : ''; })()}</a>
+          <nav id="boxes" style="margin-top:6px"></nav>
           <div class="sep"></div>
           <nav>${isMe('admin') || isMe('finance') ? `<a href="#/box/all" data-box="all">${icon('inbox')}전체 문서</a>` : ''}
             <a href="#/lines" data-v="lines">${icon('check')}내 결재선</a>${isMe('admin') ? `<a href="#/admin" data-v="admin">${icon('file')}사용자 관리</a>` : ''}</nav>
@@ -138,7 +158,7 @@
         <a href="#/box/todo" data-tab="todo">${icon('check')}결재대기<em id="tb-todo"></em></a>
         <a href="#/box/progress" data-tab="progress">${icon('clock')}진행중</a>
         <button data-a="new" class="fab" aria-label="문서 작성"><span>${icon('plus')}</span></button>
-        <a href="#/box/done" data-tab="done">${icon('done')}완료</a>
+        <a href="#/rules" data-v="rules">${icon('book')}규칙<em>${G().list.some(g => isNew(g.updatedAt, 7)) ? 'N' : ''}</em></a>
         <button data-a="menu">${icon('menu')}더보기</button>
       </nav>
       <div class="scrim" data-a="scrim"></div>`;
@@ -164,6 +184,7 @@
     closeDrawer();
     if (h[0] === 'doc' && h[1]) { if (S.view !== 'list') loadList(); return openDoc(h[1]); }
     if (h[0] === 'admin') return renderAdmin();
+    if (h[0] === 'rules') return renderRules(h[1]);
     if (h[0] === 'lines') return renderLines();
     const box = h[0] === 'box' && h[1] ? h[1] : 'todo';
     closePanel();
@@ -176,7 +197,10 @@
   async function loadList() {
     S.view = 'list'; S.listed = false; markNav();
     const name = (BOXES.find(b => b[0] === S.box) || ['all', '전체 문서'])[1];
-    $('#main').innerHTML = `<div class="tb"><h2>${esc(name)}<small id="cnt"></small></h2><span class="grow"></span>
+    const recent = G().logs.find(l => isNew(l.at, 7));
+    const rg = recent && G().list.find(g => g.guideId === recent.guideId);
+    $('#main').innerHTML = `${rg ? `<a class="rulebar" href="#/rules/${esc(rg.guideId)}">${icon('book')}<span><b>최근 바뀐 규칙</b> ${day(recent.at)} · ${esc(rg.title)}: ${esc(recent.note)}</span><i>보기 ›</i></a>` : ''}
+      <div class="tb"><h2>${esc(name)}<small id="cnt"></small></h2><span class="grow"></span>
         ${S.box === 'todo' ? '<button class="btn sm pri" data-a="bulk" id="bulkBtn" disabled>선택 승인</button>' : ''}
         <button class="btn sm" data-a="csv">${icon('down')} CSV</button></div>
       ${S.boot.guest ? '<p class="hint">게스트 공간입니다. 회사 문서·직원은 보이지 않고, 결재선에는 게스트끼리만 넣을 수 있어요. 혼자 써 보려면 결재선에 본인을 넣으면 자동 승인돼요.</p>' : ''}
@@ -375,20 +399,57 @@
   }
   function drawFields() {
     const c = S.cmp, f = formOf(c.formId), box = $('#c-fields');
-    box.innerHTML = (f.fields || []).filter(fd => visible(fd, c.data)).map(fd => fieldInput(fd, c.data[fd.key])).join('');
+    const hasType = (f.fields || []).some(fd => fd.key === 'expType');
+    box.innerHTML = (hasType ? '' : '<div id="c-guide" class="full"></div>') + (f.fields || []).filter(fd => visible(fd, c.data))
+      .map(fd => fieldInput(fd, c.data[fd.key]) + (fd.key === 'expType' ? '<div id="c-guide" class="full"></div>' : '')).join('');
     $$('[data-k]', box).forEach(el => {
       const ev = el.tagName === 'SELECT' ? 'change' : 'input';
       el.addEventListener(ev, () => {
         const fd = f.fields.find(x => x.key === el.dataset.k);
         if (el.dataset.i != null) { c.data[fd.key][+el.dataset.i][el.dataset.c] = el.value; return; }
         c.data[fd.key] = el.value;
+        if (fd.key === 'expType') {
+          c.checks = {};
+          const g = guideFor(c.formId, el.value);
+          if (g && g.evidence && !c.data.evidence) c.data.evidence = g.evidence;
+          drawFields(); return;
+        }
+        if (fd.key === f.amountField) drawCalc();
         if (f.fields.some(x => x.showIf && x.showIf.field === fd.key)) drawFields();
       });
       if (el.dataset.money) el.addEventListener('blur', () => { const n = Number(String(el.value).replace(/[^\d.-]/g, '')); if (el.value && !isNaN(n)) el.value = n.toLocaleString('ko-KR'); });
     });
+    drawGuide();
+  }
+  /** 작성 화면 위쪽 가이드: 선택한 지출 유형의 규칙, 체크리스트, 3.3% 계산기, 본문 양식 */
+  function drawGuide() {
+    const c = S.cmp, box = $('#c-guide'); if (!box) return;
+    const common = guideFor(c.formId, ''), g = c.data.expType ? guideFor(c.formId, c.data.expType) : null;
+    c.checks = c.checks || {};
+    let h = '';
+    if (common) h += `<a class="rulebar sm" href="#/rules/${esc(common.guideId)}" target="_blank">${icon('book')}<span>${esc(common.title)}: ${esc(common.summary)}</span><i>열기 ›</i></a>`;
+    if (g) {
+      h += `<div class="gpanel"><div class="gh">${icon('book')}<b>${esc(g.title)} 작성 가이드</b>${isNew(g.updatedAt) ? `<span class="newb">바뀜 ${day(g.updatedAt)}</span>` : ''}<span class="grow"></span><a href="#/rules/${esc(g.guideId)}" target="_blank">전체 보기</a></div>
+        <p class="sub">${esc(g.summary)}</p>
+        ${g.titleFormat ? `<div class="gk"><span>제목 형식</span><code>${esc(g.titleFormat)}</code></div>` : ''}
+        ${g.evidence ? `<div class="gk"><span>증빙방식</span><b>${esc(g.evidence)}</b></div>` : ''}
+        ${g.calc === 'withholding33' ? '<div class="gk" id="c-calc"></div>' : ''}
+        ${(g.checklist || []).length ? `<div class="gchk">${g.checklist.map((t, i) => `<label><input type="checkbox" data-chk="${i}" ${c.checks[i] ? 'checked' : ''}> ${esc(t)}</label>`).join('')}</div>` : ''}
+        ${g.template ? '<button type="button" class="btn sm" data-a="g-template">본문 양식 넣기</button>' : ''}</div>`;
+    }
+    box.innerHTML = h;
+    $$('[data-chk]', box).forEach(el => { el.onchange = () => { c.checks[el.dataset.chk] = el.checked; }; });
+    drawCalc();
+  }
+  function drawCalc() {
+    const el = $('#c-calc'); if (!el) return;
+    const f = formOf(S.cmp.formId), v = String(S.cmp.data[f.amountField] || '').replace(/[^\d]/g, '');
+    if (!v) { el.innerHTML = '<span>3.3% 계산</span><small>금액 칸에 세전 금액을 넣으면 자동 계산돼요</small>'; return; }
+    const r = w33(v);
+    el.innerHTML = `<span>3.3% 계산</span><b>세전 ${won(r.g)} → 소득세 ${won(r.tax)} + 지방소득세 ${won(r.loc)} → 실지급 ${won(r.net)}</b>`;
   }
   function fieldInput(fd, v) {
-    const req = (fd.required ? ' req' : '') + (/^(textarea|table|docref)$/.test(fd.type) ? ' full' : ''), k = esc(fd.key);
+    const req = (fd.required ? ' req' : '') + (/^(textarea|table|docref)$/.test(fd.type) || fd.key === 'expType' ? ' full' : ''), k = esc(fd.key);
     if (fd.type === 'select') return `<label class="fl${req}"><span>${esc(fd.label)}</span><select data-k="${k}"><option value="">선택</option>${(fd.options || []).map(o => `<option ${o === v ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>`;
     if (fd.type === 'textarea') return `<label class="fl${req}"><span>${esc(fd.label)}</span><textarea data-k="${k}" rows="4">${esc(v)}</textarea></label>`;
     if (fd.type === 'date') return `<label class="fl${req}"><span>${esc(fd.label)}</span><input type="date" data-k="${k}" value="${esc(v)}"></label>`;
@@ -479,6 +540,42 @@
         <div class="sub">${l.steps.map(s => esc(s.label) + ' ' + s.approvers.map(e => esc(person(e).name)).join(s.mode === 'OR' ? '/' : '+')).join(' → ')}${l.cc && l.cc.length ? ' · 참조 ' + l.cc.map(e => esc(person(e).name)).join(', ') : ''}</div></div>
         <button class="btn sm bad" data-a="line-del" data-l="${esc(l.lineId)}">삭제</button></div>`).join('') : '<div class="empty">저장된 결재선이 없습니다</div>'}`;
   }
+  // ---------- 규칙·매뉴얼 화면 ----------
+  async function renderRules(focusId) {
+    S.view = 'rules'; markNav(); closePanel();
+    const fresh = await run(() => api('guides'));
+    if (fresh) S.boot.guides = fresh;
+    const g = G(), byId = id => g.list.find(x => x.guideId === id);
+    const logs = g.logs.slice(0, 8).map(l => { const x = byId(l.guideId); return `<li><b>${day(l.at)}</b> ${esc(x ? x.title : l.guideId)} · ${esc(l.note)} <small>${esc(l.byName)}</small></li>`; }).join('');
+    $('#main').innerHTML = `<div class="tb"><h2>규칙·매뉴얼</h2><span class="grow"></span>${g.canEdit ? '<button class="btn sm pri" data-a="g-new">+ 새 규칙</button>' : ''}</div>
+      <p class="hint">지출결의서 작성 기준입니다. 규칙이 바뀌면 여기서 바로 고치고, 작성 화면에도 자동으로 반영돼요. ${g.canEdit ? '(관리자·재무는 각 규칙의 ‘고치기’로 수정, 변경 이력이 남아요)' : ''}</p>
+      ${logs ? `<div class="rlog"><h4>최근 바뀐 규칙</h4><ul>${logs}</ul></div>` : ''}
+      <div class="rules">${g.list.map(x => `<details class="rcard" id="r-${esc(x.guideId)}" ${focusId === x.guideId || (!focusId && !x.expType) ? 'open' : ''}>
+        <summary><span class="rt">${esc(x.title)}${isNew(x.updatedAt) ? '<span class="newb">NEW</span>' : ''}</span><small>${esc(x.summary)}</small><small class="rv">v${esc(x.version)} · ${day(x.updatedAt)} · ${esc(x.updatedBy)}</small></summary>
+        <div class="rb">${md(x.body)}
+          ${(x.checklist || []).length ? `<h5>상신 전 체크</h5><ul class="ck">${x.checklist.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
+          ${x.template ? `<h5>본문 양식</h5><pre>${esc(x.template)}</pre>` : ''}
+          <div class="ra">${x.template ? `<button class="btn sm" data-a="g-copy" data-g="${esc(x.guideId)}">양식 복사</button>` : ''}${g.canEdit ? `<button class="btn sm" data-a="g-edit" data-g="${esc(x.guideId)}">고치기</button>` : ''}</div></div></details>`).join('')}</div>`;
+    if (focusId) { const el = $('#r-' + focusId); if (el) el.scrollIntoView({ block: 'start' }); }
+  }
+  function guideEditor(x) {
+    x = x || { guideId: '', title: '', summary: '', body: '', checklist: [], template: '', titleFormat: '', evidence: '', formId: 'EXP', expType: '' };
+    const types = ((formOf('EXP') || { fields: [] }).fields.find(f => f.key === 'expType') || { options: [] }).options;
+    openSheet(`<div class="ph"><button class="ic" data-a="close-sheet">${icon('x')}</button><b>${x.guideId ? '규칙 고치기' : '새 규칙'}</b></div>
+      <div class="pb" id="ged">
+        <label class="fl req"><span>제목</span><input name="title" value="${esc(x.title)}"></label>
+        <label class="fl"><span>적용 대상 (지출 유형)</span><select name="expType"><option value="">공통 (모든 지출결의서)</option>${types.map(t => `<option ${t === x.expType ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
+        <label class="fl"><span>한 줄 요약</span><input name="summary" value="${esc(x.summary)}"></label>
+        <label class="fl"><span>본문 (## 제목, - 항목, **굵게**)</span><textarea name="body" rows="14">${esc(x.body)}</textarea></label>
+        <label class="fl"><span>상신 전 체크 (한 줄에 하나)</span><textarea name="checklist" rows="5">${esc((x.checklist || []).join('\n'))}</textarea></label>
+        <div class="two"><label class="fl"><span>제목 형식</span><input name="titleFormat" value="${esc(x.titleFormat)}"></label>
+          <label class="fl"><span>추천 증빙방식</span><input name="evidence" value="${esc(x.evidence)}"></label></div>
+        <label class="fl"><span>본문 양식 ({ } 부분을 작성자가 채움)</span><textarea name="template" rows="8">${esc(x.template)}</textarea></label>
+        <label class="fl req"><span>무엇이 바뀌었나요? (변경 이력에 남고 모두에게 보여요)</span><input name="note" placeholder="예: 개인 지급일 5일·20일 → 10일·25일로 변경"></label>
+      </div>
+      <div class="pa"><button class="btn" data-a="close-sheet">취소</button><button class="btn pri" data-a="g-save" data-g="${esc(x.guideId)}">저장</button></div>`);
+  }
+
   async function renderAdmin() {
     S.view = 'admin'; markNav(); closePanel();
     $('#main').innerHTML = '<div class="empty"><div class="spin" style="margin:auto"></div></div>';
@@ -588,8 +685,35 @@
       const g = await run(() => api('save', cmpPayload()), b);
       if (g) { S.cmp.docId = g.doc.docId; toast('임시저장했습니다'); S.boot.counts.draft = (S.boot.counts.draft || 0) + (b.dataset.saved ? 0 : 1); b.dataset.saved = 1; renderBoxes(); }
     },
+    'g-new': () => guideEditor(null),
+    'g-edit': b => guideEditor(G().list.find(x => x.guideId === b.dataset.g)),
+    'g-copy': async b => { const x = G().list.find(y => y.guideId === b.dataset.g); try { await navigator.clipboard.writeText(x.template); toast('양식을 복사했어요'); } catch (e) { toast('복사하지 못했어요. 직접 선택해 복사해 주세요', true); } },
+    'g-save': async b => {
+      const v = n => $(`#ged [name=${n}]`).value;
+      const d = { guideId: b.dataset.g, formId: 'EXP', title: v('title').trim(), expType: v('expType'), summary: v('summary'), body: v('body'), checklist: v('checklist').split('\n').map(s => s.trim()).filter(Boolean), titleFormat: v('titleFormat'), evidence: v('evidence'), template: v('template'), note: v('note').trim() };
+      if (!d.note) return toast('무엇이 바뀌었는지 한 줄 적어 주세요', true);
+      const r = await run(() => api('guideSave', d), b);
+      if (r) { S.boot.guides = r; $('#sheet').classList.remove('open'); document.body.classList.remove('sheet-open'); toast('저장했어요. 모두의 작성 화면에 바로 반영돼요'); renderRules(r.list.find(x => x.title === d.title) ? r.list.find(x => x.title === d.title).guideId : ''); }
+    },
+    'g-template': () => {
+      const c = S.cmp, g = guideFor(c.formId, c.data.expType); if (!g) return;
+      const f = formOf(c.formId), r = w33(String(c.data[f.amountField] || '').replace(/[^\d]/g, ''));
+      let tpl = g.template;
+      if (g.calc === 'withholding33' && r.g) tpl = tpl.replace('{세전}', r.g.toLocaleString('ko-KR')).replace('{소득세}', r.tax.toLocaleString('ko-KR')).replace('{지방세}', r.loc.toLocaleString('ko-KR')).replace('{세후}', r.net.toLocaleString('ko-KR'));
+      c.data.body = (c.data.body ? c.data.body + '\n\n' : '') + tpl;
+      drawFields(); toast('본문에 양식을 넣었어요. { } 부분을 채워 주세요');
+    },
     'c-submit': async b => {
       const c = S.cmp, f = formOf(c.formId);
+      const gd = c.data.expType && guideFor(c.formId, c.data.expType);
+      if (gd && (gd.checklist || []).length && gd.checklist.some((x, i) => !(c.checks || {})[i])) {
+        const go = await ask('체크하지 않은 항목이 있어요', { input: false, ok: '그래도 상신', text: '작성 가이드의 체크리스트를 확인하면 반려를 줄일 수 있어요.' });
+        if (go === null) return;
+      }
+      if (/\{[^}]+\}/.test(String(c.data.body || ''))) {
+        const go2 = await ask('본문에 채우지 않은 { } 부분이 있어요', { input: false, ok: '그래도 상신' });
+        if (go2 === null) return;
+      }
       if (c.files.some(x => x.uploading)) return toast('파일을 올리는 중입니다', true);
       if (!c.title.trim()) return toast('제목을 입력해 주세요', true);
       if (!c.line.length && !f.financeCoop) return toast('결재선을 지정해 주세요', true);

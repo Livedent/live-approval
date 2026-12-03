@@ -297,7 +297,7 @@
   // ---------- 목록 ----------
   async function loadList() {
     S.view = 'list'; S.listed = false; markNav();
-    const name = S.box === 'sample' ? '예시 문서' : (BOXES.find(b => b[0] === S.box) || ['all', '전체 문서'])[1];
+    const name = ({ sample: '예시 문서', alldone: '전체 결재 완료', allprogress: '전체 진행 중', allrejected: '전체 반려·회수' })[S.box] || (BOXES.find(b => b[0] === S.box) || ['all', '전체 문서'])[1];
     const recent = G().logs.find(l => isNew(l.at, 7));
     const rg = recent && G().list.find(g => g.guideId === recent.guideId);
     $('#main').innerHTML = `${rg ? `<a class="rulebar" href="#/rules/${esc(rg.guideId)}">${icon('book')}<span><b>최근 바뀐 규칙</b> ${day(recent.at)} · ${esc(rg.title)}: ${esc(recent.note)}</span><i>보기 ›</i></a>` : ''}
@@ -877,6 +877,9 @@
         <a href="#/box/done" class="dh-k"><small>이번 달 완료</small><b>${m.doneMonth}<i>건</i></b><span>내가 올린 문서</span></a>
         <a href="#/box/draft" class="dh-k"><small>임시저장</small><b>${m.drafts}<i>건</i></b><span>이어서 작성</span></a>
       </div>
+      <section class="dh-card dh-all"><h3>전체 결재 현황 <small>내가 볼 수 있는 모든 문서 · 다른 사람이 올린 문서 포함</small><a href="#/box/all">전체 문서 ›</a></h3>
+        <div class="dh-mini"><a href="#/box/alldone"><b>${d.all.done}</b><small>완료 전체</small></a><a href="#/box/alldone"><b>${d.all.doneMonth}</b><small>이번 달 완료</small></a><a href="#/box/allprogress"><b>${d.all.progress}</b><small>진행 중</small></a><a href="#/box/allrejected"><b>${d.all.rejected}</b><small>반려·회수</small></a></div>
+        <h4>최근 완료된 문서 <a href="#/box/alldone">전체 보기 ›</a></h4>${d.doneRecent.length ? d.doneRecent.map(x => `<a class="dh-row" href="#/doc/${esc(x.docId)}"><div><b>${esc(x.title || '(제목 없음)')}</b><small>${esc(x.formName)} · ${esc(x.authorName)} · ${esc(x.org)} ${esc(x.team)}${x.amount ? ' · ' + won(x.amount) : ''}</small></div><span class="dh-days ok">${day(x.doneAt)} 완료</span></a>`).join('') : '<div class="empty sm">아직 완료된 문서가 없습니다</div>'}</section>
       <div class="dh-grid">
         <section class="dh-card"><h3>지금 결재할 문서 <a href="#/box/todo">전체 보기 ›</a></h3>${d.todo.length ? d.todo.map(docRow).join('') : '<div class="empty sm">결재할 문서가 없습니다</div>'}</section>
         <section class="dh-card"><h3>내가 올린 문서, 누가 결재 안 했나</h3>${d.myDocs.length ? d.myDocs.map(x => `<a class="dh-row" href="#/doc/${esc(x.docId)}"><div><b>${esc(x.title)}</b><small>${esc(x.docNo)}</small></div><span class="dh-who">${x.status === 'rejected' ? '<em class="bad">반려됨</em>' : x.pending.map(who).join('')}</span></a>`).join('') : '<div class="empty sm">진행 중인 내 문서가 없습니다</div>'}</section>

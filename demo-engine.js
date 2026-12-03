@@ -659,12 +659,19 @@ var Dash = (function () {
     var orgs = {}; Org.orgList().forEach(function (o) { orgs[o.orgId] = o; });
 
     var me = { todo: 0, oldest: 0, progress: 0, rejected: 0, doneMonth: 0, drafts: drafts };
+    var allS = { done: 0, doneMonth: 0, progress: 0, rejected: 0 }, doneList = [];
     var todoList = [], myDocs = [], waiting = [], person = {}, orgStat = {}, teamStat = {}, month = {}, typeStat = {};
 
     docs.forEach(function (x) {
       var st = (byDoc[x.docId] || []).slice().sort(function (a, b) { return a.seq - b.seq; });
       var pend = st.filter(function (r) { return r.status === 'pending'; });
       var amt = num(x.amount), o = x.orgId || '-', t = x.teamId || '-';
+      // 내가 볼 수 있는 전체 문서 현황 (다른 사람이 올린 문서 포함)
+      if (x.status === 'done') {
+        allS.done++; if (ym(x.doneAt) === thisYm) allS.doneMonth++;
+        doneList.push({ docId: x.docId, docNo: x.docNo, title: x.title, authorName: x.authorName, team: teams[x.teamId] ? teams[x.teamId].team : x.team, org: orgs[x.orgId] ? orgs[x.orgId].name : '', formName: x.formName, amount: x.amount, doneAt: x.doneAt || x.updatedAt });
+      } else if (x.status === 'progress') allS.progress++;
+      else if (x.status === 'rejected' || x.status === 'withdrawn') allS.rejected++;
       orgStat[o] = orgStat[o] || { orgId: o, name: orgs[o] ? orgs[o].name : (o === 'GUEST' ? '게스트' : '기타'), progress: 0, done: 0, rejected: 0, amountMonth: 0 };
       teamStat[t] = teamStat[t] || { teamId: t, name: teams[t] ? teams[t].team : '-', org: orgs[o] ? orgs[o].name : '', progress: 0, done: 0, rejected: 0 };
       if (x.status === 'progress') { orgStat[o].progress++; teamStat[t].progress++; }
@@ -711,6 +718,8 @@ var Dash = (function () {
     var byDays = function (a, b) { return b.days - a.days; };
     return {
       me: me,
+      all: allS,
+      doneRecent: doneList.sort(function (a, b) { return String(b.doneAt) > String(a.doneAt) ? 1 : -1; }).slice(0, 12),
       todo: todoList.sort(byDays).slice(0, 8),
       myDocs: myDocs.slice(0, 6),
       waiting: waiting.sort(byDays).slice(0, 12),
@@ -1149,7 +1158,11 @@ var Engine = (function () {
       cc: function (x) { return x.status !== 'draft' && (x.cc || []).indexOf(e) >= 0; },
       draft: function (x) { return x.status === 'draft' && x.author === e; },
       all: function (x) { return x.status !== 'draft' && canView(x, st(x), c); },
-      sample: function (x) { return x.source === 'sample' && canView(x, st(x), c); }
+      sample: function (x) { return x.source === 'sample' && canView(x, st(x), c); },
+      // 내가 볼 수 있는 전체 문서 중 상태별 (다른 사람이 올린 문서 포함)
+      alldone: function (x) { return x.status === 'done' && x.source !== 'sample' && canView(x, st(x), c); },
+      allprogress: function (x) { return x.status === 'progress' && canView(x, st(x), c); },
+      allrejected: function (x) { return (x.status === 'rejected' || x.status === 'withdrawn') && canView(x, st(x), c); }
     };
     if (!filters[box]) throw err_('invalid', '잘못된 문서함입니다');
     var q = String(d.q || '').trim().toLowerCase();

@@ -39,7 +39,7 @@
   };
   const icon = (n, cls) => `<svg class="ico ${cls || ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${P[n]}"/></svg>`;
 
-  const S = { org: { tab: 'chart', f: { q: '', org: '', team: '', st: '' }, chart: null, users: [], ns: null }, shr: null, dash: null, fo: '', ft: '', rq: { items: [], f: { tab: 'open', type: '', st: '', q: '' }, loaded: false, canManage: false }, req: null, token: sessionStorage.getItem(TKEY) || '', boot: null, box: 'todo', list: [], total: 0, sel: new Set(), q: '', formId: '', doc: null, cmp: null, view: '', refCands: null };
+  const S = { org: { tab: 'chart', f: { q: '', org: '', team: '', st: '' }, chart: null, users: [], ns: null }, shr: null, dash: null, fo: '', ft: '', rq: { items: [], f: { tab: 'open', type: '', st: '', q: '' }, loaded: false, canManage: false }, req: null, token: loadToken(), boot: null, box: 'todo', list: [], total: 0, sel: new Set(), q: '', formId: '', doc: null, cmp: null, view: '', refCands: null };
   const isMe = r => S.boot && S.boot.me.roles.includes(r);
   // ---------- 규칙·매뉴얼 도구 ----------
   const DAY = 86400000;
@@ -68,7 +68,7 @@
   }
 
   // ---------- API ----------
-  async function api(action, data) {
+  async function api(action, data, retried) {
     let j;
     if (DEMO) { await new Promise(r => setTimeout(r, 60)); j = window.MockApi(S.token, action, clone(data || {})); }
     else {
@@ -78,6 +78,10 @@
       j = await res.json();
     }
     if (!j.ok) {
+      if (!retried && !DEMO && (j.error === 'auth_expired' || j.error === 'auth_required')) {
+        const t = await silentLogin();
+        if (t) { setToken(t); return api(action, data, true); }
+      }
       if (/^auth_/.test(j.error)) { setToken(''); renderLogin(j.message); }
       throw new Error(j.message || j.error);
     }
@@ -87,7 +91,34 @@
     if (btn) btn.disabled = true;
     try { return await fn(); } catch (e) { toast(e.message, true); return null; } finally { if (btn) btn.disabled = false; }
   }
-  function setToken(t) { S.token = t; if (t) sessionStorage.setItem(TKEY, t); else sessionStorage.removeItem(TKEY); }
+  // 실제 로그인은 브라우저에 저장해 두고(구글 로그인 토큰 유효 1시간), 만료되면 조용히 다시 받는다. 체험 모드는 탭 안에서만.
+  function jwtExp(t) { try { return JSON.parse(atob(String(t).split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).exp * 1000; } catch (e) { return 0; } }
+  function loadToken() {
+    if (DEMO) return sessionStorage.getItem(TKEY) || '';
+    const t = localStorage.getItem(TKEY) || '';
+    return t && jwtExp(t) > Date.now() + 120000 ? t : '';
+  }
+  function setToken(t) {
+    S.token = t;
+    const st = DEMO ? sessionStorage : localStorage;
+    if (t) st.setItem(TKEY, t); else { st.removeItem(TKEY); sessionStorage.removeItem(TKEY); }
+  }
+  /** 이미 로그인한 구글 계정이면 클릭 없이 새 토큰을 받는다. 안 되면 null */
+  let silentP = null;
+  function silentLogin() {
+    if (DEMO) return Promise.resolve(null);
+    if (silentP) return silentP;
+    silentP = new Promise(res => {
+      let done = false; const fin = v => { if (!done) { done = true; silentP = null; res(v); } };
+      setTimeout(() => fin(null), 6000);
+      loadScript('https://accounts.google.com/gsi/client').then(() => {
+        google.accounts.id.initialize({ client_id: CFG.CLIENT_ID, callback: r => fin(r.credential), auto_select: true, cancel_on_tap_outside: false });
+        google.accounts.id.prompt(n => { if (n.isNotDisplayed && (n.isNotDisplayed() || n.isSkippedMoment())) fin(null); });
+      }).catch(() => fin(null));
+    });
+    return silentP;
+  }
+  const busy = msg => { app.innerHTML = `<div class="center"><div class="card login"><div class="logo">LIVE</div><div class="spin" style="margin:14px auto"></div><p class="sub">${esc(msg || '로그인 중…')}</p></div></div>`; };
 
   // ---------- 로그인, 가입 ----------
   function loadScript(src) { return new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = no; document.head.appendChild(s); }); }
@@ -135,6 +166,7 @@
   }
 
   async function start() {
+    busy('로그인 중…');
     const me = await run(() => api('me'));
     if (!me) return;
     if (!me.user) return renderRegister(me);
@@ -142,6 +174,8 @@
     S.boot = await run(() => api('boot'));
     if (!S.boot) return;
     renderShell();
+    // 첫 화면은 항상 대시보드 (문서·요청·규칙 링크로 들어온 경우만 그 화면으로)
+    if (!/^#\/(doc|req|rules)\//.test(location.hash) && location.hash !== '#/dashboard') history.replaceState(null, '', '#/dashboard');
     route();
   }
 
@@ -1145,6 +1179,12 @@
       try { for (const f of ['demo-gas-stub.js', 'demo-engine.js', 'demo-seed.js', 'demo.js']) await loadScript(f); }
       catch (e) { app.innerHTML = '<div class="center"><p class="err">체험 모드 파일을 불러오지 못했습니다.</p></div>'; return; }
     }
-    if (S.token) start(); else renderLogin();
+    if (S.token) return start();
+    if (!DEMO && localStorage.getItem(TKEY)) { // 저장된 로그인이 만료됨 → 클릭 없이 갱신 시도
+      busy('로그인 확인 중…');
+      const t = await silentLogin();
+      if (t) { setToken(t); return start(); }
+    }
+    renderLogin();
   })();
 })();

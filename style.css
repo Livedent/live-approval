@@ -435,3 +435,13 @@ body.sheet-open .scrim { display: block; z-index: 35; }
 body.wait, body.wait * { cursor: wait !important; }
 
 .hgbig { margin: 14px auto; color: var(--pri); } .hgbig .hg { width: 42px; height: 42px; animation: hgturn 1.6s ease-in-out infinite; }
+
+/* ===== v0.6.5 출고 표 · 공유 드라이브 ===== */
+.sheet.editing .ed-hide { display: none; }
+.tbl[style*="--n:5"] .trow { grid-template-columns: minmax(0, 2.2fr) minmax(0, .6fr) minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 3fr) 36px; }
+@media (max-width: 760px) { .tbl[style*="--n:5"] .trow { grid-template-columns: 1fr 36px; } .tbl[style*="--n:5"] .trow.h { display: none; } .tbl[style*="--n:5"] .trow input { grid-column: 1; } .tbl[style*="--n:5"] .trow .ic { grid-column: 2; grid-row: 1; } .tbl[style*="--n:5"] .trow { border-bottom: 1px solid var(--line2); padding-bottom: 8px; } }
+.dlist { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px 14px; margin-top: 10px; }
+.dlist > div { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; padding: 4px 0; border-bottom: 1px solid var(--line2); }
+
+/* 불러오는 중 표시는 모두 모래시계로 */
+.spin { width: 34px; height: 34px; border: 0; border-radius: 0; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%232f5bea' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 2h12M6 22h12M7 2v4.5a5 5 0 0 0 2 4L12 12l-3 1.5a5 5 0 0 0-2 4V22M17 2v4.5a5 5 0 0 1-2 4L12 12l3 1.5a5 5 0 0 1 2 4V22'/%3E%3C/svg%3E") center / contain no-repeat; animation: hgturn 1.6s ease-in-out infinite; }

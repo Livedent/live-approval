@@ -104,6 +104,7 @@
   Blob_.prototype.getAs = function () { return new Blob_(this.b, 'text/html', this.n); };
   var pad = function (n) { return ('0' + n).slice(-2); };
   G.Utilities = {
+    getUuid: function () { return 'uuid-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10); },
     formatDate: function (d, tz, f) {
       var k = new Date(d.getTime() + 9 * 3600000);
       var y = k.getUTCFullYear(), m = pad(k.getUTCMonth() + 1), dd = pad(k.getUTCDate());

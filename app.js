@@ -69,9 +69,15 @@
 
   // ---------- API ----------
   // ---------- 처리 중 표시 (모래시계) ----------
-  const READS = new Set(['me', 'boot', 'list', 'get', 'dashboard', 'teams', 'orgChart', 'adminUsers', 'notifyStatus', 'requests', 'req', 'guides', 'file', 'guideLog']);
+  const READS = new Set(['drivesStatus', 'me', 'boot', 'list', 'get', 'dashboard', 'teams', 'orgChart', 'adminUsers', 'notifyStatus', 'requests', 'req', 'guides', 'file', 'guideLog']);
   const HOURGLASS = '<svg class="hg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2h12M6 22h12M7 2v4.5a5 5 0 0 0 2 4L12 12l-3 1.5a5 5 0 0 0-2 4V22M17 2v4.5a5 5 0 0 1-2 4L12 12l3 1.5a5 5 0 0 1 2 4V22"/></svg>';
-  let busyN = 0, busyW = 0, busyT = null;
+  const ACT_MSG = { upload: '파일을 올리는 중입니다', file: '파일을 받는 중입니다', submit: '상신하는 중입니다', save: '임시저장하는 중입니다', act: '결재 처리 중입니다', bulkApprove: '일괄 승인 중입니다',
+    withdraw: '회수하는 중입니다', remove: '삭제하는 중입니다', comment: '댓글을 올리는 중입니다', addApprover: '결재자를 추가하는 중입니다', shareSet: '공개 범위를 바꾸는 중입니다',
+    docEdit: '문서를 고치고 발송리스트에 반영하는 중입니다', shipResync: '발송리스트에 다시 쓰는 중입니다', shipCheck: '발송리스트 연결을 확인하는 중입니다',
+    drivesSync: '공유 드라이브를 만들고 권한을 맞추는 중입니다. 1~3분 걸릴 수 있어요', adminBulk: '승인 처리 중입니다 (공유 드라이브 권한 포함)', adminUpdateUser: '저장하는 중입니다 (공유 드라이브 권한 포함)',
+    teamSave: '부서를 저장하는 중입니다 (공유 드라이브 포함)', orgSave: '저장하는 중입니다', attachFolderSave: '폴더를 지정하는 중입니다', notifyTest: '테스트 알림을 보내는 중입니다', prefsSave: '저장하는 중입니다', lineSave: '결재선을 저장하는 중입니다', guideSave: '규칙을 저장하는 중입니다' };
+  const READ_MSG = { dashboard: '대시보드를 불러오는 중…', list: '문서 목록을 불러오는 중…', get: '문서를 불러오는 중…', orgChart: '조직도를 불러오는 중…', adminUsers: '인원 목록을 불러오는 중…', boot: '불러오는 중…', me: '로그인 확인 중…' };
+  let busyN = 0, busyW = 0, busyT = null, busyAct = '', busySince = 0;
   function busyShow(msg, block) {
     let el = document.getElementById('busy');
     if (!el) { el = document.createElement('div'); el.id = 'busy'; document.body.appendChild(el); }
@@ -82,11 +88,19 @@
   function busyUpdate() {
     clearTimeout(busyT);
     if (!busyN) return busyHide();
-    busyT = setTimeout(() => { if (busyN) { document.body.classList.add('wait'); busyShow(busyW ? '처리 중입니다. 잠시만 기다려 주세요' : '불러오는 중…', busyW > 0); } }, 250);
+    busyT = setTimeout(function tick() {
+      if (!busyN) return;
+      document.body.classList.add('wait');
+      const long = Date.now() - busySince > 8000;
+      const base = busyW ? (ACT_MSG[busyAct] || '처리 중입니다') : (READ_MSG[busyAct] || '불러오는 중…');
+      busyShow(base + (busyW ? '. 잠시만 기다려 주세요' : '') + (long ? ' (조금 더 걸리고 있어요)' : ''), busyW > 0);
+      busyT = setTimeout(tick, 2000);
+    }, 250);
   }
   async function api(action, data, retried) {
     const w = !READS.has(action) && !DEMO;
-    busyN++; if (w) busyW++; busyUpdate();
+    if (!busyN) busySince = Date.now();
+    busyN++; if (w) { busyW++; busyAct = action; } else if (!busyW) busyAct = action; busyUpdate();
     try { return await apiRun(action, data, retried); }
     finally { busyN--; if (w) busyW--; busyUpdate(); }
   }
@@ -372,6 +386,8 @@
     const acts = [];
     if (c.edit) acts.push(`<button class="btn bad" data-a="remove">삭제</button>`, `<button class="btn pri" data-a="edit">이어서 작성</button>`);
     if (c.withdraw) acts.push(`<button class="btn" data-a="withdraw">회수</button>`);
+    if (c.docEdit) acts.push(`<button class="btn" data-a="doc-edit">내용 수정</button>`);
+    if (c.shipResync) acts.push(`<button class="btn" data-a="ship-resync">발송리스트에 다시 쓰기</button>`);
     if (c.addApprover) acts.push(`<button class="btn" data-a="add-approver">결재자 추가</button>`);
     if (c.copy && d.status !== 'draft') acts.push(`<button class="btn" data-a="copy">복제해서 작성</button>`);
     if (c.reject) acts.push(`<button class="btn bad" data-a="reject">반려</button>`);
@@ -386,6 +402,7 @@
         ${g.share ? `<div class="shr"><span class="chip">${icon('shield')} ${esc(g.share.org || '')} · ${esc(g.share.visLabel)}</span>${g.share.with.map(w => `<span class="chip">${esc(w.kind)}: ${esc(w.name)}</span>`).join('')}${c.share ? '<button class="btn sm" data-a="share-edit">공유 설정</button>' : ''}</div>` : ''}
         ${line ? `<div class="line">${line}</div>` : ''}
         <dl class="fields">${fields}</dl>
+        ${d.formId === 'SHP' && d.docNo ? '<p class="hint">발송리스트 시트에 이 문서번호로 입력됩니다 (상신 = 예정, 최종 승인 = 승인). 내용을 고칠 때는 위 "내용 수정"을 쓰세요.</p>' : ''}
         ${files ? `<h4>첨부 ${d.files.length}</h4><div class="files">${files}</div>` : ''}
         ${d.pdfFileId ? `<h4>보관 문서</h4><div class="file">${icon('file')}<span>${esc(d.docNo)}.pdf</span><button class="btn sm" data-a="dl" data-f="${esc(d.pdfFileId)}">받기</button></div>` : ''}
         ${d.status !== 'draft' ? `<h4>댓글 ${g.comments.length}</h4>${g.comments.map(x => `<div class="cmt"><b>${esc(x.authorName)}</b><small>${day(x.at)} ${String(x.at).slice(11, 16)}</small><div>${esc(x.text)}</div></div>`).join('')}
@@ -450,7 +467,7 @@
 
   // ---------- 작성 ----------
   function openSheet(html) { const s = $('#sheet'); s.innerHTML = html; s.classList.add('open'); document.body.classList.add('sheet-open'); }
-  function closeSheet() { $('#sheet').classList.remove('open'); document.body.classList.remove('sheet-open'); S.cmp = null; }
+  function closeSheet() { $('#sheet').classList.remove('open', 'editing'); document.body.classList.remove('sheet-open'); S.cmp = null; }
   function formPicker() {
     openSheet(`<div class="ph"><button class="ic" data-a="close-sheet">${icon('x')}</button><b>어떤 문서를 쓸까요?</b></div>
       <div class="pb"><div class="forms">${S.boot.forms.map(f => `<button class="fcard" data-a="pick-form" data-f="${f.formId}"><span class="chip k-${esc(f.kind)}">${esc(f.kind)}</span><b>${esc(f.name)}</b><small>${esc(f.guide || '')}</small></button>`).join('')}</div></div>`);
@@ -470,24 +487,25 @@
   }
   function renderCompose() {
     const c = S.cmp, f = formOf(c.formId);
-    openSheet(`<div class="ph"><button class="ic" data-a="close-sheet" aria-label="닫기">${icon('x')}</button><span class="chip k-${esc(f.kind)}">${esc(f.kind)}</span><b>${esc(f.name)}</b>${c.docId ? '<small>임시저장 문서</small>' : ''}<span class="grow"></span>${c.docId ? '' : '<button class="btn sm" data-a="new">서식 바꾸기</button>'}</div>
+    openSheet(`<div class="ph"><button class="ic" data-a="close-sheet" aria-label="닫기">${icon('x')}</button><span class="chip k-${esc(f.kind)}">${esc(f.kind)}</span><b>${esc(f.name)}</b>${c.editing ? '<small>상신된 문서 내용 수정</small>' : c.docId ? '<small>임시저장 문서</small>' : ''}<span class="grow"></span>${c.docId ? '' : '<button class="btn sm" data-a="new">서식 바꾸기</button>'}</div>
       <div class="pb">
         ${f.guide ? `<div class="guide">${esc(f.guide)}</div>` : ''}
         <label class="fl req"><span>제목</span><input id="c-title" value="${esc(c.title)}" maxlength="200" placeholder="예: 거래처 / 내용 / 금액"></label>
         <div id="c-fields"></div>
-        <section class="blk"><h4>첨부${f.attach === 'required' ? ' (필수)' : /^required_unless/.test(f.attach) ? ' (증빙 필수, 증빙없음은 제외)' : ''}</h4><div id="c-files" class="files"></div>
+        <section class="blk ed-hide"><h4>첨부${f.attach === 'required' ? ' (필수)' : /^required_unless/.test(f.attach) ? ' (증빙 필수, 증빙없음은 제외)' : ''}</h4><div id="c-files" class="files"></div>
           <div style="display:flex;gap:8px;margin-top:8px"><label class="btn sm">${icon('clip')} 파일 추가<input type="file" multiple hidden id="c-file"></label>
           <label class="btn sm">사진 촬영<input type="file" accept="image/*" capture="environment" hidden id="c-cam"></label>
           <button type="button" class="btn sm" data-a="link-add">${icon('clip')} 드라이브 링크 추가</button>${myTeamDrive() ? `<a class="btn sm" href="${esc(myTeamDrive())}" target="_blank" rel="noopener">우리 부서 폴더 열기</a>` : ''}</div>
           <p class="sub" style="margin:6px 0 0;font-size:12px">큰 파일은 부서 폴더에 올린 뒤 링크를 붙여 넣으세요. 링크는 드라이브 공유 설정대로 열려요(결재자에게 공유되어 있어야 함).</p></section>
-        <section class="blk"><h4>결재선</h4>
+        <section class="blk ed-hide"><h4>결재선</h4>
           <div class="lr"><select id="c-lines"><option value="">내 결재선 불러오기</option>${S.boot.lines.map(l => `<option value="${esc(l.lineId)}">${esc(l.name)}${l.shared ? ' · 공용' + (l.mine ? '' : ' (' + esc(l.ownerName) + ')') : ''}</option>`).join('')}${(f.defaultLine || []).length ? '<option value="_default">서식 기본 결재선</option>' : ''}</select>
             <button class="btn sm" data-a="line-save">이 결재선 저장</button></div>
           <div id="c-line"></div></section>
-        <section class="blk"><h4>참조자</h4><div class="chips" id="c-cc"></div></section>
-        <section class="blk"><h4>공개 범위·공유</h4><div class="chips" id="c-share"></div></section>
+        <section class="blk ed-hide"><h4>참조자</h4><div class="chips" id="c-cc"></div></section>
+        <section class="blk ed-hide"><h4>공개 범위·공유</h4><div class="chips" id="c-share"></div></section>
       </div>
-      <div class="pa"><button class="btn" data-a="c-save">임시저장</button><button class="btn pri" data-a="c-submit">상신</button></div>`);
+      <div class="pa">${c.editing ? '<button class="btn" data-a="close-sheet">취소</button><button class="btn pri" data-a="c-edit-save">수정 저장</button>' : '<button class="btn" data-a="c-save">임시저장</button><button class="btn pri" data-a="c-submit">상신</button>'}</div>`);
+    $('#sheet').classList.toggle('editing', !!c.editing);
     $('#c-title').oninput = e => { c.title = e.target.value; };
     $('#c-lines').onchange = e => {
       const v = e.target.value; if (!v) return;
@@ -882,6 +900,7 @@
     if (adm && tab === 'people') { const u = await run(() => api('adminUsers')); if (!u) return; S.org.users = u; }
     S.org.ns = null;
     if (adm && tab === 'notify') S.org.ns = await run(() => api('notifyStatus'));
+    if (adm && tab === 'settings') S.org.ds = await run(() => api('drivesStatus'));
     const pend = ch.pending || 0;
     $('#main').innerHTML = `<div class="tb"><h2>조직·인원<small>${adm && pend ? ' 승인 대기 ' + pend + '명' : ''}</small></h2></div>
       <div class="tabs">${ORG_TABS.filter(t => !t[2] || adm).map(t => `<a href="#/org/${t[0]}" class="${t[0] === tab ? 'on' : ''}">${t[1]}${t[0] === 'people' && pend ? `<em>${pend}</em>` : ''}</a>`).join('')}</div>
@@ -930,9 +949,19 @@
   }
   function drawOrgSettings() {
     const ch = S.org.chart;
-    $('#orgbody').innerHTML = `<section class="oc"><h3>첨부파일 폴더 <small>전자결재용 구글 드라이브 폴더</small></h3>
-      <div class="oset"><label class="fl" style="flex:1"><span>폴더 링크</span><input id="af-url" value="${esc(ch.attachFolder || '')}" placeholder="https://drive.google.com/drive/folders/..."></label><button class="btn sm pri" data-a="attach-folder">폴더 지정</button></div>
-      <p class="sub">서버 계정(star@liveorals.com)에 편집 권한이 있는 폴더를 넣으세요. 올린 첨부파일은 이 안의 부서별 폴더에 저장되고, 부서별 폴더 링크가 아래 칸에 자동으로 채워집니다. 직접 올린 파일 외에, 각 부서가 폴더에 올린 파일은 문서에서 '드라이브 링크'로 붙입니다.</p></section>
+    $('#orgbody').innerHTML = `<section class="oc"><h3>첨부 공유 드라이브 <small>부서마다 공유 드라이브 1개 · 부서 인원은 뷰어, 최고관리자만 편집</small></h3>
+      ${S.org.ds && !S.org.ds.api ? '<div class="hint warn">Apps Script 서비스에서 <b>Drive API</b>를 추가해야 공유 드라이브를 만들 수 있어요. (편집기 왼쪽 서비스 + > Drive API > 추가)</div>' : ''}
+      <p class="sub">이름은 "[지결] 부서명 첨부"이고 내 공유 드라이브 맨 위(최상위)에 만들어져요. 그 부서 사람은 자동으로 <b>뷰어</b>, 대표·재무는 모든 부서의 뷰어, 편집은 최고관리자만 합니다. 직원이 앱에서 올린 첨부파일은 본인 부서 드라이브에 저장돼요. 인원 승인·부서 이동·퇴사 때와 매일 아침 권한이 자동으로 맞춰집니다.</p>
+      <div class="oset"><button class="btn sm pri" data-a="drives-sync">공유 드라이브 만들기·권한 동기화</button><span class="sub">${S.org.ds && S.org.ds.syncedAt ? '마지막 동기화 ' + day(S.org.ds.syncedAt) : '아직 한 번도 동기화하지 않았어요'}</span></div>
+      <div id="ds-res">${S.org.dres ? S.org.dres : ''}</div>
+      <div class="dlist">${ch.orgs.map(o => o.teams.map(t => '<div><b>' + esc(o.name) + ' · ' + esc(t.name) + '</b>' + (t.driveUrl ? '<a href="' + esc(t.driveUrl) + '" target="_blank" rel="noopener">드라이브 열기</a>' : '<small>아직 없음</small>') + '</div>').join('')).join('')}</div>
+      <details class="shd" style="margin-top:10px"><summary>고급: 공유 드라이브 대신 폴더 하나를 쓰려면</summary><div>
+        <div class="oset"><label class="fl" style="flex:1"><span>폴더 링크</span><input id="af-url" value="${esc(ch.attachFolder || '')}" placeholder="https://drive.google.com/drive/folders/..."></label><button class="btn sm" data-a="attach-folder">폴더 지정</button></div>
+        <p class="sub">공유 드라이브가 없는 부서의 첨부만 이 폴더(부서별 하위 폴더)에 저장돼요.</p></div></details></section>
+    <section class="oc"><h3>출고요청 → 발송리스트 시트 <small>출고요청서가 시트에 자동으로 입력돼요</small></h3>
+      <p class="sub">상신하면 시트 맨 위에 "예정"으로 들어가고, 최종 승인되면 "승인", 반려되면 "반려", 회수하면 줄이 지워져요. 시트 내용을 고치려면 시트가 아니라 출고요청서 문서의 "내용 수정"을 쓰세요(같은 문서번호 줄이 함께 고쳐지고 송장번호는 그대로 남아요).</p>
+      <div class="oset"><button class="btn sm" data-a="ship-check">연결 확인</button></div>
+      <div id="ship-res">${S.org.ship ? S.org.ship : ''}</div></section>
       <p class="hint">사업장마다 문서 기본 공개 범위를 정하고, 부서마다 따로 바꾸거나 다른 부서에 문서를 열어 줄 수 있어요. 대표·재무·최고관리자는 설정과 관계없이 모든 문서를 봅니다.</p>
       ${ch.orgs.map(o => `<section class="oc" data-org="${esc(o.orgId)}"><h3>${esc(o.name)} <small>${esc(o.fullName)}</small></h3>
         <div class="oset"><label class="fl"><span>문서 기본 공개</span><select data-of="defaultVisibility">${['org', 'team'].map(k => `<option value="${k}" ${o.defaultVisibility === k ? 'selected' : ''}>${esc(VISS[k])}</option>`).join('')}</select></label>
@@ -1035,6 +1064,37 @@
       if (!f) return;
       if (!/^https:\/\/(drive|docs|sheets|slides|forms)\.google\.com\//i.test(f.url.trim())) return toast('구글 드라이브·문서 링크만 붙일 수 있어요', true);
       S.cmp.files.push({ kind: 'link', url: f.url.trim(), name: f.name.trim() || '드라이브 링크' }); drawFiles();
+    },
+    'drives-sync': async b => {
+      const v = await ask('공유 드라이브를 만들고 권한을 맞출까요?', { input: false, ok: '실행', text: '부서마다 "[지결] 부서명 첨부" 공유 드라이브가 없으면 만들고, 부서 인원을 뷰어로 등록합니다(알림 메일은 가지 않아요). 처음에는 1~3분 걸려요.' });
+      if (v === null) return;
+      const r = await run(() => api('drivesSync', {}), b);
+      if (!r) return;
+      S.org.dres = '<div class="hint">만든 드라이브 ' + r.created + '개 · 권한 추가 ' + r.added + ' · 변경 ' + r.changed + ' · 제거 ' + r.removed + (r.errors.length ? '<br><b>오류 ' + r.errors.length + '건</b><br>' + r.errors.map(esc).join('<br>') : '') + '</div>';
+      toast('공유 드라이브를 맞췄습니다' + (r.errors.length ? ' (오류 ' + r.errors.length + '건)' : ''), !!r.errors.length);
+      await orgBoot(); renderOrg('settings');
+    },
+    'ship-check': async b => {
+      const r = await run(() => api('shipCheck', {}), b);
+      if (!r) return;
+      S.org.ship = '<div class="hint ' + (r.ok ? '' : 'warn') + '">' + (r.ok ? '연결 정상 · ' + esc(r.name) + ' / ' + esc(r.tab) + ' (' + r.rows + '줄) · <a href="' + esc(r.url) + '" target="_blank" rel="noopener">시트 열기</a>' : esc(r.info)) + '</div>'
+        + ((r.recent || []).length ? '<div class="nlog">' + r.recent.map(x => '<div class="' + (x.ok === 'Y' ? '' : 'bad') + '"><small>' + day(x.at) + '</small> ' + esc(x.event) + (x.docNo ? ' · ' + esc(x.docNo) : '') + ' · ' + esc(x.info) + '</div>').join('') + '</div>' : '');
+      const el = $('#ship-res'); if (el) el.innerHTML = S.org.ship;
+    },
+    'doc-edit': () => {
+      const d = S.doc.doc;
+      newCmp(d.formId, { editing: true, docId: d.docId, formId: d.formId, title: d.title, data: clone(d.data || {}), files: clone(d.files || []), cc: [], line: [], visibility: '', shareWith: [] });
+    },
+    'c-edit-save': async b => {
+      const c = S.cmp; if (!c.title.trim()) return toast('제목을 입력해 주세요', true);
+      const p = cmpPayload();
+      const g = await run(() => api('docEdit', { docId: c.docId, title: c.title.trim(), data: p.data }), b);
+      if (!g) return;
+      closeSheet(); afterAct(g, '수정했습니다. 발송리스트 시트도 함께 고쳐졌어요');
+    },
+    'ship-resync': async b => {
+      const r = await run(() => api('shipResync', { docId: S.doc.doc.docId }), b);
+      if (r) toast('발송리스트에 ' + r.rows + '줄을 다시 썼습니다');
     },
     'attach-folder': async b => {
       const f = $('#af-url').value.trim(); if (!f) return toast('폴더 링크를 넣어 주세요', true);

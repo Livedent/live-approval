@@ -914,13 +914,19 @@
       <div id="orgbody"></div>`;
     (adm && tab === 'chart' ? drawPeople : ({ chart: drawOrgChart, settings: drawOrgSettings, notify: drawNotify })[tab])();
   }
+  /** 사업장(위) → 팀(아래, 가지처럼 수평 연결) 조직도. memberFn으로 구성원 한 줄을 그린다 */
+  function orgTreeHtml(o, memberFn, byTeam, filtered) {
+    const teams = o.teams.filter(t => !filtered || (byTeam[t.teamId] || []).length);
+    if (!teams.length) return '';
+    const total = teams.reduce((n, t) => n + (byTeam[t.teamId] || []).filter(m => m.status !== 'left').length, 0);
+    return `<section class="otree-box"><div class="oscroll"><div class="otree">
+      <div class="otn root"><b>${esc(o.name)}</b><small>${esc(o.fullName)} · 문서 기본 공개: ${esc(VISS[o.defaultVisibility] || '')}</small>${o.managed && o.managed.length ? `<small>관리 대상: ${o.managed.map(esc).join(' · ')}</small>` : ''}<em>${total}명</em></div>
+      <ul>${teams.map(t => { const ms = byTeam[t.teamId] || []; return `<li><div class="otn team"><div class="th"><b>${esc(t.name)}</b><small>${ms.filter(m => m.status !== 'left').length}명</small></div>${ms.map(memberFn).join('') || '<small class="none">구성원 없음</small>'}</div></li>`; }).join('')}</ul></div></div></section>`;
+  }
   function drawOrgChart() {
-    const ch = S.org.chart, adm = isMe('admin');
-    $('#orgbody').innerHTML = `${adm && ch.pending ? `<div class="hint warn">로그인 승인을 기다리는 사람이 ${ch.pending}명 있어요. <a href="#/org/people">인원 관리에서 승인하기 ›</a></div>` : ''}
-      ${ch.orgs.map(o => `<section class="oc"><h3>${esc(o.name)} <small>${esc(o.fullName)} · 문서 기본 공개: ${esc(VISS[o.defaultVisibility] || '')}</small></h3>
-        ${o.managed && o.managed.length ? `<p class="sub">관리 대상: ${o.managed.map(esc).join(' · ')}</p>` : ''}
-        <div class="oc-grid">${o.teams.map(t => `<div class="oc-t"><b>${esc(t.name)}<small>${t.members.filter(m => m.status === 'active').length}명</small></b>
-          ${t.members.length ? t.members.map(m => `<div class="oc-m ${m.status === 'pending' ? 'pend' : ''}"><span>${esc(m.name)}${m.isLeader ? ' <i>부서장</i>' : ''}</span><small>${esc(m.title || '')}${m.status === 'pending' ? ' · 승인 대기' : ''}</small></div>`).join('') : '<small>구성원 없음</small>'}</div>`).join('')}</div></section>`).join('')}`;
+    const ch = S.org.chart;
+    const mem = m => `<div class="oc-m ${m.status === 'pending' ? 'pend' : ''}"><span>${esc(m.name)}${m.isLeader ? ' <i>부서장</i>' : ''}</span><small>${esc(m.title || '')}${m.status === 'pending' ? ' · 승인 대기' : ''}</small></div>`;
+    $('#orgbody').innerHTML = ch.orgs.map(o => { const by = {}; o.teams.forEach(t => { by[t.teamId] = t.members; }); return orgTreeHtml(o, mem, by, false); }).join('');
   }
   // 권한은 자주 쓰는 조합을 드롭다운 하나로 고른다 (여러 개를 따로 체크하지 않음)
   const roleKey = r => (Array.isArray(r) ? r : String(r || '').split(',')).map(x => String(x).trim()).filter(Boolean).sort().join(',');
@@ -967,20 +973,18 @@
   }
   function drawPeopleList() {
     const list = peopleRows();
-    const rowH = u => { const v = curOf(u), dirty = !sameV(v, origOf(u)); return `<div class="urow2 ${esc(u.status)}${dirty ? ' dirty' : ''}" data-u="${esc(u.email)}">
-        <div class="u1"><label class="ck"><input type="checkbox" data-usel="${esc(u.email)}" ${S.org.sel.has(u.email) ? 'checked' : ''}></label><div><b>${esc(u.name)}${u.status === 'pending' ? ' <span class="badge b-pending">승인 대기</span>' : ''}</b><small>${esc(u.email)}</small></div></div>
-        <select data-f="teamId">${teamOpts(v.teamId)}</select>
-        <select data-f="title">${titleOpts(v.title)}</select>
-        <select data-f="roles">${roleOpts(v.roles)}</select>
-        <select data-f="leader"><option value="0" ${v.leader ? '' : 'selected'}>구성원</option><option value="1" ${v.leader ? 'selected' : ''}>부서장</option></select>
-        <select data-f="status">${STATUS_OPTS.map(([k, l]) => `<option value="${k}" ${v.status === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`; };
+    const mH = u => { const v = curOf(u), o = origOf(u), dirty = !sameV(v, o), open = v.teamId !== o.teamId || v.leader !== o.leader; return `<div class="mrow ${esc(u.status)}${dirty ? ' dirty' : ''}${open ? ' open' : ''}" data-u="${esc(u.email)}" title="${esc(u.email)}">
+        <div class="m1"><label class="ck"><input type="checkbox" data-usel="${esc(u.email)}" ${S.org.sel.has(u.email) ? 'checked' : ''}></label><b>${esc(u.name)}</b>${u.status === 'pending' ? '<span class="badge b-pending">대기</span>' : ''}${v.leader ? '<i class="ldr" title="부서장">★</i>' : ''}<span class="grow"></span><button type="button" class="mx" data-a="m-more" title="부서 이동 · 부서장">⋯</button></div>
+        <div class="m2"><select data-f="title" class="s-title">${titleOpts(v.title)}</select><select data-f="status" class="s-st">${STATUS_OPTS.map(([k, l]) => `<option value="${k}" ${v.status === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+        <div class="m2b"><select data-f="roles">${roleOpts(v.roles)}</select></div>
+        <div class="m3"><select data-f="teamId">${teamOpts(v.teamId)}</select><select data-f="leader" class="s-st"><option value="0" ${v.leader ? '' : 'selected'}>구성원</option><option value="1" ${v.leader ? 'selected' : ''}>부서장</option></select></div></div>`; };
     const byTeam = {}; list.forEach(u => { (byTeam[u.teamId || '_'] = byTeam[u.teamId || '_'] || []).push(u); });
-    const orgNm = id => (S.boot.orgs.find(o => o.orgId === id) || {}).name || '';
-    let html = S.boot.teams.filter(t => byTeam[t.teamId]).map(t => `<div class="ghd"><b>${esc(orgNm(t.orgId))} · ${esc(t.name)}</b><small>${byTeam[t.teamId].length}명</small></div>${byTeam[t.teamId].map(rowH).join('')}`).join('');
-    if (byTeam._) html += `<div class="ghd"><b>부서 미지정</b><small>${byTeam._.length}명</small></div>${byTeam._.map(rowH).join('')}`;
+    const fl = S.org.f, filtered = !!(fl.q.trim() || fl.org || fl.team || fl.st);
+    let html = S.org.chart.orgs.filter(o => !fl.org || o.orgId === fl.org).map(o => orgTreeHtml(o, mH, byTeam, filtered)).join('');
+    if (byTeam._) html += `<section class="otree-box"><div class="otn team" style="max-width:280px"><div class="th"><b>부서 미지정</b><small>${byTeam._.length}명</small></div>${byTeam._.map(mH).join('')}</div></section>`;
     $('#ulist').innerHTML = html || '<div class="empty">조건에 맞는 사람이 없습니다</div>';
     $$('[data-usel]').forEach(c => c.onchange = () => { if (c.checked) S.org.sel.add(c.dataset.usel); else S.org.sel.delete(c.dataset.usel); drawSaveBar(); });
-    $$('.urow2 select').forEach(el => el.onchange = () => {
+    $$('.mrow select').forEach(el => el.onchange = () => {
       const row = el.closest('[data-u]'), u = S.org.users.find(x => x.email === row.dataset.u);
       const v = { teamId: $('[data-f=teamId]', row).value, title: $('[data-f=title]', row).value, roles: $('[data-f=roles]', row).value, leader: $('[data-f=leader]', row).value === '1', status: $('[data-f=status]', row).value };
       if (sameV(v, origOf(u))) delete S.org.edits[u.email]; else S.org.edits[u.email] = v;
@@ -1256,6 +1260,7 @@
       toast(S.org.sel.size + '명에게 적용했어요. 아래 "전체 저장"을 눌러야 저장돼요');
       drawPeopleList();
     },
+    'm-more': b => { b.closest('.mrow').classList.toggle('open'); },
     'u-undo': () => { S.org.edits = {}; drawPeopleList(); },
     'u-save-all': async b => {
       const ed = S.org.edits, emails = Object.keys(ed); if (!emails.length) return;

@@ -242,6 +242,7 @@
           <nav id="boxes" style="margin-top:6px"></nav>
           <div class="sep"></div>
           <nav><a href="#/box/all" data-box="all">${icon('inbox')}전체 문서<small class="nb">공유받은 문서 포함</small></a>
+            ${b.guest ? '' : `<a href="#/box/sample" data-box="sample">${icon('book')}예시 문서<small class="nb">작성 참고용</small></a>`}
             <a href="#/lines" data-v="lines">${icon('check')}내 결재선</a>
             ${b.guest ? '' : `<a href="#/org" data-v="org">${icon('org')}조직·인원${b.adminPending ? `<em>${b.adminPending}</em>` : ''}</a>`}</nav>
           <div class="me"><b>${esc(b.me.name)}</b><span>${esc(b.me.company)} · ${esc(b.me.team)} ${esc(b.me.title)}</span><span><button class="link" data-a="logout">로그아웃</button></span></div>
@@ -296,7 +297,7 @@
   // ---------- 목록 ----------
   async function loadList() {
     S.view = 'list'; S.listed = false; markNav();
-    const name = (BOXES.find(b => b[0] === S.box) || ['all', '전체 문서'])[1];
+    const name = S.box === 'sample' ? '예시 문서' : (BOXES.find(b => b[0] === S.box) || ['all', '전체 문서'])[1];
     const recent = G().logs.find(l => isNew(l.at, 7));
     const rg = recent && G().list.find(g => g.guideId === recent.guideId);
     $('#main').innerHTML = `${rg ? `<a class="rulebar" href="#/rules/${esc(rg.guideId)}">${icon('book')}<span><b>최근 바뀐 규칙</b> ${day(recent.at)} · ${esc(rg.title)}: ${esc(recent.note)}</span><i>보기 ›</i></a>` : ''}
@@ -336,7 +337,7 @@
     return `<div class="row${on}" data-doc="${esc(x.docId)}">
       ${ck ? `<label class="ck" data-stop><input type="checkbox" data-sel="${esc(x.docId)}" ${S.sel.has(x.docId) ? 'checked' : ''} aria-label="선택"></label>` : ''}
       <div class="c-form"><span class="chip k-${esc(x.kind)}">${esc(x.formName)}</span><small>${esc(x.docNo || '번호 없음')}</small></div>
-      <div class="c-title"><b>${esc(x.title || '(제목 없음)')}</b>${x.category ? `<small>${esc(x.category)}</small>` : ''}</div>
+      <div class="c-title"><b>${x.sample ? '<span class="chip smp">예시</span> ' : ''}${esc(x.title || '(제목 없음)')}</b>${x.category ? `<small>${esc(x.category)}</small>` : ''}</div>
       <div class="c-who">${esc(x.authorName)}<small>${esc(x.org ? x.org + ' · ' : '')}${esc(x.team)}</small></div>
       <div class="c-amt">${won(x.amount)}</div>
       <div class="c-line">${line}</div>
@@ -389,7 +390,7 @@
     if (c.docEdit) acts.push(`<button class="btn" data-a="doc-edit">내용 수정</button>`);
     if (c.shipResync) acts.push(`<button class="btn" data-a="ship-resync">발송리스트에 다시 쓰기</button>`);
     if (c.addApprover) acts.push(`<button class="btn" data-a="add-approver">결재자 추가</button>`);
-    if (c.copy && d.status !== 'draft') acts.push(`<button class="btn" data-a="copy">복제해서 작성</button>`);
+    if (c.copy && d.status !== 'draft') acts.push(`<button class="btn pri" data-a="copy">${d.source === 'sample' ? '이 예시로 새 문서 작성' : '복제해서 작성'}</button>`);
     if (c.reject) acts.push(`<button class="btn bad" data-a="reject">반려</button>`);
     if (c.decide) acts.push(`<button class="btn" data-a="decide">전결</button>`);
     if (c.approve) acts.push(`<button class="btn pri" data-a="approve">${icon('check')} 승인</button>`);
@@ -402,7 +403,8 @@
         ${g.share ? `<div class="shr"><span class="chip">${icon('shield')} ${esc(g.share.org || '')} · ${esc(g.share.visLabel)}</span>${g.share.with.map(w => `<span class="chip">${esc(w.kind)}: ${esc(w.name)}</span>`).join('')}${c.share ? '<button class="btn sm" data-a="share-edit">공유 설정</button>' : ''}</div>` : ''}
         ${line ? `<div class="line">${line}</div>` : ''}
         <dl class="fields">${fields}</dl>
-        ${d.formId === 'SHP' && d.docNo ? '<p class="hint">발송리스트 시트에 이 문서번호로 입력됩니다 (상신 = 예정, 최종 승인 = 승인). 내용을 고칠 때는 위 "내용 수정"을 쓰세요.</p>' : ''}
+        ${d.source === 'sample' ? '<p class="hint">작성 참고용 예시 문서입니다. 마이라이브 실제 문서를 정리했고 개인정보(연락처·주소·계좌 등)는 가렸어요. 위 "이 예시로 새 문서 작성"을 누르면 내용이 복사된 새 문서가 열려요.</p>' : ''}
+        ${d.formId === 'SHP' && d.docNo && d.source !== 'sample' ? '<p class="hint">발송리스트 시트에 이 문서번호로 입력됩니다 (상신 = 예정, 최종 승인 = 승인). 내용을 고칠 때는 위 "내용 수정"을 쓰세요.</p>' : ''}
         ${files ? `<h4>첨부 ${d.files.length}</h4><div class="files">${files}</div>` : ''}
         ${d.pdfFileId ? `<h4>보관 문서</h4><div class="file">${icon('file')}<span>${esc(d.docNo)}.pdf</span><button class="btn sm" data-a="dl" data-f="${esc(d.pdfFileId)}">받기</button></div>` : ''}
         ${d.status !== 'draft' ? `<h4>댓글 ${g.comments.length}</h4>${g.comments.map(x => `<div class="cmt"><b>${esc(x.authorName)}</b><small>${day(x.at)} ${String(x.at).slice(11, 16)}</small><div>${esc(x.text)}</div></div>`).join('')}

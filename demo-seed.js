@@ -49,14 +49,14 @@
     var up = call(E['최행순'], 'upload', { name: '세금계산서.txt', mime: 'text/plain', base64: 'U0FNUExF' });
     call(E['최행순'], 'submit', {
       formId: 'EXP', title: "인플루언서 '조란영' 영상 협찬 대금 (330,000원)",
-      data: { expType: '인플루언서 - 업체', category: '일반', payee: '조란영', amount: '330000', payDate: '2026-12-10', evidence: '기타', account: '국민 / 000-00-0000 / 조란영', body: '12월 영상 협찬 1건' },
+      data: { expType: '인플루언서 - 업체', category: '일반', acct: '지급수수료', payMethod: '계좌이체', payee: '조란영', amount: '330000', payDate: '2026-12-10', evidence: '기타', account: '국민 / 000-00-0000 / 조란영', body: '12월 영상 협찬 1건' },
       files: [up], line: [step(['이재명']), step(['최정우'])]
     });
 
     // 3) 이재명 지출결의서: 재무 협조 → 최정우 승인 → 완료
     var s3 = call(E['이재명'], 'submit', {
       formId: 'EXP', title: '디자인 특허 연차료 납부 (128,000원)',
-      data: { expType: '일반 비용', category: '일반', payee: '특허청', amount: '128000', payDate: '2026-12-08', evidence: '증빙없음', noEvidenceReason: '특허청 직접 납부(영수증은 납부 후 첨부)', body: '디자인 등록 3년차 연차료' },
+      data: { expType: '일반 비용', category: '일반', acct: '지급수수료', payMethod: '계좌이체', payee: '특허청', amount: '128000', payDate: '2026-12-08', evidence: '증빙없음', noEvidenceReason: '특허청 직접 납부(영수증은 납부 후 첨부)', body: '디자인 등록 3년차 연차료' },
       line: [step(['최정우'])]
     });
     call(E['심미연'], 'act', { docId: s3.doc.docId, op: 'approve' });

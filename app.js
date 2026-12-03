@@ -25,11 +25,12 @@
     plus: 'M12 5v14M5 12h14', x: 'M6 6l12 12M18 6L6 18', search: 'M11 18a7 7 0 110-14 7 7 0 010 14zM20 20l-4-4', lock: 'M7 11V8a5 5 0 0110 0v3M6 11h12v9H6z',
     clip: 'M8 12l6-6a3 3 0 014 4l-8 8a5 5 0 01-7-7l7-7', down: 'M12 4v12M7 11l5 5 5-5M5 20h14', up: 'M12 19V7M7 12l5-5 5 5', dn: 'M12 5v12M7 12l5 5 5-5',
     inbox: 'M4 13l2-8h12l2 8M4 13v6h16v-6M4 13h5l1 2h4l1-2h5', file: 'M7 3h7l5 5v13H7zM14 3v5h5',
-    book: 'M4 5a2 2 0 012-2h13v16H6a2 2 0 00-2 2zM4 5v16M8 7h7M8 11h7'
+    book: 'M4 5a2 2 0 012-2h13v16H6a2 2 0 00-2 2zM4 5v16M8 7h7M8 11h7',
+    msg: 'M4 5h16v11H9l-5 4zM8 9h8M8 12h5'
   };
   const icon = (n, cls) => `<svg class="ico ${cls || ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${P[n]}"/></svg>`;
 
-  const S = { token: sessionStorage.getItem(TKEY) || '', boot: null, box: 'todo', list: [], total: 0, sel: new Set(), q: '', formId: '', doc: null, cmp: null, view: '', refCands: null };
+  const S = { rq: { items: [], f: { tab: 'open', type: '', st: '', q: '' }, loaded: false, canManage: false }, req: null, token: sessionStorage.getItem(TKEY) || '', boot: null, box: 'todo', list: [], total: 0, sel: new Set(), q: '', formId: '', doc: null, cmp: null, view: '', refCands: null };
   const isMe = r => S.boot && S.boot.me.roles.includes(r);
   // ---------- 규칙·매뉴얼 도구 ----------
   const DAY = 86400000;
@@ -144,6 +145,7 @@
           <div class="brand"><span class="logo sm">LIVE</span>${esc(b.config.appName)}${DEMO ? '<span class="demo">체험</span>' : ''}${b.guest ? '<span class="demo">게스트</span>' : ''}</div>
           <button class="btn pri wide" data-a="new">${icon('plus')} 문서 작성</button>
           <a class="rulebtn" href="#/rules" data-v="rules">${icon('book')}<span>규칙·매뉴얼<small>지결 작성 기준, 바뀐 규칙</small></span>${(() => { const n = G().list.filter(g => isNew(g.updatedAt)).length; return n ? `<em>NEW ${n}</em>` : ''; })()}</a>
+          <a class="reqbtn" href="#/requests" data-v="requests">${icon('msg')}<span>개선 요청<small>불편·수정 요청을 올려 주세요</small></span>${(b.requests && b.requests.open) ? `<em>${b.requests.open}</em>` : ''}</a>
           <nav id="boxes" style="margin-top:6px"></nav>
           <div class="sep"></div>
           <nav>${isMe('admin') || isMe('finance') ? `<a href="#/box/all" data-box="all">${icon('inbox')}전체 문서</a>` : ''}
@@ -185,6 +187,8 @@
     if (h[0] === 'doc' && h[1]) { if (S.view !== 'list') loadList(); return openDoc(h[1]); }
     if (h[0] === 'admin') return renderAdmin();
     if (h[0] === 'rules') return renderRules(h[1]);
+    if (h[0] === 'requests') return renderRequests();
+    if (h[0] === 'req' && h[1]) { if (S.view === 'requests' && S.rq.loaded) return openReq(h[1]); return renderRequests(h[1]); }
     if (h[0] === 'lines') return renderLines();
     const box = h[0] === 'box' && h[1] ? h[1] : 'todo';
     closePanel();
@@ -200,6 +204,7 @@
     const recent = G().logs.find(l => isNew(l.at, 7));
     const rg = recent && G().list.find(g => g.guideId === recent.guideId);
     $('#main').innerHTML = `${rg ? `<a class="rulebar" href="#/rules/${esc(rg.guideId)}">${icon('book')}<span><b>최근 바뀐 규칙</b> ${day(recent.at)} · ${esc(rg.title)}: ${esc(recent.note)}</span><i>보기 ›</i></a>` : ''}
+      ${(() => { const l = (S.boot.requests || {}).last; return l && isNew(l.at, 7) ? `<a class="rulebar" href="#/req/${esc(l.reqId)}">${icon('msg')}<span><b>개선 반영</b> ${esc(l.release)} · ${esc(l.title)}</span><i>보기 ›</i></a>` : ''; })()}
       <div class="tb"><h2>${esc(name)}<small id="cnt"></small></h2><span class="grow"></span>
         ${S.box === 'todo' ? '<button class="btn sm pri" data-a="bulk" id="bulkBtn" disabled>선택 승인</button>' : ''}
         <button class="btn sm" data-a="csv">${icon('down')} CSV</button></div>
@@ -250,7 +255,7 @@
     S.doc = g; renderDoc(); markRow();
   }
   function closePanel() {
-    S.doc = null;
+    S.doc = null; S.req = null;
     const p = $('#panel'); if (!p) return;
     p.classList.remove('open'); document.body.classList.remove('doc-open');
     p.innerHTML = `<div class="placeholder">${icon('file')}<p>문서를 선택하세요</p></div>`;
@@ -337,7 +342,9 @@
         <div class="row-btn"><button class="btn" data-x="1">닫기</button></div></div>`;
       const draw = q => {
         const list = people.filter(p => !q || (p.name + p.team + p.title + p.company).includes(q));
-        $('#pl', d).innerHTML = list.map(p => `<button type="button" class="pi" data-pe="${esc(p.email)}"><b>${esc(p.name)}</b><span>${esc(p.company)} · ${esc(p.team)} ${esc(p.title)}</span></button>`).join('') || '<div class="empty">찾는 사람이 없습니다</div>';
+        const btn = p => `<button type="button" class="pi" data-pe="${esc(p.email)}"><b>${esc(p.name)}</b><span>${esc(p.company)} · ${esc(p.team)} ${esc(p.title)}</span></button>`;
+        const fq = q ? [] : (S.boot.frequent || []).map(e => people.find(p => p.email === e)).filter(Boolean);
+        $('#pl', d).innerHTML = (fq.length ? '<div class="ph2">자주 쓰는 사람</div>' + fq.map(btn).join('') + '<div class="ph2">전체</div>' : '') + (list.map(btn).join('') || '<div class="empty">찾는 사람이 없습니다</div>');
       };
       draw('');
       $('#pq', d).oninput = e => draw(e.target.value.trim());
@@ -361,11 +368,15 @@
       <div class="pb"><div class="forms">${S.boot.forms.map(f => `<button class="fcard" data-a="pick-form" data-f="${f.formId}"><span class="chip k-${esc(f.kind)}">${esc(f.kind)}</span><b>${esc(f.name)}</b><small>${esc(f.guide || '')}</small></button>`).join('')}</div></div>`);
   }
   const formOf = id => S.boot.forms.find(f => f.formId === id);
+  /** 드롭다운 선택지: 서버 목록(많이 쓴 순) 우선, 없으면 서식에 적힌 options */
+  const comboOpts = fd => (fd.list && S.boot.options[fd.list]) || fd.options || [];
   function newCmp(formId, from) {
     const f = formOf(formId);
     if (!f) return toast('서식을 찾을 수 없습니다', true);
     const saved = S.boot.lines.find(l => l.formId === formId);
-    S.cmp = from || { docId: '', formId, title: '', data: {}, files: [], cc: [], line: clone(saved ? saved.steps : (f.defaultLine || [])) };
+    const defs = {}; (f.fields || []).forEach(fd => { if (fd.def != null) defs[fd.key] = fd.def; });
+    S.cmp = from || { docId: '', formId, title: '', data: defs, files: [], cc: [], line: clone(saved ? saved.steps : (f.defaultLine || [])) };
+    S.cmp.other = {};
     if (!from && saved) S.cmp.cc = clone(saved.cc || []);
     renderCompose();
   }
@@ -407,6 +418,11 @@
       el.addEventListener(ev, () => {
         const fd = f.fields.find(x => x.key === el.dataset.k);
         if (el.dataset.i != null) { c.data[fd.key][+el.dataset.i][el.dataset.c] = el.value; return; }
+        if (el.dataset.combo) {
+          c.other = c.other || {};
+          if (el.value === '__other') { c.other[fd.key] = true; c.data[fd.key] = ''; drawFields(); const ci = $(`[data-combo-in][data-k="${fd.key}"]`); if (ci) ci.focus(); return; }
+          c.other[fd.key] = false; c.data[fd.key] = el.value; drawFields(); return;
+        }
         c.data[fd.key] = el.value;
         if (fd.key === 'expType') {
           c.checks = {};
@@ -450,6 +466,11 @@
   }
   function fieldInput(fd, v) {
     const req = (fd.required ? ' req' : '') + (/^(textarea|table|docref)$/.test(fd.type) || fd.key === 'expType' ? ' full' : ''), k = esc(fd.key);
+    if (fd.type === 'combo') {
+      const opts = comboOpts(fd), cur = v == null ? '' : String(v), other = !!(S.cmp.other && S.cmp.other[fd.key]) || (cur !== '' && !opts.includes(cur));
+      return `<div class="fl${req}"><span>${esc(fd.label)}</span><select data-k="${k}" data-combo="1"><option value="">선택</option>${opts.map(o => `<option ${o === cur && !other ? 'selected' : ''}>${esc(o)}</option>`).join('')}<option value="__other" ${other ? 'selected' : ''}>직접 입력…</option></select>
+        ${other ? `<input class="combo-in" data-k="${k}" data-combo-in="1" value="${esc(cur)}" placeholder="직접 입력 (자주 쓰면 목록에 자동으로 올라가요)">` : ''}</div>`;
+    }
     if (fd.type === 'select') return `<label class="fl${req}"><span>${esc(fd.label)}</span><select data-k="${k}"><option value="">선택</option>${(fd.options || []).map(o => `<option ${o === v ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>`;
     if (fd.type === 'textarea') return `<label class="fl${req}"><span>${esc(fd.label)}</span><textarea data-k="${k}" rows="4">${esc(v)}</textarea></label>`;
     if (fd.type === 'date') return `<label class="fl${req}"><span>${esc(fd.label)}</span><input type="date" data-k="${k}" value="${esc(v)}"></label>`;
@@ -460,7 +481,8 @@
       const rows = S.cmp.data[fd.key];
       return `<div class="fl${req}"><span>${esc(fd.label)}</span><div class="tbl" style="--n:${cols.length}">
         <div class="trow h">${cols.map(c => `<span>${esc(c.label)}</span>`).join('')}<span></span></div>
-        ${rows.map((r, i) => `<div class="trow">${cols.map(c => `<input data-k="${k}" data-i="${i}" data-c="${esc(c.key)}" value="${esc(r[c.key])}" placeholder="${esc(c.label)}">`).join('')}<button type="button" class="ic" data-a="t-del" data-k="${k}" data-i="${i}" aria-label="줄 삭제">${icon('x')}</button></div>`).join('')}
+        ${cols.filter(c => c.list).map(c => `<datalist id="dl-${esc(c.list)}">${(S.boot.options[c.list] || []).map(o => `<option value="${esc(o)}">`).join('')}</datalist>`).join('')}
+        ${rows.map((r, i) => `<div class="trow">${cols.map(c => `<input data-k="${k}" data-i="${i}" data-c="${esc(c.key)}" value="${esc(r[c.key])}" placeholder="${esc(c.label)}${c.list ? ' ▾' : ''}"${c.list ? ` list="dl-${esc(c.list)}"` : ''}>`).join('')}<button type="button" class="ic" data-a="t-del" data-k="${k}" data-i="${i}" aria-label="줄 삭제">${icon('x')}</button></div>`).join('')}
         <button type="button" class="btn sm" data-a="t-add" data-k="${k}">+ 줄 추가</button></div></div>`;
     }
     if (fd.type === 'docref') {
@@ -540,6 +562,90 @@
         <div class="sub">${l.steps.map(s => esc(s.label) + ' ' + s.approvers.map(e => esc(person(e).name)).join(s.mode === 'OR' ? '/' : '+')).join(' → ')}${l.cc && l.cc.length ? ' · 참조 ' + l.cc.map(e => esc(person(e).name)).join(', ') : ''}</div></div>
         <button class="btn sm bad" data-a="line-del" data-l="${esc(l.lineId)}">삭제</button></div>`).join('') : '<div class="empty">저장된 결재선이 없습니다</div>'}`;
   }
+  // ---------- 개선 요청 (전자결재 리뉴얼) ----------
+  const RQ_TYPES = ['개선', '오류', '규칙 변경', '서식 추가', '신규 기능', '문의'];
+  const RQ_AREAS = ['지출결의서', '기안서', '출고요청서', '결재선', '규칙·매뉴얼', '재무', '화면·모바일', '전체', '기타'];
+  const RQ_ST = ['접수', '검토중', '반영예정', '반영완료', '보류', '반려', '취하'];
+  const RQ_OPEN = ['접수', '검토중', '반영예정'];
+  const rsBadge = st => `<span class="rs rs${RQ_ST.indexOf(st)}">${esc(st)}</span>`;
+  async function renderRequests(focusId) {
+    S.view = 'requests'; markNav(); closePanel();
+    $('#main').innerHTML = '<div class="empty"><div class="spin" style="margin:auto"></div></div>';
+    const r = await run(() => api('requests'));
+    if (!r) return;
+    S.rq.items = r.items; S.rq.canManage = r.canManage; S.rq.loaded = true; S.boot.requests = r.summary; refreshReqBadge();
+    const ver = (S.boot.config2 && S.boot.config2.appVersion) || '';
+    $('#main').innerHTML = `<div class="tb"><h2>개선 요청<small> 전자결재 리뉴얼</small></h2><span class="grow"></span><button class="btn sm pri" data-a="rq-new">+ 새 요청</button></div>
+      <p class="hint">불편한 점·고칠 점·추가하고 싶은 기능을 올려 주세요. 검토해서 반영하고, 상태·댓글·반영 내용이 모두 이력으로 남아요. 현재 버전 <b>v${esc(ver)}</b></p>
+      <div id="rq-sum" class="rq-sum"></div>
+      <div class="tools"><div class="seg" id="rq-tabs"></div><div class="q">${icon('search')}<input data-rqf="q" type="search" placeholder="제목·번호 검색" value="${esc(S.rq.f.q)}"></div>
+        <select data-rqf="type"><option value="">모든 유형</option>${RQ_TYPES.map(t => `<option ${S.rq.f.type === t ? 'selected' : ''}>${t}</option>`).join('')}</select>
+        <select data-rqf="st"><option value="">모든 상태</option>${RQ_ST.map(t => `<option ${S.rq.f.st === t ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+      <div id="rq-list"></div>`;
+    drawReqs();
+    if (focusId) openReq(focusId);
+  }
+  function refreshReqBadge() { const a = $('.reqbtn'); if (!a) return; const n = (S.boot.requests || {}).open || 0; let em = $('em', a); if (!n) { if (em) em.remove(); return; } if (!em) { em = document.createElement('em'); a.appendChild(em); } em.textContent = n; }
+  function drawReqs() {
+    const f = S.rq.f, all = S.rq.items;
+    const cnt = st => all.filter(r => r.status === st).length;
+    const sum = $('#rq-sum'); if (!sum) return;
+    sum.innerHTML = RQ_OPEN.concat(['반영완료']).map(st => `<div class="sc"><b>${cnt(st)}</b><span>${st}</span></div>`).join('');
+    $('#rq-tabs').innerHTML = [['open', '진행 중'], ['done', '업데이트 내역'], ['all', '전체']].map(([k, n]) => `<button class="${f.tab === k ? 'on' : ''}" data-a="rq-tab" data-t="${k}">${n}</button>`).join('');
+    const q = f.q.toLowerCase();
+    let list = all.filter(r => (!f.type || r.type === f.type) && (!f.st || r.status === f.st) && (!q || (r.title + r.no).toLowerCase().includes(q)));
+    if (f.tab === 'open' && !f.st) list = list.filter(r => RQ_OPEN.includes(r.status));
+    const box = $('#rq-list');
+    if (f.tab === 'done') {
+      const done = list.filter(r => r.status === '반영완료').sort((a, b) => String(b.resolvedAt) > String(a.resolvedAt) ? 1 : -1);
+      const groups = {}; done.forEach(r => { (groups[r.release || '버전 미지정'] = groups[r.release || '버전 미지정'] || []).push(r); });
+      box.innerHTML = done.length ? Object.keys(groups).map(v => `<div class="rel"><h3>${esc(v)}<small>${day(groups[v][0].resolvedAt)}</small></h3>${groups[v].map(r => `<div class="relrow" data-req="${esc(r.reqId)}"><span class="chip">${esc(r.area)}</span><div><b>${esc(r.title)}</b><small>${esc(r.response || '')}</small></div></div>`).join('')}</div>`).join('') : '<div class="empty">아직 반영된 요청이 없습니다</div>';
+      return;
+    }
+    box.innerHTML = list.length ? list.map(r => `<div class="rq${S.req && S.req.req.reqId === r.reqId ? ' on' : ''}" data-req="${esc(r.reqId)}">
+        <div class="rq-h"><b>${esc(r.no)}</b><span class="chip">${esc(r.type)}</span><span class="chip">${esc(r.area)}</span>${r.priority === '높음' ? '<span class="chip hi">높음</span>' : ''}<span class="grow"></span>${rsBadge(r.status)}</div>
+        <div class="rq-t">${esc(r.title)}</div>
+        <small>${esc(r.requesterName)} · ${day(r.createdAt)}${r.assignee ? ' · 담당 ' + esc(r.assignee) : ''}${r.release ? ' · ' + esc(r.release) : ''}</small></div>`).join('') : '<div class="empty">해당하는 요청이 없습니다</div>';
+  }
+  async function openReq(id) {
+    const p = $('#panel'); p.classList.add('open'); document.body.classList.add('doc-open');
+    p.innerHTML = '<div class="placeholder"><div class="spin"></div></div>';
+    const g = await run(() => api('reqGet', { reqId: id }));
+    if (!g) return closeReq();
+    S.req = g; renderReq(); drawReqs();
+  }
+  function closeReq() { S.req = null; closePanel(); if (S.view === 'requests') drawReqs(); }
+  function renderReq() {
+    const g = S.req, r = g.req, ver = (S.boot.config2 && S.boot.config2.appVersion) || '';
+    const tl = g.logs.map(l => `<li class="tl-${l.action === '댓글' ? 'c' : 's'}"><div><b>${esc(l.byName)}</b> <span>${esc(l.action)}</span>${l.to ? ` ${l.from ? rsBadge(l.from) + ' → ' : ''}${rsBadge(l.to)}` : ''}<small>${day(l.at)} ${String(l.at).slice(11, 16)}</small></div>${l.note ? `<p>${esc(l.note)}</p>` : ''}</li>`).join('');
+    const people = S.boot.people.filter(p => p.company !== '게스트');
+    const mgr = g.canManage ? `<h4>처리 (관리자·재무)</h4><div class="mgr">
+        <div class="two"><label class="fl"><span>상태</span><select id="rq-st">${RQ_ST.map(t => `<option ${t === r.status ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+          <label class="fl"><span>담당자</span><select id="rq-as"><option value="">미지정</option>${people.map(p => `<option ${p.name === r.assignee ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label></div>
+        <label class="fl" id="rq-relw" style="display:${r.status === '반영완료' ? 'block' : 'none'}"><span>반영 버전</span><input id="rq-rel" value="${esc(r.release || 'v' + ver)}"></label>
+        <label class="fl"><span>처리 메모 (반영완료일 때는 무엇을 반영했는지, 보류·반려일 때는 사유)</span><textarea id="rq-note" rows="2"></textarea></label>
+        <button class="btn pri wide" data-a="rq-status">저장 (이력에 남아요)</button></div>` : '';
+    $('#panel').innerHTML = `<div class="ph"><button class="ic" data-a="close-req" aria-label="닫기">${icon('x')}</button><b>${esc(r.no)}</b><span class="chip">${esc(r.type)}</span>${rsBadge(r.status)}<span class="grow"></span><small>${esc(r.area)}</small></div>
+      <div class="pb"><h2>${esc(r.title)}</h2><div class="meta">${esc(r.requesterName)} · ${day(r.createdAt)} · 우선순위 ${esc(r.priority)}${r.assignee ? ' · 담당 ' + esc(r.assignee) : ''}</div>
+        <div class="rbody">${esc(r.body)}</div>
+        ${r.status === '반영완료' ? `<div class="rdone"><b>반영 완료 · ${esc(r.release)} · ${day(r.resolvedAt)}</b><p>${esc(r.response)}</p>${r.guideId ? `<a href="#/rules/${esc(r.guideId)}">규칙·매뉴얼에서 보기 ›</a>` : ''}</div>` : (r.response ? `<div class="rnote"><b>답변</b><p>${esc(r.response)}</p></div>` : '')}
+        ${mgr}
+        <h4>처리 이력 ${g.logs.length}</h4><ul class="tl">${tl}</ul>
+        <div class="cmt-in"><textarea id="rq-cmt" rows="1" placeholder="댓글 입력"></textarea><button class="btn sm" data-a="rq-comment">등록</button></div></div>
+      <div class="pa">${g.canWithdraw ? '<button class="btn bad" data-a="rq-withdraw">요청 취하</button>' : ''}${g.canEdit ? '<button class="btn" data-a="rq-edit">수정</button>' : ''}</div>`;
+    const sel = $('#rq-st'); if (sel) sel.onchange = () => { $('#rq-relw').style.display = sel.value === '반영완료' ? 'block' : 'none'; };
+  }
+  function reqSheet(x) {
+    x = x || { reqId: '', title: '', type: '개선', area: '지출결의서', priority: '보통', body: '' };
+    const opt = (list, v) => list.map(t => `<option ${t === v ? 'selected' : ''}>${t}</option>`).join('');
+    openSheet(`<div class="ph"><button class="ic" data-a="close-sheet">${icon('x')}</button><b>${x.reqId ? '요청 수정' : '새 개선 요청'}</b></div>
+      <div class="pb" id="rqed"><label class="fl req"><span>제목</span><input name="title" maxlength="120" value="${esc(x.title)}" placeholder="예: 지출결의서 지급일을 달력으로 고르고 싶어요"></label>
+        <div class="two"><label class="fl"><span>유형</span><select name="type">${opt(RQ_TYPES, x.type)}</select></label><label class="fl"><span>어느 부분</span><select name="area">${opt(RQ_AREAS, x.area)}</select></label></div>
+        <label class="fl"><span>우선순위</span><select name="priority">${opt(['높음', '보통', '낮음'], x.priority)}</select></label>
+        <label class="fl req"><span>내용 (어떤 점이 불편한지, 어떻게 바뀌면 좋을지)</span><textarea name="body" rows="8">${esc(x.body)}</textarea></label></div>
+      <div class="pa"><button class="btn" data-a="close-sheet">취소</button><button class="btn pri" data-a="rq-save" data-q="${esc(x.reqId)}">${x.reqId ? '저장' : '등록'}</button></div>`);
+  }
+
   // ---------- 규칙·매뉴얼 화면 ----------
   async function renderRules(focusId) {
     S.view = 'rules'; markNav(); closePanel();
@@ -558,6 +664,7 @@
           <div class="ra">${x.template ? `<button class="btn sm" data-a="g-copy" data-g="${esc(x.guideId)}">양식 복사</button>` : ''}${g.canEdit ? `<button class="btn sm" data-a="g-edit" data-g="${esc(x.guideId)}">고치기</button>` : ''}</div></div></details>`).join('')}</div>`;
     if (focusId) { const el = $('#r-' + focusId); if (el) el.scrollIntoView({ block: 'start' }); }
   }
+  async function loadReqs() { if (!S.rq.loaded) { const r = await run(() => api('requests')); if (r) { S.rq.items = r.items; S.rq.loaded = true; } } }
   function guideEditor(x) {
     x = x || { guideId: '', title: '', summary: '', body: '', checklist: [], template: '', titleFormat: '', evidence: '', formId: 'EXP', expType: '' };
     const types = ((formOf('EXP') || { fields: [] }).fields.find(f => f.key === 'expType') || { options: [] }).options;
@@ -571,6 +678,7 @@
         <div class="two"><label class="fl"><span>제목 형식</span><input name="titleFormat" value="${esc(x.titleFormat)}"></label>
           <label class="fl"><span>추천 증빙방식</span><input name="evidence" value="${esc(x.evidence)}"></label></div>
         <label class="fl"><span>본문 양식 ({ } 부분을 작성자가 채움)</span><textarea name="template" rows="8">${esc(x.template)}</textarea></label>
+        <label class="fl"><span>관련 개선 요청 (고르면 저장할 때 자동으로 ‘반영완료’)</span><select name="reqId"><option value="">없음</option>${(S.rq.items || []).filter(r => RQ_OPEN.includes(r.status)).map(r => `<option value="${esc(r.reqId)}">${esc(r.no)} ${esc(r.title)}</option>`).join('')}</select></label>
         <label class="fl req"><span>무엇이 바뀌었나요? (변경 이력에 남고 모두에게 보여요)</span><input name="note" placeholder="예: 개인 지급일 5일·20일 → 10일·25일로 변경"></label>
       </div>
       <div class="pa"><button class="btn" data-a="close-sheet">취소</button><button class="btn pri" data-a="g-save" data-g="${esc(x.guideId)}">저장</button></div>`);
@@ -685,15 +793,39 @@
       const g = await run(() => api('save', cmpPayload()), b);
       if (g) { S.cmp.docId = g.doc.docId; toast('임시저장했습니다'); S.boot.counts.draft = (S.boot.counts.draft || 0) + (b.dataset.saved ? 0 : 1); b.dataset.saved = 1; renderBoxes(); }
     },
-    'g-new': () => guideEditor(null),
-    'g-edit': b => guideEditor(G().list.find(x => x.guideId === b.dataset.g)),
+    'rq-new': () => reqSheet(null),
+    'rq-edit': () => reqSheet(S.req.req),
+    'rq-tab': b => { S.rq.f.tab = b.dataset.t; S.rq.f.st = ''; const s2 = $('[data-rqf=st]'); if (s2) s2.value = ''; drawReqs(); },
+    'close-req': () => { closeReq(); history.replaceState(null, '', '#/requests'); },
+    'rq-save': async b => {
+      const v = n => $(`#rqed [name=${n}]`).value;
+      const d = { reqId: b.dataset.q, title: v('title').trim(), type: v('type'), area: v('area'), priority: v('priority'), body: v('body').trim() };
+      if (!d.title || !d.body) return toast('제목과 내용을 입력해 주세요', true);
+      const g = await run(() => api('reqSave', d), b); if (!g) return;
+      closeSheet(); toast(d.reqId ? '수정했어요' : '접수했어요 · ' + g.req.no);
+      S.rq.loaded = false;
+      if (location.hash === '#/req/' + g.req.reqId) renderRequests(g.req.reqId); else location.hash = '#/req/' + g.req.reqId;
+    },
+    'rq-status': async b => {
+      const to = $('#rq-st').value, note = $('#rq-note').value.trim();
+      const g = await run(() => api('reqAct', { reqId: S.req.req.reqId, op: 'status', to, note, assignee: $('#rq-as').value, release: $('#rq-rel') ? $('#rq-rel').value.trim() : '' }), b);
+      if (!g) return; S.req = g; renderReq(); toast('저장했어요. 이력에 남았습니다');
+      const l = await run(() => api('requests')); if (l) { S.rq.items = l.items; S.boot.requests = l.summary; refreshReqBadge(); drawReqs(); }
+    },
+    'rq-comment': async b => { const t = $('#rq-cmt').value.trim(); if (!t) return; const g = await run(() => api('reqAct', { reqId: S.req.req.reqId, op: 'comment', note: t }), b); if (g) { S.req = g; renderReq(); toast('댓글을 등록했어요'); } },
+    'rq-withdraw': async b => {
+      const v = await ask('요청을 취하할까요?', { input: false, ok: '취하', bad: true }); if (v === null) return;
+      const g = await run(() => api('reqAct', { reqId: S.req.req.reqId, op: 'withdraw' }), b); if (g) { S.req = g; renderReq(); toast('취하했어요'); const l = await run(() => api('requests')); if (l) { S.rq.items = l.items; drawReqs(); } }
+    },
+    'g-new': async () => { await loadReqs(); guideEditor(null); },
+    'g-edit': async b => { await loadReqs(); guideEditor(G().list.find(x => x.guideId === b.dataset.g)); },
     'g-copy': async b => { const x = G().list.find(y => y.guideId === b.dataset.g); try { await navigator.clipboard.writeText(x.template); toast('양식을 복사했어요'); } catch (e) { toast('복사하지 못했어요. 직접 선택해 복사해 주세요', true); } },
     'g-save': async b => {
       const v = n => $(`#ged [name=${n}]`).value;
-      const d = { guideId: b.dataset.g, formId: 'EXP', title: v('title').trim(), expType: v('expType'), summary: v('summary'), body: v('body'), checklist: v('checklist').split('\n').map(s => s.trim()).filter(Boolean), titleFormat: v('titleFormat'), evidence: v('evidence'), template: v('template'), note: v('note').trim() };
+      const d = { guideId: b.dataset.g, formId: 'EXP', title: v('title').trim(), expType: v('expType'), summary: v('summary'), body: v('body'), checklist: v('checklist').split('\n').map(s => s.trim()).filter(Boolean), titleFormat: v('titleFormat'), evidence: v('evidence'), template: v('template'), note: v('note').trim(), reqId: v('reqId') };
       if (!d.note) return toast('무엇이 바뀌었는지 한 줄 적어 주세요', true);
       const r = await run(() => api('guideSave', d), b);
-      if (r) { S.boot.guides = r; $('#sheet').classList.remove('open'); document.body.classList.remove('sheet-open'); toast('저장했어요. 모두의 작성 화면에 바로 반영돼요'); renderRules(r.list.find(x => x.title === d.title) ? r.list.find(x => x.title === d.title).guideId : ''); }
+      if (r) { S.boot.guides = r; if (d.reqId) { S.rq.loaded = false; api('requests').then(x => { S.boot.requests = x.summary; refreshReqBadge(); }).catch(() => {}); } $('#sheet').classList.remove('open'); document.body.classList.remove('sheet-open'); toast('저장했어요. 모두의 작성 화면에 바로 반영돼요'); renderRules(r.list.find(x => x.title === d.title) ? r.list.find(x => x.title === d.title).guideId : ''); }
     },
     'g-template': () => {
       const c = S.cmp, g = guideFor(c.formId, c.data.expType); if (!g) return;
@@ -720,6 +852,7 @@
       const g = await run(() => api('submit', cmpPayload()), b);
       if (!g) return;
       closeSheet(); S.refCands = null;
+      api('boot').then(nb => { S.boot = nb; renderBoxes(); }).catch(() => {});
       toast('상신했습니다 · ' + g.doc.docNo);
       S.box = 'progress'; S.listed = false;
       location.hash = '#/doc/' + g.doc.docId;
@@ -743,10 +876,14 @@
     const a = e.target.closest('[data-a]');
     if (a) { e.preventDefault(); const fn = ACT[a.dataset.a]; if (fn) fn(a, e); return; }
     if (e.target.closest('[data-stop]')) return;
+    const rr = e.target.closest('[data-req]');
+    if (rr) { location.hash = '#/req/' + rr.dataset.req; return; }
     const row = e.target.closest('[data-doc]');
     if (row) location.hash = '#/doc/' + row.dataset.doc;
   });
+  document.addEventListener('input', e => { if (e.target.dataset && e.target.dataset.rqf === 'q') { S.rq.f.q = e.target.value.trim(); drawReqs(); } });
   document.addEventListener('change', e => {
+    if (e.target.dataset && e.target.dataset.rqf && e.target.dataset.rqf !== 'q') { S.rq.f[e.target.dataset.rqf] = e.target.value; drawReqs(); return; }
     const s = e.target.closest('[data-sel]');
     if (!s) return;
     if (s.checked) S.sel.add(s.dataset.sel); else S.sel.delete(s.dataset.sel);

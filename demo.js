@@ -4,7 +4,7 @@
  */
 (function () {
   'use strict';
-  var KEY = 'la_demo_v04'; // 서버 구조가 바뀌면 숫자를 올려 예전 체험 데이터를 버린다
+  var KEY = 'la_demo_v05'; // 서버 구조가 바뀌면 숫자를 올려 예전 체험 데이터를 버린다
   window.verifyToken_ = function (t) { if (!t) { var e = new Error('로그인이 필요합니다'); e.code = 'auth_required'; throw e; } return { email: t, name: t }; };
   function raw(token, action, data) {
     return JSON.parse(doPost({ postData: { contents: JSON.stringify({ token: token, action: action, data: data || {} }) } }).getContent());

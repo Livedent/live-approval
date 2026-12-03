@@ -23,7 +23,7 @@ var PUBLIC_ACTIONS = { me: 1, teams: 1, register: 1 };
 // 데이터를 바꾸는 동작은 잠금(LockService) 안에서 실행
 var WRITE_ACTIONS = {
   register: 1, save: 1, submit: 1, act: 1, bulkApprove: 1, withdraw: 1, addApprover: 1,
-  comment: 1, remove: 1, lineSave: 1, lineDelete: 1, adminUpdateUser: 1, guideSave: 1
+  comment: 1, remove: 1, lineSave: 1, lineDelete: 1, adminUpdateUser: 1, guideSave: 1, reqSave: 1, reqAct: 1
 };
 
 var ROUTES = {
@@ -49,7 +49,11 @@ var ROUTES = {
   adminUpdateUser: function (d, c) { return Engine.adminUpdateUser(d, c); },
   legacySearch: function (d, c) { return Legacy.search(d, c); },
   guides: function (d, c) { return Engine.guides(c); },
-  guideSave: function (d, c) { return Engine.guideSave(d, c); }
+  guideSave: function (d, c) { return Engine.guideSave(d, c); },
+  requests: function (d, c) { return Engine.requests(d, c); },
+  reqGet: function (d, c) { return Engine.reqGet(d, c); },
+  reqSave: function (d, c) { return Engine.reqSave(d, c); },
+  reqAct: function (d, c) { return Engine.reqAct(d, c); }
 };
 
 function doGet() {
@@ -137,6 +141,12 @@ var SCHEMA = {
   Guides: ['guideId', 'title', 'formId', 'expType', 'summary', 'body', 'checklist', 'template', 'titleFormat', 'evidence', 'calc', 'order',
     'active', 'version', 'updatedAt', 'updatedBy', 'note'],
   GuideLog: ['guideId', 'version', 'at', 'by', 'byName', 'note', 'prev'],
+  // 드롭다운 선택지 (list = 목록 이름, uses = 쓴 횟수. 많이 쓴 순서로 보인다. active=N 이면 숬김)
+  Options: ['list', 'value', 'uses', 'builtin', 'active', 'updatedAt'],
+  // 전자결재 개선 요청 (접수 → 검토 → 반영) + 상태·댓글 이력
+  Requests: ['reqId', 'no', 'title', 'type', 'area', 'priority', 'body', 'status', 'requester', 'requesterName', 'space', 'assignee', 'release',
+    'response', 'guideId', 'createdAt', 'updatedAt', 'resolvedAt'],
+  RequestLog: ['reqId', 'at', 'by', 'byName', 'action', 'from', 'to', 'note'],
   // 마이라이브 기존 문서 보관용 (읽기 전용 아카이브, 이관할 때만 채움)
   Legacy: ['legacyId', 'legacyNo', 'company', 'kind', 'formName', 'title', 'author', 'createdAt', 'status', 'evidence', 'amount',
     'line', 'body', 'files', 'importedAt']
@@ -288,8 +298,53 @@ var Engine = (function () {
       finance: guest ? [] : financeUsers().map(function (u) { return u.email; }), guest: guest,
       config: { appName: Db.cfg('appName', '라이브 전자결재'), financeLabel: Db.cfg('financeLabel', '협조'), financePosition: Db.cfg('financePosition', 'beforeLast') },
       counts: counts(c),
-      guides: guides(c)
+      guides: guides(c),
+      options: optionLists(), frequent: frequentApprovers(c),
+      requests: requestSummary(c),
+      config2: { appVersion: Db.cfg('appVersion', '0.5.0') }
     };
+  }
+
+  // ---------- 드롭다운 선택지 ----------
+  /** 목록별 선택지: 기본값 + 사람들이 직접 입력해 N번 이상 쓴 값, 많이 쓴 순 */
+  function optionLists() {
+    var learnAt = Number(Db.cfg('optionLearnAt', 3)), by = {};
+    Db.rows('Options').forEach(function (o) {
+      if (String(o.active) === 'N') return;
+      if (truthy_(o.builtin) || Number(o.uses) >= learnAt) (by[o.list] = by[o.list] || []).push(o);
+    });
+    var out = {};
+    Object.keys(by).forEach(function (k) {
+      out[k] = by[k].sort(function (a, b) { return Number(b.uses) - Number(a.uses); }).slice(0, 40).map(function (o) { return o.value; });
+    });
+    return out;
+  }
+  /** 상신할 때 쓴 값을 세어 두면 다음부터 드롭다운 위쪽에 올라온다 (게스트는 제외) */
+  function learnOptions(form, data, c) {
+    if (isGuest(c.user)) return;
+    var bump = function (list, v) {
+      v = String(v == null ? '' : v).trim().slice(0, 40);
+      if (!list || !v) return;
+      var row = Db.rows('Options').filter(function (o) { return o.list === list && o.value === v; })[0];
+      if (row) Db.update('Options', row, { uses: Number(row.uses || 0) + 1, updatedAt: nowIso_() });
+      else Db.insert('Options', { list: list, value: v, uses: 1, builtin: '', active: 'Y', updatedAt: nowIso_() });
+    };
+    (form.fields || []).forEach(function (fd) {
+      if (fd.type === 'combo') bump(fd.list, data[fd.key]);
+      if (fd.type === 'table') (data[fd.key] || []).forEach(function (r) { (fd.columns || []).forEach(function (cl) { if (cl.list) bump(cl.list, r[cl.key]); }); });
+    });
+  }
+  /** 내가 자주 결재선에 넣는 사람 (없으면 같은 팀 팀장·전결 권한자) */
+  function frequentApprovers(c) {
+    var mine = {}, cnt = {}, ppl = activePeople(c);
+    Db.rows('Docs').forEach(function (d) { if (d.author === c.email) mine[d.docId] = 1; });
+    Db.rows('Steps').forEach(function (s) { if (mine[s.docId] && !truthy_(s.locked) && s.approver !== c.email) cnt[s.approver] = (cnt[s.approver] || 0) + 1; });
+    var list = Object.keys(cnt).filter(function (e) { return ppl[e]; }).sort(function (a, b) { return cnt[b] - cnt[a]; });
+    Object.keys(ppl).forEach(function (e) {
+      var u = ppl[e];
+      if (list.indexOf(e) < 0 && e !== c.email && ((truthy_(u.isLeader) && u.team === c.user.team) || has(u, 'decide'))) list.push(e);
+    });
+    return list.slice(0, 8);
   }
 
   function counts(c, byDoc) {
@@ -465,6 +520,7 @@ var Engine = (function () {
     var x = upsert(d, c), f = form(x.formId);
     validate(f, x);
     if (!x.line.length && (!truthy_(f.financeCoop) || isGuest(c.user))) throw err_('invalid', '결재선을 지정해 주세요');
+    learnOptions(f, x.data || {}, c);
     Db.insertMany('Steps', buildSteps(x, f, c));
     var t = nowIso_();
     Db.update('Docs', x, { status: 'progress', docNo: issueNo(x, c), submittedAt: t, updatedAt: t });
@@ -665,7 +721,117 @@ var Engine = (function () {
       Db.insert('Guides', g);
     }
     Db.insert('GuideLog', { guideId: g.guideId, version: g.version || 1, at: t, by: c.email, byName: c.user.name, note: note, prev: prev || {} });
+    if (d.reqId) reflectRequest(d.reqId, g.guideId, note, c);
     return guides(c);
+  }
+
+  // ---------- 개선 요청 (전자결재 리뉴얼) ----------
+  // 상태: 접수 → 검토중 → 반영예정 → 반영완료 (보류·반려·취하는 마감). 모든 변경은 RequestLog에 남는다.
+  var REQ_STATUS = ['접수', '검토중', '반영예정', '반영완료', '보류', '반려', '취하'];
+  var REQ_OPEN = { '접수': 1, '검토중': 1, '반영예정': 1 };
+  function reqSpace(c) { return isGuest(c.user) ? 'guest' : 'company'; }
+  function canManageReq(c) { return !isGuest(c.user) && canEditGuide(c.user); }
+  function reqDoc(id, c) {
+    var r = Db.one('Requests', 'reqId', id);
+    if (!r || r.space !== reqSpace(c)) throw err_('no_doc', '요청을 찾을 수 없습니다');
+    return r;
+  }
+  function reqLog(id, c, action, from, to, note) {
+    Db.insert('RequestLog', { reqId: id, at: nowIso_(), by: c.email || 'system', byName: c.user ? c.user.name : '시스템', action: action, from: from || '', to: to || '', note: String(note || '').slice(0, 1000) });
+  }
+  function requestSummary(c) {
+    var sp = reqSpace(c), open = 0, mine = 0, rel = [];
+    Db.rows('Requests').forEach(function (r) {
+      if (r.space !== sp) return;
+      if (REQ_OPEN[r.status]) { open++; if (r.requester === c.email) mine++; }
+      if (r.status === '반영완료' && r.resolvedAt) rel.push(r);
+    });
+    rel.sort(function (a, b) { return String(b.resolvedAt) > String(a.resolvedAt) ? 1 : -1; });
+    var last = rel[0];
+    return { open: open, mine: mine, last: last ? { reqId: last.reqId, title: last.title, release: last.release, at: last.resolvedAt } : null };
+  }
+  function requests(d, c) {
+    var sp = reqSpace(c);
+    var list = Db.rows('Requests').filter(function (r) { return r.space === sp; })
+      .sort(function (a, b) { return String(b.updatedAt) > String(a.updatedAt) ? 1 : -1; }).slice(0, 400)
+      .map(function (r) { var o = Db.strip(r); delete o.body; return o; });
+    return { items: list, canManage: canManageReq(c), statuses: REQ_STATUS, summary: requestSummary(c) };
+  }
+  function reqGet(d, c) {
+    var r = reqDoc(d.reqId, c);
+    return {
+      req: Db.strip(r), logs: Db.find('RequestLog', 'reqId', r.reqId).map(Db.strip),
+      canManage: canManageReq(c), canEdit: r.requester === c.email && r.status === '접수',
+      canWithdraw: r.requester === c.email && !!REQ_OPEN[r.status] && r.status !== '반영예정'
+    };
+  }
+  function reqSave(d, c) {
+    var title = String(d.title || '').trim().slice(0, 120), body = String(d.body || '').trim().slice(0, 4000);
+    if (!title) throw err_('invalid', '제목을 입력해 주세요');
+    if (!body) throw err_('invalid', '어떤 점이 불편한지 내용을 적어 주세요');
+    var f = { title: title, body: body, type: String(d.type || '개선'), area: String(d.area || '기타'), priority: String(d.priority || '보통'), updatedAt: nowIso_() };
+    if (d.reqId) {
+      var r = reqDoc(d.reqId, c);
+      if (r.requester !== c.email || r.status !== '접수') throw err_('forbidden', '접수 상태의 내 요청만 고칠 수 있습니다');
+      var changed = ['title', 'type', 'area', 'priority', 'body'].filter(function (k) { return String(r[k]) !== String(f[k]); });
+      Db.update('Requests', r, f);
+      reqLog(r.reqId, c, '수정', '', '', '바뀐 항목: ' + (changed.join(', ') || '없음'));
+      return reqGet({ reqId: r.reqId }, c);
+    }
+    var n = Number(Db.cfg('reqSeq', 0)) + 1; Db.setCfg('reqSeq', n, '개선 요청 일련번호 (자동)');
+    var nr = { reqId: newId('Q'), no: 'R-' + ('00' + n).slice(-3), status: '접수', requester: c.email, requesterName: c.user.name, space: reqSpace(c), assignee: '', release: '', response: '', guideId: '', createdAt: nowIso_(), resolvedAt: '' };
+    Object.keys(f).forEach(function (k) { nr[k] = f[k]; });
+    Db.insert('Requests', nr);
+    reqLog(nr.reqId, c, '등록', '', '접수', '');
+    if (!isGuest(c.user)) Db.rows('Users').filter(function (u) { return u.status === 'active' && canEditGuide(u) && !isGuest(u); }).forEach(function (m) {
+      if (m.email !== c.email) Out.mail(m.email, '새 개선 요청 ' + nr.no + ': ' + nr.title, '<p>' + esc_(c.user.name) + '님이 개선 요청을 올렸습니다.</p><p>' + esc_(nr.title) + '</p><p><a href="' + (prop_('APP_URL') || '') + '#/req/' + nr.reqId + '">열기</a></p>');
+    });
+    return reqGet({ reqId: nr.reqId }, c);
+  }
+  /** 상태 변경(관리자·재무) / 댓글(누구나) / 취하(요청자) */
+  function reqAct(d, c) {
+    var r = reqDoc(d.reqId, c), note = String(d.note || '').trim().slice(0, 1000), t = nowIso_();
+    if (d.op === 'comment') {
+      if (!note) throw err_('invalid', '내용을 입력해 주세요');
+      reqLog(r.reqId, c, '댓글', '', '', note);
+      Db.update('Requests', r, { updatedAt: t });
+      return reqGet({ reqId: r.reqId }, c);
+    }
+    if (d.op === 'withdraw') {
+      if (r.requester !== c.email || !REQ_OPEN[r.status] || r.status === '반영예정') throw err_('forbidden', '취하할 수 없는 상태입니다');
+      reqLog(r.reqId, c, '상태 변경', r.status, '취하', note);
+      Db.update('Requests', r, { status: '취하', updatedAt: t });
+      return reqGet({ reqId: r.reqId }, c);
+    }
+    if (!canManageReq(c)) throw err_('forbidden', '상태는 관리자·재무만 바꿀 수 있습니다');
+    var to = String(d.to || r.status);
+    if (REQ_STATUS.indexOf(to) < 0) throw err_('invalid', '잘못된 상태입니다');
+    if ((to === '보류' || to === '반려') && !note) throw err_('invalid', '사유를 적어 주세요');
+    var patch = { updatedAt: t };
+    if (d.assignee != null) patch.assignee = String(d.assignee).slice(0, 30);
+    if (to === '반영완료') {
+      patch.release = String(d.release || Db.cfg('appVersion', '0.5.0')).slice(0, 20);
+      if (!note) throw err_('invalid', '무엇을 반영했는지 한 줄 적어 주세요');
+      patch.response = note;
+      patch.resolvedAt = t;
+    } else if (note && d.op === 'status') patch.response = note;
+    if (to !== '반영완료') patch.resolvedAt = '';
+    if (to !== r.status) { patch.status = to; reqLog(r.reqId, c, '상태 변경', r.status, to, note + (patch.release ? ' (' + patch.release + ')' : '')); }
+    else reqLog(r.reqId, c, '메모', '', '', note || '담당자 변경');
+    Db.update('Requests', r, patch);
+    if (to !== r.status || patch.assignee) {
+      var rq = Db.one('Users', 'email', r.requester);
+      if (rq && rq.email !== c.email && to !== r.status) Out.mail(rq.email, '개선 요청 ' + r.no + ' → ' + to, '<p>' + esc_(r.title) + '</p><p>상태: <b>' + esc_(to) + '</b>' + (patch.release ? ' (' + esc_(patch.release) + ')' : '') + '</p>' + (note ? '<p>' + esc_(note) + '</p>' : '') + '<p><a href="' + (prop_('APP_URL') || '') + '#/req/' + r.reqId + '">열기</a></p>');
+    }
+    return reqGet({ reqId: r.reqId }, c);
+  }
+  /** 규칙·매뉴얼을 고칠 때 관련 요청을 고르면 자동으로 '반영완료' */
+  function reflectRequest(reqId, guideId, note, c) {
+    var r = Db.one('Requests', 'reqId', reqId);
+    if (!r || r.space !== 'company' || r.status === '반영완료') return;
+    var t = nowIso_(), rel = Db.cfg('appVersion', '0.5.0');
+    reqLog(r.reqId, c, '상태 변경', r.status, '반영완료', '규칙·매뉴얼 수정으로 반영: ' + note + ' (' + rel + ')');
+    Db.update('Requests', r, { status: '반영완료', release: rel, response: note, guideId: guideId, resolvedAt: t, updatedAt: t });
   }
 
   // ---------- 매일 트리거: 리마인드, 자동 승인 ----------
@@ -696,7 +862,7 @@ var Engine = (function () {
   }
 
   return {
-    publicUser: publicUser, register: register, registerGuest: registerGuest, isGuest: isGuest, guides: guides, guideSave: guideSave, boot: boot, list: list, getDoc: getDoc, save: save, submit: submit, act: act,
+    publicUser: publicUser, register: register, registerGuest: registerGuest, isGuest: isGuest, guides: guides, guideSave: guideSave, requests: requests, reqGet: reqGet, reqSave: reqSave, reqAct: reqAct, optionLists: optionLists, boot: boot, list: list, getDoc: getDoc, save: save, submit: submit, act: act,
     bulkApprove: bulkApprove, withdraw: withdraw, addApprover: addApprover, comment: comment, remove: remove,
     lineSave: lineSave, lineDelete: lineDelete, adminUsers: adminUsers, adminUpdateUser: adminUpdateUser, daily: daily,
     _has: has
@@ -977,6 +1143,41 @@ var SEED_GUIDES = [
   }
 ];
 
+/**
+ * 드롭다운 시작 선택지 = [값, 시작 가중치]. 가중치는 마이라이브 라브 2026년 지결 1,212건·출고 283건에서 센 사용 횟수.
+ * 화면에서는 많이 쓴 순서로 보이고, 사용할수록 숫자가 올라가 순서가 바뀐다. DB 시트 Options 탭에서 active=N 으로 숨길 수 있다.
+ */
+var SEED_OPTIONS = {
+  acct: [['지급수수료', 184], ['광고선전비', 179], ['복리후생비', 138], ['운반비', 67], ['소모품비', 44], ['재료비', 29], ['잔고조정', 22], ['세금과공과', 16], ['대여금', 15],
+    ['직원급여·사업소득·퇴직연금', 10], ['임차료', 9], ['지식재산권', 7], ['유지보수비', 7], ['미지급금', 6], ['예수금', 6]],
+  payee: [['쿠팡', 46], ['강트럭', 40], ['우아한형제들(배민)', 25], ['Meta Platforms Ireland', 20], ['푸디스퀘어', 18], ['SY기획', 11], ['한울엠에스아이', 11], ['브림트러스', 11],
+    ['카페24', 10], ['케어랩스', 10], ['CGETC, INC', 10], ['에이도스', 9], ['픽코라', 8], ['위펀', 8], ['위비아', 8], ['앤마들린', 8], ['내일마케팅', 7], ['미조', 7],
+    ['덴탈타임마케팅', 7], ['콘텐츠랩코리아', 7], ['링크프라이스', 6], ['대호프린팅', 6], ['젤리픽', 6], ['플레이디', 6], ['예스톤', 5], ['프리랜서(개인)', 18]],
+  payMethod: [['계좌이체', 484], ['법인카드 - 롯데', 72], ['법인카드 - 하나', 48], ['법인카드 - 김포 신용카드', 46], ['법인카드 - 신한', 28], ['법인카드 - 기업', 10]],
+  bank: [['국민은행', 74], ['기업은행', 65], ['신한은행', 39], ['하나은행', 39], ['농협은행', 31], ['카카오뱅크', 26], ['우리은행', 22], ['SC제일은행', 4], ['iM뱅크', 3], ['토스뱅크', 3]],
+  product: [['전동칫솔', 133], ['전동칫솔 교체 헤드', 80], ['칫솔', 60], ['치약', 60], ['미백치약 (퓨어다이아)', 64], ['치아미백제', 61], ['농축가글', 47], ['불소도포제', 41],
+    ['유아개구기 (실리콘)', 58], ['구강스프레이', 21], ['구강세정기', 16], ['구강세정기 노즐', 10], ['오라젯', 15], ['치실', 12], ['퓨어브레스 구강유산균', 17], ['혀클리너', 8],
+    ['어린이세트', 5], ['끝장세트', 10]]
+};
+
+/** 개선 요청 시작 목록: 이번 리뉴얼에서 나온 요청 (반영된 것은 반영완료로 표시) */
+var SEED_REQUESTS = [
+  { title: '입력 칸을 드롭다운 위주로 (마이라이브 많이 쓴 순)', type: '개선', area: '지출결의서', priority: '높음', status: '반영완료', release: 'v0.5.0',
+    body: '클릭만으로 입력되게 결제분류·지급처·결제방식·입금은행·품목을 드롭다운으로. 선택지는 마이라이브에서 가장 많이 쓴 순서로.',
+    response: '결제분류·지급처·결제방식·은행·품목 드롭다운 추가. 목록에 없는 값은 직접 입력하고 3번 이상 쓰이면 목록에 자동 추가. 결재자 선택 창에는 자주 쓰는 사람을 위에 표시.' },
+  { title: '전자결재 개선 요청 게시판과 변경 이력', type: '신규 기능', area: '전체', priority: '높음', status: '반영완료', release: 'v0.5.0',
+    body: '개정·수정 요청을 접수하고 검토→반영까지 상태와 이력이 남도록.',
+    response: '개선 요청 게시판 추가: 접수→검토중→반영예정→반영완료(보류·반려·취하). 상태 변경·댓글이 모두 이력에 남고 반영된 요청은 업데이트 내역에 버전별로 표시.' },
+  { title: '증빙(영수증) 먼저 쓰고 지출결의서에 불러오기', type: '신규 기능', area: '지출결의서', priority: '보통', status: '검토중', assignee: '이재명',
+    body: 'flex처럼 증빙을 먼저 등록하고 결의서에서 선택하면 표가 자동으로 채워지고, 같은 증빙으로 두 번 청구하지 못하게.', response: '' },
+  { title: '용도별 계정과목 연결과 전표 엑셀 내보내기', type: '신규 기능', area: '재무', priority: '보통', status: '접수',
+    body: '완료된 지결을 더존·이카운트 형식으로 내보내기. 결제분류에 계정과목 코드와 공제 여부 연결.', response: '' },
+  { title: '자동 검토 규칙 (확인 필요 표시)', type: '신규 기능', area: '재무', priority: '보통', status: '접수',
+    body: '개인 유형인데 증빙이 기타가 아니면 경고, 지급 마감 지남 경고, 정산내역 미첨부 경고 등을 자동으로.', response: '' },
+  { title: '금액별 전결 기준 반영', type: '규칙 변경', area: '결재선', priority: '높음', status: '보류',
+    body: '금액 구간별로 누가 전결할 수 있는지 설정.', response: '사용자가 기준을 정리해서 전달 예정 (전달 후 반영)' }
+];
+
 // ===== Setup.gs =====
 /**
  * 최초 설치와 기본 데이터. setup()은 여러 번 실행해도 안전하다(있는 것은 건드리지 않음).
@@ -1013,13 +1214,13 @@ function setup() {
   if (!Db.rows('Config').length) Db.insertMany('Config', SEED_CONFIG);
   if (!Db.rows('Teams').length) Db.insertMany('Teams', SEED_TEAMS);
   if (!Db.rows('Forms').length) Db.insertMany('Forms', SEED_FORMS);
-  upgrade_();
 
   // 4) 실행 계정을 관리자로
   var me = Session.getEffectiveUser().getEmail().toLowerCase();
   if (!Db.one('Users', 'email', me)) {
     Db.insert('Users', { email: me, name: '관리자', company: '라브', team: '개발팀', title: '', isLeader: '', roles: 'admin', status: 'active', createdAt: nowIso_(), updatedAt: nowIso_() });
   }
+  upgrade_();
 
   // 5) 매일 09:00 트리거 (리마인드, 자동 승인)
   ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'dailyJob') ScriptApp.deleteTrigger(t); });
@@ -1040,6 +1241,39 @@ function upgrade_() {
   if (exp) {
     var fs = exp.fields || [], amt = fs.filter(function (f) { return f.key === 'amount'; })[0];
     if (amt && amt.label !== AMOUNT_LABEL) { amt.label = AMOUNT_LABEL; Db.update('Forms', exp, { fields: fs }); }
+  }
+  // v0.5: 설정 값 추가 (없는 것만)
+  SEED_CONFIG.forEach(function (cf) { if (!Db.one('Config', 'key', cf.key)) Db.insert('Config', cf); });
+  // v0.5: 서식 항목을 드롭다운 중심으로 갱신 (한 번만. 이후 시트에서 직접 고친 내용은 덮지 않음)
+  if (Number(Db.cfg('formsVersion', 0)) < 5) {
+    SEED_FORMS.forEach(function (sf) {
+      var f = Db.one('Forms', 'formId', sf.formId);
+      if (f) Db.update('Forms', f, { fields: sf.fields, guide: sf.guide, attach: sf.attach, amountField: sf.amountField });
+    });
+    Db.setCfg('formsVersion', 5, '서식 항목 버전 (자동)');
+  }
+  // v0.5: 드롭다운 선택지 (마이라이브 빈도 순)
+  if (!Db.rows('Options').length) {
+    var ot = nowIso_(), orows = [];
+    Object.keys(SEED_OPTIONS).forEach(function (list) {
+      SEED_OPTIONS[list].forEach(function (p) { orows.push({ list: list, value: p[0], uses: p[1], builtin: 'Y', active: 'Y', updatedAt: ot }); });
+    });
+    Db.insertMany('Options', orows);
+  }
+  // v0.5: 개선 요청 시작 목록 (이번 리뉴얼에서 나온 요청들)
+  if (!Db.rows('Requests').length) {
+    var admin = Db.rows('Users').filter(function (u) { return String(u.roles).indexOf('admin') >= 0 && u.status === 'active'; })[0];
+    var who = { email: admin ? admin.email : 'system', user: { name: admin ? admin.name : '시스템' } };
+    SEED_REQUESTS.forEach(function (q, i) {
+      var at = new Date(Date.now() - (SEED_REQUESTS.length - i) * 60000).toISOString();
+      var r = { reqId: 'Q-seed' + (i + 1), no: 'R-' + ('00' + (i + 1)).slice(-3), title: q.title, type: q.type, area: q.area, priority: q.priority, body: q.body, status: q.status,
+        requester: who.email, requesterName: who.user.name, space: 'company', assignee: q.assignee || '', release: q.release || '', response: q.response || '', guideId: '',
+        createdAt: at, updatedAt: at, resolvedAt: q.status === '반영완료' ? at : '' };
+      Db.insert('Requests', r);
+      Db.insert('RequestLog', { reqId: r.reqId, at: at, by: who.email, byName: who.user.name, action: '등록', from: '', to: '접수', note: '' });
+      if (q.status !== '접수') Db.insert('RequestLog', { reqId: r.reqId, at: at, by: who.email, byName: who.user.name, action: '상태 변경', from: '접수', to: q.status, note: q.response || '' });
+    });
+    Db.setCfg('reqSeq', SEED_REQUESTS.length, '개선 요청 일련번호 (자동)');
   }
   // v0.4: 규칙·매뉴얼 기본 내용
   if (!Db.rows('Guides').length) {
@@ -1074,7 +1308,9 @@ var SEED_CONFIG = [
   { key: 'remindDays', value: 2, note: '결재 대기 N일째부터 매일 09:00 리마인드 메일 (0=끔)' },
   { key: 'autoApproveDays', value: 0, note: 'N일 지나면 자동 승인 (0=끔, 재무 협조는 제외)' },
   { key: 'decideRules', value: '', note: '금액별 전결 기준 (추후 입력 예정)' },
-  { key: 'guestMode', value: 'auto', note: '회사 외 구글 계정: auto=게스트 공간으로 자동 입장, off=막음' }
+  { key: 'guestMode', value: 'auto', note: '회사 외 구글 계정: auto=게스트 공간으로 자동 입장, off=막음' },
+  { key: 'appVersion', value: '0.5.0', note: '현재 버전. 개선 요청을 반영완료로 바꿀 때 기본으로 붙는 버전 표시' },
+  { key: 'optionLearnAt', value: 3, note: '드롭다운에 없는 값을 직접 입력해 이 횟수 이상 쓰이면 목록에 자동 추가' }
 ];
 
 var SEED_TEAMS = [
@@ -1082,35 +1318,43 @@ var SEED_TEAMS = [
   ['경영지원실', '인사팀'], ['경영지원실', '재무팀'], ['경영지원실', '시설팀'], ['대표', '대표']
 ].map(function (r, i) { return { company: r[0], team: r[1], parent: '', leaderEmail: '', order: i + 1 }; });
 
-var EVIDENCE = ['전자세금계산서', '종이세금계산서', '계산서', '종이계산서', '현금영수증', '사업자지출증빙', '간이영수증', '카드영수증', '기부영수증', '기타', '증빙없음'];
+// 증빙방식: 마이라이브 라브 1년 사용 빈도 순 (전자세금계산서 404, 카드영수증 384, 증빙없음 214, 기타 192, ...)
+var EVIDENCE = ['전자세금계산서', '카드영수증', '증빙없음', '기타', '현금영수증', '간이영수증', '계산서', '종이세금계산서', '사업자지출증빙', '기부영수증', '종이계산서'];
 
 var AMOUNT_LABEL = '금액(원) - 업체: VAT 포함 총액 / 개인: 세전 금액';
 var EXP_TYPE_FIELD = { key: 'expType', label: '지출 유형 (업체 = 사업자등록증 있음·세금계산서 / 개인 = 사업자 없음·원천징수 3.3%)', type: 'select',
   options: ['일반 비용', '공동구매 정산 - 업체', '공동구매 정산 - 개인', '인플루언서 - 업체', '인플루언서 - 개인'], required: true };
 
+/**
+ * 입력 칸은 가능한 한 드롭다운으로. type 'combo' = 자주 쓰는 값 드롭다운 + '직접 입력'. list = Options 탭의 목록 이름.
+ * def = 새 문서의 기본값, showIf = 조건부 표시.
+ */
 var SEED_FORMS = [
   {
     formId: 'EXP', name: '지출결의서', kind: '지출', active: 'Y', order: 1, financeCoop: 'Y', attach: 'required_unless:evidence=증빙없음', amountField: 'amount',
     guide: '재무 협조(심미연·김민주3)는 자동으로 붙고 뺄 수 없습니다. 발주 건은 사전승인 기안을 참조 문서로 연결해 주세요.',
     fields: [
       EXP_TYPE_FIELD,
-      { key: 'category', label: '구분', type: 'select', options: ['일반', '당일', '사후보고', '월말결산', '부서운영비'], required: true },
-      { key: 'payee', label: '지급처', type: 'text', required: true },
+      { key: 'category', label: '구분', type: 'select', options: ['사후보고', '일반', '당일', '월말결산', '부서운영비'], required: true, def: '일반' },
+      { key: 'acct', label: '결제분류 (비용 항목)', type: 'combo', list: 'acct', required: true },
+      { key: 'payee', label: '지급처 (업체명)', type: 'combo', list: 'payee', required: true },
       { key: 'amount', label: AMOUNT_LABEL, type: 'money', required: true },
+      { key: 'payMethod', label: '결제방식', type: 'combo', list: 'payMethod', required: true, def: '계좌이체' },
+      { key: 'bank', label: '입금 은행', type: 'combo', list: 'bank', showIf: { field: 'payMethod', eq: '계좌이체' } },
+      { key: 'account', label: '계좌번호 / 예금주', type: 'text', showIf: { field: 'payMethod', eq: '계좌이체' } },
       { key: 'payDate', label: '지급 예정일', type: 'date', required: true },
       { key: 'evidence', label: '증빙방식', type: 'select', options: EVIDENCE, required: true },
       { key: 'noEvidenceReason', label: '증빙없음 사유', type: 'textarea', required: true, showIf: { field: 'evidence', eq: '증빙없음' } },
-      { key: 'account', label: '지급 계좌 (은행 / 계좌번호 / 예금주)', type: 'text' },
       { key: 'refs', label: '참조 문서 (발주 사전승인 기안 등)', type: 'docref' },
-      { key: 'body', label: '내용', type: 'textarea', required: true }
+      { key: 'body', label: '내용 (메모)', type: 'textarea', required: true }
     ],
     defaultLine: []
   },
   {
     formId: 'DRF', name: '기안서', kind: '기안', active: 'Y', order: 2, financeCoop: '', attach: 'optional', amountField: 'amount',
-    guide: '발주 사전승인, 외근·출장, 추가근무, 교육·회식 등.',
+    guide: '발주 사전승인, 광고·마케팅, 외근·출장, 추가근무, 교육·회식 등.',
     fields: [
-      { key: 'category', label: '구분', type: 'select', options: ['발주 사전승인', '외근·출장', '추가근무', '교육·회식', '계약', '기타'], required: true },
+      { key: 'category', label: '구분', type: 'select', options: ['발주 사전승인', '광고·마케팅', '출고·샘플', 'AI·구독 도구', '교육·회식', '외근·출장', '추가근무', '계약', '기타'], required: true },
       { key: 'startDate', label: '시작일', type: 'date' },
       { key: 'endDate', label: '종료일', type: 'date' },
       { key: 'amount', label: '예상 금액(원)', type: 'money' },
@@ -1122,12 +1366,12 @@ var SEED_FORMS = [
     formId: 'SHP', name: '출고요청서', kind: '출고', active: 'Y', order: 3, financeCoop: '', attach: 'optional', amountField: 'costAmount',
     guide: '같은 출고 건은 한 문서로 올려 주세요(품목은 표에 여러 줄).',
     fields: [
-      { key: 'category', label: '출고 목적', type: 'select', options: ['공구 샘플', '인플루언서', 'AS 교환', '영업', '거래처 발주', '기타'], required: true },
-      { key: 'items', label: '품목', type: 'table', required: true, columns: [{ key: 'name', label: '품목' }, { key: 'option', label: '옵션' }, { key: 'qty', label: '수량' }] },
+      { key: 'category', label: '출고 목적', type: 'select', options: ['영업 샘플', '공구 샘플', '올리브영·쿠팡 납품', '해외 발송', 'AS 교환', '인플루언서', '기타'], required: true },
+      { key: 'items', label: '품목', type: 'table', required: true, columns: [{ key: 'name', label: '품목', list: 'product' }, { key: 'option', label: '옵션 (색상·구성)' }, { key: 'qty', label: '수량' }] },
       { key: 'receiver', label: '받는 곳 (이름 / 연락처 / 주소)', type: 'textarea', required: true },
-      { key: 'method', label: '발송 방법', type: 'select', options: ['택배', '퀵', '화물·차량', '직접 전달'], required: true },
+      { key: 'method', label: '발송 방법', type: 'select', options: ['택배', '화물·차량', '퀵', '직접 전달'], required: true, def: '택배' },
       { key: 'shipDate', label: '출고 희망일', type: 'date', required: true },
-      { key: 'cost', label: '비용 발생', type: 'select', options: ['없음', '있음'], required: true },
+      { key: 'cost', label: '비용 발생', type: 'select', options: ['없음', '있음'], required: true, def: '없음' },
       { key: 'costAmount', label: '비용(원)', type: 'money', required: true, showIf: { field: 'cost', eq: '있음' } },
       { key: 'body', label: '메모', type: 'textarea' }
     ],

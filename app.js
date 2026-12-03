@@ -78,7 +78,7 @@
     docEdit: '문서를 고치고 발송리스트에 반영하는 중입니다', shipResync: '발송리스트에 다시 쓰는 중입니다', shipCheck: '발송리스트 연결을 확인하는 중입니다',
     drivesSync: '공유 드라이브를 만들고 권한을 맞추는 중입니다. 1~3분 걸릴 수 있어요', adminBulk: '승인 처리 중입니다 (공유 드라이브 권한 포함)', adminUpdateUser: '저장하는 중입니다 (공유 드라이브 권한 포함)', adminUpdateUsers: '인원 정보를 저장하는 중입니다 (공유 드라이브 권한 포함)',
     teamSave: '부서를 저장하는 중입니다 (공유 드라이브 포함)', orgSave: '저장하는 중입니다', attachFolderSave: '폴더를 지정하는 중입니다', notifyTest: '테스트 알림을 보내는 중입니다', prefsSave: '저장하는 중입니다', lineSave: '결재선을 저장하는 중입니다', guideSave: '규칙을 저장하는 중입니다' };
-  const READ_MSG = { dashboard: '대시보드를 불러오는 중…', list: '문서 목록을 불러오는 중…', get: '문서를 불러오는 중…', orgChart: '조직도를 불러오는 중…', adminUsers: '인원 목록을 불러오는 중…', boot: '불러오는 중…', me: '로그인 확인 중…' };
+  const READ_MSG = { dashboard: '대시보드를 불러오는 중…', list: '문서 목록을 불러오는 중…', get: '문서를 불러오는 중…', orgChart: '조직도를 불러오는 중…', adminUsers: '인원 목록을 불러오는 중…', file: '파일을 불러오는 중…', boot: '불러오는 중…', me: '로그인 확인 중…' };
   let busyN = 0, busyW = 0, busyT = null, busyAct = '', busySince = 0;
   function busyShow(msg, block) {
     let el = document.getElementById('busy');
@@ -382,13 +382,14 @@
     steps.forEach(s => { if (!m.has(s.seq)) m.set(s.seq, []); m.get(s.seq).push(s); });
     return Array.from(m.values());
   }
+  const PVOK = /\.(png|jpe?g|gif|webp|bmp|pdf|txt)$/i;
   function docHtml(g, ro) {
     const d = g.doc, c = ro ? {} : g.can, f = g.form;
     const line = groupSteps(g.steps).map(rows => `<div class="stp${rows.some(r => r.status === 'pending') ? ' now' : ''}">
         <div class="sl">${esc(rows[0].label)}${rows[0].locked === 'Y' ? icon('lock') : ''}${rows.length > 1 ? `<span>· ${rows[0].mode === 'OR' ? '1명' : '전원'}</span>` : ''}</div>
         ${rows.map(r => `<div class="sp s-${r.status}"><b>${esc(r.approverName)}</b><small>${r.status === 'pending' ? '결재 안 함 · ' + (dleft(r.pendingAt) > 0 ? dleft(r.pendingAt) + '일째' : '오늘부터') : (SS[r.status] || r.status)}${r.actedAt ? ' · ' + day(r.actedAt) : ''}</small>${r.comment ? `<q>${esc(r.comment)}</q>` : ''}</div>`).join('')}</div>`).join('');
     const fields = (f.fields || []).filter(fd => visible(fd, d.data || {})).map(fd => `<div class="fv"><dt>${esc(fd.label)}</dt><dd>${fieldView(fd, (d.data || {})[fd.key])}</dd></div>`).join('');
-    const files = (d.files || []).map(x => x.kind === 'link' ? `<div class="file">${icon('clip')}<span>${esc(x.name)} <small>(드라이브 링크)</small></span><a class="btn sm" href="${esc(x.url)}" target="_blank" rel="noopener">열기</a></div>` : `<div class="file">${icon('clip')}<span>${esc(x.name)}</span><button class="btn sm" data-a="dl" data-f="${esc(x.fileId)}" data-doc="${esc(d.docId)}">받기</button></div>`).join('');
+    const files = (d.files || []).map(x => x.kind === 'link' ? `<div class="file">${icon('clip')}<span>${esc(x.name)} <small>(드라이브 링크)</small></span><a class="btn sm" href="${esc(x.url)}" target="_blank" rel="noopener">열기</a></div>` : `<div class="file">${icon('clip')}<span>${esc(x.name)}</span>${PVOK.test(x.name) ? `<button class="btn sm" data-a="pv" data-f="${esc(x.fileId)}" data-doc="${esc(d.docId)}">미리보기</button>` : ''}<button class="btn sm" data-a="dl" data-f="${esc(x.fileId)}" data-doc="${esc(d.docId)}">받기</button></div>`).join('');
     const acts = [];
     if (c.edit) acts.push(`<button class="btn bad" data-a="remove">삭제</button>`, `<button class="btn pri" data-a="edit">이어서 작성</button>`);
     if (c.withdraw) acts.push(`<button class="btn" data-a="withdraw">회수</button>`);
@@ -413,7 +414,7 @@
         ${d.source === 'sample' ? '<p class="hint">작성 참고용 예시 문서입니다. 마이라이브 실제 문서를 정리했고 개인정보(연락처·주소·계좌 등)는 가렸어요. 위 "이 예시로 새 문서 작성"을 누르면 내용이 복사된 새 문서가 열려요.</p>' : ''}
         ${d.formId === 'SHP' && d.docNo && d.source !== 'sample' ? '<p class="hint">발송리스트 시트에 이 문서번호로 입력됩니다 (상신 = 예정, 최종 승인 = 승인). 내용을 고칠 때는 위 "내용 수정"을 쓰세요.</p>' : ''}
         ${files ? `<h4>첨부 ${d.files.length}</h4><div class="files">${files}</div>` : ''}
-        ${d.pdfFileId ? `<h4>보관 문서</h4><div class="file">${icon('file')}<span>${esc(d.docNo)}.pdf</span><button class="btn sm" data-a="dl" data-f="${esc(d.pdfFileId)}" data-doc="${esc(d.docId)}">받기</button></div>` : ''}
+        ${d.pdfFileId ? `<h4>보관 문서</h4><div class="file">${icon('file')}<span>${esc(d.docNo)}.pdf</span><button class="btn sm" data-a="pv" data-f="${esc(d.pdfFileId)}" data-doc="${esc(d.docId)}">미리보기</button><button class="btn sm" data-a="dl" data-f="${esc(d.pdfFileId)}" data-doc="${esc(d.docId)}">받기</button></div>` : ''}
         ${d.status !== 'draft' ? `<h4>댓글 ${g.comments.length}</h4>${g.comments.map(x => `<div class="cmt"><b>${esc(x.authorName)}</b><small>${day(x.at)} ${String(x.at).slice(11, 16)}</small><div>${esc(x.text)}</div></div>`).join('')}
           ${c.comment ? `<div class="cmt-in"><textarea id="cmt" rows="1" placeholder="댓글 입력"></textarea><button class="btn sm" data-a="comment">등록</button></div>` : ''}` : ''}
         ${g.history.length ? `<details><summary>처리 이력 ${g.history.length}</summary><ul>${g.history.map(h => `<li>${day(h.at)} ${String(h.at).slice(11, 16)} · ${esc(h.actor === 'system' ? '시스템' : person(h.actor).name)} · ${esc(h.action)} ${esc(h.detail)}</li>`).join('')}</ul></details>` : ''}
@@ -1110,6 +1111,26 @@
     },
     edit: () => { const d = S.doc.doc; newCmp(d.formId, { docId: d.docId, formId: d.formId, title: d.title, data: clone(d.data || {}), files: clone(d.files || []), cc: clone(d.cc || []), line: clone(d.line || []), visibility: d.visibility || '', shareWith: clone(d.shareWith || []) }); },
     copy: () => { const d = S.doc.doc; newCmp(d.formId, { docId: '', formId: d.formId, title: d.title, data: clone(d.data || {}), files: clone(d.files || []), cc: clone(d.cc || []), line: clone(d.line || []), visibility: d.visibility || '', shareWith: clone(d.shareWith || []) }); },
+    // 파일 미리보기 (이미지·PDF·텍스트). 받기는 dl
+    pv: async b => {
+      const r = await run(() => api('file', { docId: b.dataset.doc || S.doc.doc.docId, fileId: b.dataset.f }), b);
+      if (!r) return;
+      const bin = atob(r.base64), u = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+      const ext = (r.name.split('.').pop() || '').toLowerCase();
+      const mime = /^(png|jpe?g|gif|webp|bmp)$/.test(ext) ? 'image/' + (ext === 'jpg' ? 'jpeg' : ext) : ext === 'pdf' ? 'application/pdf' : ext === 'txt' ? 'text/plain;charset=utf-8' : r.mime;
+      const blob = new Blob([u], { type: mime }), url = URL.createObjectURL(blob);
+      const view = /^image\//.test(mime) ? `<img src="${url}" alt="${esc(r.name)}">` : `<iframe src="${url}" title="${esc(r.name)}"></iframe>`;
+      const d = $('#dlg'); d.onclick = null;
+      d.innerHTML = `<div class="dlg pvbox"><div class="pvh"><b>${esc(r.name)}</b><span class="grow"></span><button class="btn sm pri" data-pv="dl">받기</button><button class="btn sm" data-pv="x">닫기</button></div><div class="pvb">${view}</div></div>`;
+      d.onclick = e => {
+        const a = e.target.closest('[data-pv]');
+        if (a && a.dataset.pv === 'dl') saveBlob(blob, r.name);
+        else if ((a && a.dataset.pv === 'x') || e.target === d) d.close();
+      };
+      d.onclose = () => { URL.revokeObjectURL(url); d.classList.remove('pvd'); d.innerHTML = ''; d.onclick = null; };
+      d.classList.add('pvd'); d.showModal();
+    },
     dl: async b => {
       const r = await run(() => api('file', { docId: b.dataset.doc || S.doc.doc.docId, fileId: b.dataset.f }), b);
       if (!r) return;

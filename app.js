@@ -301,7 +301,7 @@
         <div class="sl">${esc(rows[0].label)}${rows[0].locked === 'Y' ? icon('lock') : ''}${rows.length > 1 ? `<span>· ${rows[0].mode === 'OR' ? '1명' : '전원'}</span>` : ''}</div>
         ${rows.map(r => `<div class="sp s-${r.status}"><b>${esc(r.approverName)}</b><small>${r.status === 'pending' ? '결재 안 함 · ' + (dleft(r.pendingAt) > 0 ? dleft(r.pendingAt) + '일째' : '오늘부터') : (SS[r.status] || r.status)}${r.actedAt ? ' · ' + day(r.actedAt) : ''}</small>${r.comment ? `<q>${esc(r.comment)}</q>` : ''}</div>`).join('')}</div>`).join('');
     const fields = (f.fields || []).filter(fd => visible(fd, d.data || {})).map(fd => `<div class="fv"><dt>${esc(fd.label)}</dt><dd>${fieldView(fd, (d.data || {})[fd.key])}</dd></div>`).join('');
-    const files = (d.files || []).map(x => `<div class="file">${icon('clip')}<span>${esc(x.name)}</span><button class="btn sm" data-a="dl" data-f="${esc(x.fileId)}">받기</button></div>`).join('');
+    const files = (d.files || []).map(x => x.kind === 'link' ? `<div class="file">${icon('clip')}<span>${esc(x.name)} <small>(드라이브 링크)</small></span><a class="btn sm" href="${esc(x.url)}" target="_blank" rel="noopener">열기</a></div>` : `<div class="file">${icon('clip')}<span>${esc(x.name)}</span><button class="btn sm" data-a="dl" data-f="${esc(x.fileId)}">받기</button></div>`).join('');
     const acts = [];
     if (c.edit) acts.push(`<button class="btn bad" data-a="remove">삭제</button>`, `<button class="btn pri" data-a="edit">이어서 작성</button>`);
     if (c.withdraw) acts.push(`<button class="btn" data-a="withdraw">회수</button>`);
@@ -410,7 +410,9 @@
         <div id="c-fields"></div>
         <section class="blk"><h4>첨부${f.attach === 'required' ? ' (필수)' : /^required_unless/.test(f.attach) ? ' (증빙 필수, 증빙없음은 제외)' : ''}</h4><div id="c-files" class="files"></div>
           <div style="display:flex;gap:8px;margin-top:8px"><label class="btn sm">${icon('clip')} 파일 추가<input type="file" multiple hidden id="c-file"></label>
-          <label class="btn sm">사진 촬영<input type="file" accept="image/*" capture="environment" hidden id="c-cam"></label></div></section>
+          <label class="btn sm">사진 촬영<input type="file" accept="image/*" capture="environment" hidden id="c-cam"></label>
+          <button type="button" class="btn sm" data-a="link-add">${icon('clip')} 드라이브 링크 추가</button>${myTeamDrive() ? `<a class="btn sm" href="${esc(myTeamDrive())}" target="_blank" rel="noopener">우리 부서 폴더 열기</a>` : ''}</div>
+          <p class="sub" style="margin:6px 0 0;font-size:12px">큰 파일은 부서 폴더에 올린 뒤 링크를 붙여 넣으세요. 링크는 드라이브 공유 설정대로 열려요(결재자에게 공유되어 있어야 함).</p></section>
         <section class="blk"><h4>결재선</h4>
           <div class="lr"><select id="c-lines"><option value="">내 결재선 불러오기</option>${S.boot.lines.map(l => `<option value="${esc(l.lineId)}">${esc(l.name)}${l.shared ? ' · 공용' + (l.mine ? '' : ' (' + esc(l.ownerName) + ')') : ''}</option>`).join('')}${(f.defaultLine || []).length ? '<option value="_default">서식 기본 결재선</option>' : ''}</select>
             <button class="btn sm" data-a="line-save">이 결재선 저장</button></div>
@@ -514,8 +516,9 @@
     }
     return `<label class="fl${req}"><span>${esc(fd.label)}</span><input data-k="${k}" value="${esc(v)}"></label>`;
   }
+  const myTeamDrive = () => { const t = (S.boot.teams || []).find(x => x.teamId === S.boot.me.teamId); return t && t.driveUrl || ''; };
   function drawFiles() {
-    $('#c-files').innerHTML = S.cmp.files.map((x, i) => `<div class="file">${icon('clip')}<span>${esc(x.name)}</span>${x.uploading ? '<small>올리는 중…</small>' : `<button type="button" class="ic" data-a="f-del" data-i="${i}" aria-label="삭제">${icon('x')}</button>`}</div>`).join('');
+    $('#c-files').innerHTML = S.cmp.files.map((x, i) => `<div class="file">${icon('clip')}<span>${esc(x.name)}${x.kind === 'link' ? ' <small>(드라이브 링크)</small>' : ''}</span>${x.uploading ? '<small>올리는 중…</small>' : `<button type="button" class="ic" data-a="f-del" data-i="${i}" aria-label="삭제">${icon('x')}</button>`}</div>`).join('');
   }
   const toB64 = file => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = no; r.readAsDataURL(file); });
   async function addFiles(list) {
@@ -556,7 +559,7 @@
       if (fd.type === 'table' && Array.isArray(data[fd.key])) data[fd.key] = data[fd.key].filter(r => Object.values(r).some(v => String(v || '').trim()));
     });
     const ref = (f.fields || []).find(fd => fd.type === 'docref');
-    return { docId: c.docId, formId: c.formId, title: c.title.trim(), data, files: c.files.filter(x => x.fileId), cc: c.cc, line: c.line, refs: ref ? (data[ref.key] || []) : [], visibility: c.visibility || '', shareWith: c.shareWith || [] };
+    return { docId: c.docId, formId: c.formId, title: c.title.trim(), data, files: c.files.filter(x => x.fileId || x.url), cc: c.cc, line: c.line, refs: ref ? (data[ref.key] || []) : [], visibility: c.visibility || '', shareWith: c.shareWith || [] };
   }
   async function pickRefDoc(key) {
     if (!S.refCands) { const r = await run(() => api('list', { box: 'done', limit: 200 })); S.refCands = r ? r.items : []; }
@@ -860,7 +863,10 @@
   }
   function drawOrgSettings() {
     const ch = S.org.chart;
-    $('#orgbody').innerHTML = `<p class="hint">사업장마다 문서 기본 공개 범위를 정하고, 부서마다 따로 바꾸거나 다른 부서에 문서를 열어 줄 수 있어요. 대표·재무·최고관리자는 설정과 관계없이 모든 문서를 봅니다.</p>
+    $('#orgbody').innerHTML = `<section class="oc"><h3>첨부파일 폴더 <small>전자결재용 구글 드라이브 폴더</small></h3>
+      <div class="oset"><label class="fl" style="flex:1"><span>폴더 링크</span><input id="af-url" value="${esc(ch.attachFolder || '')}" placeholder="https://drive.google.com/drive/folders/..."></label><button class="btn sm pri" data-a="attach-folder">폴더 지정</button></div>
+      <p class="sub">서버 계정(star@liveorals.com)에 편집 권한이 있는 폴더를 넣으세요. 올린 첨부파일은 이 안의 부서별 폴더에 저장되고, 부서별 폴더 링크가 아래 칸에 자동으로 채워집니다. 직접 올린 파일 외에, 각 부서가 폴더에 올린 파일은 문서에서 '드라이브 링크'로 붙입니다.</p></section>
+      <p class="hint">사업장마다 문서 기본 공개 범위를 정하고, 부서마다 따로 바꾸거나 다른 부서에 문서를 열어 줄 수 있어요. 대표·재무·최고관리자는 설정과 관계없이 모든 문서를 봅니다.</p>
       ${ch.orgs.map(o => `<section class="oc" data-org="${esc(o.orgId)}"><h3>${esc(o.name)} <small>${esc(o.fullName)}</small></h3>
         <div class="oset"><label class="fl"><span>문서 기본 공개</span><select data-of="defaultVisibility">${['org', 'team'].map(k => `<option value="${k}" ${o.defaultVisibility === k ? 'selected' : ''}>${esc(VISS[k])}</option>`).join('')}</select></label>
           <label class="fl"><span>알림 채널</span><select data-of="channel">${[['flow', '플로우 개인 메시지'], ['gchat', '구글챗 공간'], ['mail', '메일만']].map(([k, l]) => `<option value="${k}" ${o.channel === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -871,7 +877,9 @@
           <select data-tf="leader"><option value="">부서장 없음</option>${t.members.filter(m => m.status === 'active').map(m => `<option value="${esc(m.email)}" ${m.email === t.leaderEmail ? 'selected' : ''}>${esc(m.name)} ${esc(m.title || '')}</option>`).join('')}</select>
           <select data-tf="visibility"><option value="">사업장 기본</option>${Object.keys(VISS).map(k => `<option value="${k}" ${t.visibility === k ? 'selected' : ''}>${esc(VISS[k])}</option>`).join('')}</select>
           <details class="shd"><summary>문서 열어 줄 부서 ${t.shareTeams.length}개</summary><div>${S.boot.teams.filter(x => x.teamId !== t.teamId).map(x => `<label><input type="checkbox" data-ts="${esc(x.teamId)}" ${t.shareTeams.includes(x.teamId) ? 'checked' : ''}>${esc(x.name)}<small> ${esc((S.boot.orgs.find(z => z.orgId === x.orgId) || {}).name || '')}</small></label>`).join('')}</div></details>
-          <button class="btn sm" data-a="team-save">저장</button></div>`).join('')}</div>
+          <button class="btn sm" data-a="team-save">저장</button>
+          <input data-tf="driveUrl" value="${esc(t.driveUrl || '')}" placeholder="부서 드라이브 폴더 링크 (https://drive.google.com/...)" style="grid-column:1/-1" aria-label="부서 드라이브 폴더 링크">
+        </div>`).join('')}</div>
         <button class="btn sm" data-a="team-add" data-o="${esc(o.orgId)}">+ 부서 추가</button></section>`).join('')}`;
   }
   function drawNotify() {
@@ -953,6 +961,19 @@
     't-del': b => { const a = S.cmp.data[b.dataset.k]; a.splice(+b.dataset.i, 1); drawFields(); },
     'ref-add': b => pickRefDoc(b.dataset.k),
     'ref-del': b => { S.cmp.data[b.dataset.k].splice(+b.dataset.i, 1); drawFields(); },
+    'link-add': async () => {
+      const f = await formDialog('구글 드라이브 링크 첨부', `<label class="fl req"><span>링크</span><input name="url" type="url" required placeholder="https://drive.google.com/..."></label>
+        <label class="fl"><span>이름 (선택)</span><input name="name" maxlength="120" placeholder="예: 12월 정산내역 엑셀"></label>
+        <p class="sub">drive.google.com, docs.google.com 링크만 붙일 수 있어요. 결재자·참조자가 열 수 있게 드라이브에서 공유해 두세요.</p>`, '추가');
+      if (!f) return;
+      if (!/^https:\/\/(drive|docs|sheets|slides|forms)\.google\.com\//i.test(f.url.trim())) return toast('구글 드라이브·문서 링크만 붙일 수 있어요', true);
+      S.cmp.files.push({ kind: 'link', url: f.url.trim(), name: f.name.trim() || '드라이브 링크' }); drawFiles();
+    },
+    'attach-folder': async b => {
+      const f = $('#af-url').value.trim(); if (!f) return toast('폴더 링크를 넣어 주세요', true);
+      const r = await run(() => api('attachFolderSave', { folder: f }), b);
+      if (r) { toast('"' + r.name + '" 폴더로 지정했습니다. 부서 폴더 ' + r.made + '개를 새로 만들었어요'); await orgBoot(); renderOrg('settings'); }
+    },
     'f-del': b => { S.cmp.files.splice(+b.dataset.i, 1); drawFiles(); },
     'st-add': async () => { const e = await pickPerson('결재자 선택', []); if (!e) return; S.cmp.line.push({ label: '승인', mode: 'AND', approvers: [e] }); drawLine(); },
     'st-del': b => { S.cmp.line.splice(+b.dataset.i, 1); drawLine(); },
@@ -1075,7 +1096,7 @@
     },
     'team-save': async b => {
       const row = b.closest('[data-t]');
-      const d = { teamId: row.dataset.t, orgId: row.dataset.o, name: $('[data-tf=name]', row).value, leaderEmail: $('[data-tf=leader]', row).value, visibility: $('[data-tf=visibility]', row).value, shareTeams: $$('[data-ts]:checked', row).map(x => x.dataset.ts) };
+      const d = { teamId: row.dataset.t, orgId: row.dataset.o, name: $('[data-tf=name]', row).value, leaderEmail: $('[data-tf=leader]', row).value, visibility: $('[data-tf=visibility]', row).value, shareTeams: $$('[data-ts]:checked', row).map(x => x.dataset.ts), driveUrl: $('[data-tf=driveUrl]', row).value.trim() };
       if (await run(() => api('teamSave', d), b)) { toast('저장했습니다'); await orgBoot(); renderOrg('settings'); }
     },
     'team-add': async b => {

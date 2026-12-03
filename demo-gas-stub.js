@@ -56,6 +56,7 @@
   var files = {}, folders = {};
   function Folder(name) { this.id = id('fd'); this.name = name; this.kids = []; folders[this.id] = this; }
   Folder.prototype.getId = function () { return this.id; };
+  Folder.prototype.getName = function () { return this.name; };
   Folder.prototype.getUrl = function () { return 'memory://' + this.id; };
   Folder.prototype.createFolder = function (n) { var f = new Folder(n); this.kids.push(f); return f; };
   Folder.prototype.getFoldersByName = function (n) {

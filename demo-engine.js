@@ -23,7 +23,7 @@ var PUBLIC_ACTIONS = { me: 1, teams: 1, register: 1 };
 // 데이터를 바꾸는 동작은 잠금(LockService) 안에서 실행
 var WRITE_ACTIONS = {
   register: 1, save: 1, submit: 1, act: 1, bulkApprove: 1, withdraw: 1, addApprover: 1,
-  comment: 1, remove: 1, lineSave: 1, lineDelete: 1, adminUpdateUser: 1, adminBulk: 1, teamSave: 1, orgSave: 1, shareSet: 1, prefsSave: 1, guideSave: 1, reqSave: 1, reqAct: 1
+  comment: 1, remove: 1, lineSave: 1, lineDelete: 1, adminUpdateUser: 1, adminBulk: 1, teamSave: 1, orgSave: 1, attachFolderSave: 1, shareSet: 1, prefsSave: 1, guideSave: 1, reqSave: 1, reqAct: 1
 };
 
 var ROUTES = {
@@ -51,6 +51,7 @@ var ROUTES = {
   orgChart: function (d, c) { return Org.chart(c); },
   teamSave: function (d, c) { return Org.teamSave(d, c); },
   orgSave: function (d, c) { return Org.orgSave(d, c); },
+  attachFolderSave: function (d, c) { return Org.attachFolderSave(d, c); },
   shareSet: function (d, c) { return Engine.shareSet(d, c); },
   dashboard: function (d, c) { return Dash.build(d, c); },
   prefsSave: function (d, c) { return Org.prefsSave(d, c); },
@@ -143,7 +144,7 @@ var SCHEMA = {
   Users: ['email', 'name', 'company', 'team', 'title', 'isLeader', 'roles', 'status', 'createdAt', 'updatedAt', 'orgId', 'teamId', 'approvedBy', 'approvedAt', 'notify', 'flowId'],
   // 사업장(조직 단위). defaultVisibility: org(사업장 전체 공개) / team(부서만) / private(결재선·참조·지정 공유만). channel = 알림 기본 채널(flow / gchat / mail)
   Orgs: ['orgId', 'name', 'fullName', 'kind', 'prefix', 'defaultVisibility', 'channel', 'managed', 'order', 'active', 'note'],
-  Teams: ['company', 'team', 'parent', 'leaderEmail', 'order', 'teamId', 'orgId', 'code', 'shareTeams', 'visibility', 'active'],
+  Teams: ['company', 'team', 'parent', 'leaderEmail', 'order', 'teamId', 'orgId', 'code', 'shareTeams', 'visibility', 'active', 'driveUrl'],
   NotifyLog: ['at', 'to', 'channel', 'event', 'ok', 'info'],
   Forms: ['formId', 'name', 'kind', 'active', 'order', 'financeCoop', 'attach', 'amountField', 'guide', 'fields', 'defaultLine'],
   MyLines: ['lineId', 'owner', 'name', 'formId', 'steps', 'cc', 'order', 'updatedAt', 'shared'],
@@ -329,13 +330,13 @@ var Org = (function () {
         orgId: o.orgId, name: o.name, fullName: o.fullName, kind: o.kind, prefix: o.prefix, defaultVisibility: o.defaultVisibility, channel: o.channel, managed: asArr(o.managed),
         teams: ot.map(function (t) {
           return {
-            teamId: t.teamId, name: t.team, code: t.code, leaderEmail: t.leaderEmail, visibility: t.visibility || '', shareTeams: asArr(t.shareTeams),
+            teamId: t.teamId, name: t.team, code: t.code, leaderEmail: t.leaderEmail, visibility: t.visibility || '', shareTeams: asArr(t.shareTeams), driveUrl: t.driveUrl || '',
             members: users.filter(function (u) { return u.teamId === t.teamId; }).sort(function (a, b) { return (truthy_(b.isLeader) ? 1 : 0) - (truthy_(a.isLeader) ? 1 : 0); }).map(pub)
           };
         })
       };
     });
-    return { orgs: out, vis: VIS, pending: users.filter(function (u) { return u.status === 'pending'; }).length, guest: guest };
+    return { orgs: out, vis: VIS, pending: users.filter(function (u) { return u.status === 'pending'; }).length, guest: guest, attachFolder: admin ? (Db.cfg('attachFolderId', '') ? 'https://drive.google.com/drive/folders/' + Db.cfg('attachFolderId', '') : '') : '' };
   }
   /** 가입 화면용 (로그인만 되면 볼 수 있음) */
   function publicTeams() {
@@ -429,6 +430,31 @@ var Org = (function () {
   }
 
   // ---------- 부서·사업장 설정 (최고관리자만) ----------
+  function cleanDriveUrl(v) {
+    v = String(v || '').trim();
+    if (!v) return '';
+    if (!/^https:\/\/drive\.google\.com\/[^\s]+$/i.test(v)) throw err_('invalid', '구글 드라이브 폴더 링크(https://drive.google.com/...)를 넣어 주세요');
+    return v.slice(0, 300);
+  }
+  /** 전자결재용 첨부파일 폴더 지정 + 부서별 하위 폴더 만들기 (최고관리자) */
+  function attachFolderSave(d, c) {
+    needAdmin(c);
+    var v = String(d.folder || '').trim(), id = v;
+    var m = /\/folders\/([\w-]+)/.exec(v) || /[?&]id=([\w-]+)/.exec(v);
+    if (m) id = m[1];
+    if (!/^[\w-]{10,}$/.test(id)) throw err_('invalid', '구글 드라이브 폴더 링크를 넣어 주세요');
+    var root;
+    try { root = DriveApp.getFolderById(id); } catch (e) { throw err_('invalid', '폴더를 열 수 없습니다. 이 서버 계정(star@liveorals.com)에 편집 권한이 있는지 확인해 주세요'); }
+    var made = 0;
+    teamList().forEach(function (t) {
+      if (t.active === 'N') return;
+      var it = root.getFoldersByName(t.team), f;
+      if (it.hasNext()) f = it.next(); else { f = root.createFolder(t.team); made++; }
+      if (!t.driveUrl) Db.update('Teams', t, { driveUrl: f.getUrl() });
+    });
+    Db.setCfg('attachFolderId', id, '전자결재용 첨부파일 폴더 ID (자동)');
+    return { name: root.getName(), url: root.getUrl(), made: made, chart: chart(c) };
+  }
   function teamSave(d, c) {
     needAdmin(c);
     var name = String(d.name || '').trim().slice(0, 40);
@@ -440,6 +466,7 @@ var Org = (function () {
     var t = d.teamId ? teamById(d.teamId) : null;
     var patch = { company: og.name, team: name, orgId: og.orgId, leaderEmail: String(d.leaderEmail || ''), visibility: vis, shareTeams: share, active: d.active === false ? 'N' : 'Y' };
     if ('code' in d) patch.code = String(d.code || '').slice(0, 10);
+    if ('driveUrl' in d) patch.driveUrl = cleanDriveUrl(d.driveUrl);
     if (t) {
       Db.update('Teams', t, patch);
       Db.rows('Users').forEach(function (u) { if (u.teamId === t.teamId && (u.team !== name || u.orgId !== og.orgId)) Db.update('Users', u, { team: name, orgId: og.orgId, company: og.name }); });
@@ -468,7 +495,7 @@ var Org = (function () {
 
   return {
     VIS: VIS, roles: roles, has: has, isGuest: isGuest, orgById: orgById, teamById: teamById, orgName: orgName, teamName: teamName, prefixOf: prefixOf,
-    defaultVisibility: defaultVisibility, canView: canView, cleanShare: cleanShare, shareLabel: shareLabel, chart: chart, publicTeams: publicTeams,
+    defaultVisibility: defaultVisibility, canView: canView, attachFolderSave: attachFolderSave, cleanShare: cleanShare, shareLabel: shareLabel, chart: chart, publicTeams: publicTeams,
     users: users, saveUser: saveUser, bulk: bulk, register: register, prefsSave: prefsSave, teamSave: teamSave, orgSave: orgSave, orgList: orgList, teamList: teamList
   };
 })();
@@ -736,7 +763,8 @@ var Engine = (function () {
       config2: { appVersion: Db.cfg('appVersion', '0.6.0') },
       adminPending: (!guest && Org.has(c.user, 'admin')) ? Db.rows('Users').filter(function (u) { return u.status === 'pending' && !Org.isGuest(u); }).length : 0,
       orgs: guest ? [] : Org.orgList().map(function (o) { return { orgId: o.orgId, name: o.name, fullName: o.fullName, kind: o.kind, defaultVisibility: o.defaultVisibility, channel: o.channel }; }),
-      teams: guest ? [] : Org.teamList().map(function (t) { return { teamId: t.teamId, orgId: t.orgId, name: t.team }; }),
+      teams: guest ? [] : Org.teamList().map(function (t) { return { teamId: t.teamId, orgId: t.orgId, name: t.team, driveUrl: t.driveUrl || '' }; }),
+      attachFolder: Db.cfg('attachFolderId', '') ? true : false,
       vis: Org.VIS, defaultVis: Org.defaultVisibility(guest ? 'GUEST' : c.user.orgId, c.user.teamId)
     };
   }
@@ -1314,6 +1342,23 @@ var Out = (function () {
   var MAX = 15 * 1024 * 1024;
 
   function root() { return DriveApp.getFolderById(prop_('ROOT_FOLDER_ID')); }
+  /** 첨부 저장 위치: Config attachFolderId(전자결재용 첨부파일 폴더)가 있으면 그 안의 부서별 폴더, 없으면 기존 _첨부 */
+  function attachDir(c) {
+    var id = Db.cfg('attachFolderId', '');
+    if (id) {
+      try { return sub(sub(DriveApp.getFolderById(id), safeName((c.user && c.user.team) || '게스트')), ym()); } catch (e) { /* 폴더 접근 불가 → 기본 위치 */ }
+    }
+    return sub(sub(root(), '_첨부'), ym());
+  }
+  /** 구글 드라이브·문서 링크만 허용 */
+  var LINK_HOSTS = ['drive.google.com', 'docs.google.com', 'sheets.google.com', 'slides.google.com', 'forms.google.com'];
+  function cleanLink(f) {
+    var url = String(f.url || '').trim();
+    var m = /^https:\/\/([a-z0-9.-]+)\/[^\s]*$/i.exec(url);
+    if (!m || LINK_HOSTS.indexOf(m[1].toLowerCase()) < 0) throw err_('invalid', '구글 드라이브 링크(drive.google.com, docs.google.com)만 첨부할 수 있습니다');
+    var name = String(f.name || '').trim().slice(0, 120) || '드라이브 링크';
+    return { kind: 'link', url: url.slice(0, 500), name: name };
+  }
   function sub(parent, name) { var it = parent.getFoldersByName(name); return it.hasNext() ? it.next() : parent.createFolder(name); }
   function safeName(s) { return String(s || 'file').replace(/[\\/:*?"<>|#\r\n]/g, '_').slice(0, 120); }
   function ym() { return Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyy-MM'); }
@@ -1323,7 +1368,7 @@ var Out = (function () {
     if (!bytes.length) throw err_('invalid', '빈 파일입니다');
     if (bytes.length > MAX) throw err_('too_large', '파일은 15MB 이하만 올릴 수 있습니다');
     var name = safeName(d.name);
-    var f = sub(sub(root(), '_첨부'), ym()).createFile(Utilities.newBlob(bytes, d.mime || 'application/octet-stream', name));
+    var f = attachDir(c).createFile(Utilities.newBlob(bytes, d.mime || 'application/octet-stream', name));
     f.setDescription('owner:' + c.email);
     return { fileId: f.getId(), name: name, size: bytes.length, mime: d.mime || '' };
   }
@@ -1333,6 +1378,7 @@ var Out = (function () {
     var had = {};
     ((prev && prev.files) || []).forEach(function (f) { had[f.fileId] = f; });
     return files.slice(0, 20).map(function (f) {
+      if (f.kind === 'link' || (!f.fileId && f.url)) return cleanLink(f);
       if (had[f.fileId]) return had[f.fileId];
       var df;
       try { df = DriveApp.getFileById(f.fileId); } catch (e) { throw err_('invalid', '파일을 찾을 수 없습니다: ' + f.name); }

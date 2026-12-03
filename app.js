@@ -68,7 +68,29 @@
   }
 
   // ---------- API ----------
+  // ---------- 처리 중 표시 (모래시계) ----------
+  const READS = new Set(['me', 'boot', 'list', 'get', 'dashboard', 'teams', 'orgChart', 'adminUsers', 'notifyStatus', 'requests', 'req', 'guides', 'file', 'guideLog']);
+  const HOURGLASS = '<svg class="hg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2h12M6 22h12M7 2v4.5a5 5 0 0 0 2 4L12 12l-3 1.5a5 5 0 0 0-2 4V22M17 2v4.5a5 5 0 0 1-2 4L12 12l3 1.5a5 5 0 0 1 2 4V22"/></svg>';
+  let busyN = 0, busyW = 0, busyT = null;
+  function busyShow(msg, block) {
+    let el = document.getElementById('busy');
+    if (!el) { el = document.createElement('div'); el.id = 'busy'; document.body.appendChild(el); }
+    el.className = 'on' + (block ? ' block' : '');
+    el.innerHTML = '<div class="bx">' + HOURGLASS + '<span>' + esc(msg) + '</span></div>';
+  }
+  function busyHide() { const el = document.getElementById('busy'); if (el) el.className = ''; document.body.classList.remove('wait'); }
+  function busyUpdate() {
+    clearTimeout(busyT);
+    if (!busyN) return busyHide();
+    busyT = setTimeout(() => { if (busyN) { document.body.classList.add('wait'); busyShow(busyW ? '처리 중입니다. 잠시만 기다려 주세요' : '불러오는 중…', busyW > 0); } }, 250);
+  }
   async function api(action, data, retried) {
+    const w = !READS.has(action) && !DEMO;
+    busyN++; if (w) busyW++; busyUpdate();
+    try { return await apiRun(action, data, retried); }
+    finally { busyN--; if (w) busyW--; busyUpdate(); }
+  }
+  async function apiRun(action, data, retried) {
     let j;
     if (DEMO) { await new Promise(r => setTimeout(r, 60)); j = window.MockApi(S.token, action, clone(data || {})); }
     else {
@@ -80,7 +102,7 @@
     if (!j.ok) {
       if (!retried && !DEMO && (j.error === 'auth_expired' || j.error === 'auth_required')) {
         const t = await silentLogin();
-        if (t) { setToken(t); return api(action, data, true); }
+        if (t) { setToken(t); return apiRun(action, data, true); }
       }
       if (/^auth_/.test(j.error)) { setToken(''); renderLogin(j.message); }
       throw new Error(j.message || j.error);
@@ -118,7 +140,7 @@
     });
     return silentP;
   }
-  const busy = msg => { app.innerHTML = `<div class="center"><div class="card login"><div class="logo">LIVE</div><div class="spin" style="margin:14px auto"></div><p class="sub">${esc(msg || '로그인 중…')}</p></div></div>`; };
+  const busy = msg => { app.innerHTML = `<div class="center"><div class="card login"><div class="logo">LIVE</div><div class="hgbig">${HOURGLASS}</div><p class="sub">${esc(msg || '로그인 중…')}<br>잠시만 기다려 주세요. 버튼을 다시 누르지 않아도 됩니다.</p></div></div>`; };
 
   // ---------- 로그인, 가입 ----------
   function loadScript(src) { return new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = no; document.head.appendChild(s); }); }
@@ -134,6 +156,17 @@
       google.accounts.id.initialize({ client_id: CFG.CLIENT_ID, callback: r => { setToken(r.credential); start(); }, auto_select: true, cancel_on_tap_outside: false });
       google.accounts.id.renderButton($('#gbtn'), { theme: 'outline', size: 'large', shape: 'pill', text: 'signin_with', locale: 'ko' });
       google.accounts.id.prompt();
+      // 구글 버튼은 다른 창(iframe)이라 클릭을 직접 알 수 없다 → 창이 포커스를 잃으면 '로그인 중' 표시로 중복 클릭을 막는다
+      const onBlur = () => {
+        const f = document.activeElement;
+        if (!f || f.tagName !== 'IFRAME' || !$('#gbtn')) return;
+        busyShow('로그인 중입니다. 구글 창에서 계정을 선택해 주세요', true);
+        document.body.classList.add('wait');
+        const back = () => { window.removeEventListener('focus', back); setTimeout(() => { if ($('#gbtn')) busyHide(); }, 2500); };
+        window.addEventListener('focus', back);
+        setTimeout(() => { if ($('#gbtn')) busyHide(); }, 30000);
+      };
+      window.addEventListener('blur', onBlur);
     }).catch(() => toast('구글 로그인 모듈을 불러오지 못했습니다', true));
   }
   function demoWho() {

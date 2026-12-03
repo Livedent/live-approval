@@ -48,14 +48,12 @@
     }));
     var step = function (names, label) { return { label: label || '승인', mode: 'AND', approvers: names.map(function (n) { return E[n]; }) }; };
 
-    // 1) 출고요청서: 최성민, 이정호 승인 후 이재명 차례
+    // 1) 출고요청서: 결재선은 자동(부서장 이재명 → 이정호 → 최정우). 이재명 차례
     var s1 = call(E['원현호'], 'submit', {
       formId: 'SHP', title: '앰플치약 공구 샘플 출고 (위켄드홈)',
       data: { category: '공구 샘플', reason: '위켄드홈, 12/5', items: [{ name: '숨결치약 80g', qty: '10', rname: '위켄드홈 담당자', phone: '010-0000-0000', addr: '서울시 강남구 샘플로 1' }, { name: '전동칫솔_민트', qty: '2', rname: '위켄드홈 담당자', phone: '010-0000-0000', addr: '서울시 강남구 샘플로 1' }], note: '오전 배송', method: '택배', shipDate: '2026-12-05', cost: '없음', body: '12월 공구 확정 건' },
       line: [step(['최성민']), step(['이정호']), step(['이재명']), step(['최정우'])]
     });
-    call(E['최성민'], 'act', { docId: s1.doc.docId, op: 'approve' });
-    call(E['이정호'], 'act', { docId: s1.doc.docId, op: 'approve', comment: '재고 확인 완료' });
 
     // 2) 지출결의서: 이재명 차례, 재무 협조 자동
     var up = call(E['최행순'], 'upload', { name: '세금계산서.txt', mime: 'text/plain', base64: 'U0FNUExF' });

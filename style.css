@@ -549,3 +549,17 @@ body.doc2-open .panel2 { display: flex; }
 .pvb iframe { width: 100%; height: 100%; border: 0; background: #fff; }
 .file .btn + .btn { margin-left: 6px; }
 @media (max-width: 760px) { #dlg.pvd { width: 100vw; height: 100vh; max-height: none; margin: 0; border-radius: 0; } .pvbox { height: 100vh; } }
+
+/* 출고요청서 간소화 */
+.sheet.shpform .shp-hide { display: none; }
+.sheet:not(.shpform) .shp-only { display: none; }
+.autoline { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.autoline .al { background: var(--pri-w); border-radius: 10px; padding: 6px 12px; display: flex; flex-direction: column; } .autoline .al small { color: var(--sub); font-size: 11px; } .autoline .al b { font-size: 14px; }
+.rcp { border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin: 8px 0; background: #fff; }
+.rcp-h { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.rcp-line { display: grid; grid-template-columns: 1fr 1.1fr 2.6fr; gap: 8px; }
+.rcp-items { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); display: grid; gap: 6px; }
+.rcp-it { display: grid; grid-template-columns: 1fr 74px 32px; gap: 6px; }
+.rcp-it .q { text-align: center; }
+.rv { display: grid; gap: 8px; } .rvb { border: 1px solid var(--line2); border-radius: 10px; padding: 8px 10px; background: #fafbff; } .rvb ul { margin: 6px 0 0; padding-left: 18px; }
+@media (max-width: 760px) { .rcp-line { grid-template-columns: 1fr; } }

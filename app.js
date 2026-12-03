@@ -377,6 +377,15 @@
     if (fd.type === 'docref') return v.map(r => `<a href="#/doc/${esc(r.docId)}" data-a="open-rel" data-id="${esc(r.docId)}">${esc(r.docNo)} ${esc(r.title)}</a>`).join('<br>');
     return esc(v);
   }
+  /** 출고요청서: 받는 사람별 제품 목록 (예전 문서는 품목 줄을 사람별로 묶어서) */
+  function shpRecips(data) {
+    data = data || {};
+    if (Array.isArray(data.recipients) && data.recipients.length) return data.recipients;
+    const by = {}, list = [];
+    (data.items || []).forEach(i => { const key = [i.rname, i.phone, i.addr].join('|'); if (!by[key]) { by[key] = { rname: i.rname || '', phone: i.phone || '', addr: i.addr || '', items: [] }; list.push(by[key]); } if (i.name) by[key].items.push({ name: i.name, qty: i.qty || '1' }); });
+    return list;
+  }
+  const rcpView = rc => rc.length ? `<div class="rv">${rc.map(r => `<div class="rvb"><div><b>${esc(r.rname)}</b> <span class="sub">${esc(r.phone)}</span></div><div class="sub">${esc(r.addr)}</div><ul>${(r.items || []).map(i => `<li>${esc(i.name)} <b>× ${esc(i.qty)}</b></li>`).join('')}</ul></div>`).join('')}</div>` : '<span class="sub">-</span>';
   function groupSteps(steps) {
     const m = new Map();
     steps.forEach(s => { if (!m.has(s.seq)) m.set(s.seq, []); m.get(s.seq).push(s); });
@@ -388,7 +397,7 @@
     const line = groupSteps(g.steps).map(rows => `<div class="stp${rows.some(r => r.status === 'pending') ? ' now' : ''}">
         <div class="sl">${esc(rows[0].label)}${rows[0].locked === 'Y' ? icon('lock') : ''}${rows.length > 1 ? `<span>· ${rows[0].mode === 'OR' ? '1명' : '전원'}</span>` : ''}</div>
         ${rows.map(r => `<div class="sp s-${r.status}"><b>${esc(r.approverName)}</b><small>${r.status === 'pending' ? '결재 안 함 · ' + (dleft(r.pendingAt) > 0 ? dleft(r.pendingAt) + '일째' : '오늘부터') : (SS[r.status] || r.status)}${r.actedAt ? ' · ' + day(r.actedAt) : ''}</small>${r.comment ? `<q>${esc(r.comment)}</q>` : ''}</div>`).join('')}</div>`).join('');
-    const fields = (f.fields || []).filter(fd => visible(fd, d.data || {})).map(fd => `<div class="fv"><dt>${esc(fd.label)}</dt><dd>${fieldView(fd, (d.data || {})[fd.key])}</dd></div>`).join('');
+    const fields = (f.fields || []).filter(fd => visible(fd, d.data || {})).map(fd => `<div class="fv"><dt>${esc(fd.label)}</dt><dd>${fd.type === 'recipients' ? rcpView(shpRecips(d.data)) : fieldView(fd, (d.data || {})[fd.key])}</dd></div>`).join('');
     const files = (d.files || []).map(x => x.kind === 'link' ? `<div class="file">${icon('clip')}<span>${esc(x.name)} <small>(드라이브 링크)</small></span><a class="btn sm" href="${esc(x.url)}" target="_blank" rel="noopener">열기</a></div>` : `<div class="file">${icon('clip')}<span>${esc(x.name)}</span>${PVOK.test(x.name) ? `<button class="btn sm" data-a="pv" data-f="${esc(x.fileId)}" data-doc="${esc(d.docId)}">미리보기</button>` : ''}<button class="btn sm" data-a="dl" data-f="${esc(x.fileId)}" data-doc="${esc(d.docId)}">받기</button></div>`).join('');
     const acts = [];
     if (c.edit) acts.push(`<button class="btn bad" data-a="remove">삭제</button>`, `<button class="btn pri" data-a="edit">이어서 작성</button>`);
@@ -488,7 +497,7 @@
 
   // ---------- 작성 ----------
   function openSheet(html) { const s = $('#sheet'); s.innerHTML = html; s.classList.add('open'); document.body.classList.add('sheet-open'); }
-  function closeSheet() { $('#sheet').classList.remove('open', 'editing'); document.body.classList.remove('sheet-open'); S.cmp = null; }
+  function closeSheet() { $('#sheet').classList.remove('open', 'editing', 'shpform'); document.body.classList.remove('sheet-open'); S.cmp = null; }
   function formPicker() {
     openSheet(`<div class="ph"><button class="ic" data-a="close-sheet">${icon('x')}</button><b>어떤 문서를 쓸까요?</b></div>
       <div class="pb"><div class="forms">${S.boot.forms.map(f => `<button class="fcard" data-a="pick-form" data-f="${f.formId}"><span class="chip k-${esc(f.kind)}">${esc(f.kind)}</span><b>${esc(f.name)}</b><small>${esc(f.guide || '')}</small></button>`).join('')}</div></div>`);
@@ -503,6 +512,7 @@
     const defs = {}; (f.fields || []).forEach(fd => { if (fd.def != null) defs[fd.key] = fd.def; });
     S.cmp = from || { docId: '', formId, title: '', data: defs, files: [], cc: [], visibility: '', shareWith: [], line: clone(saved ? saved.steps : (f.defaultLine || [])) };
     S.cmp.other = {};
+    if (formId === 'SHP' && S.cmp.data) { const rr = shpRecips(S.cmp.data); if (rr.length) S.cmp.data.recipients = clone(rr); }
     if (!from && saved) S.cmp.cc = clone(saved.cc || []);
     renderCompose();
   }
@@ -511,14 +521,15 @@
     openSheet(`<div class="ph"><button class="ic" data-a="close-sheet" aria-label="닫기">${icon('x')}</button><span class="chip k-${esc(f.kind)}">${esc(f.kind)}</span><b>${esc(f.name)}</b>${c.editing ? '<small>상신된 문서 내용 수정</small>' : c.docId ? '<small>임시저장 문서</small>' : ''}<span class="grow"></span>${c.docId ? '' : '<button class="btn sm" data-a="new">서식 바꾸기</button>'}</div>
       <div class="pb">
         ${f.guide ? `<div class="guide">${esc(f.guide)}</div>` : ''}
-        <label class="fl req"><span>제목</span><input id="c-title" value="${esc(c.title)}" maxlength="200" placeholder="예: 거래처 / 내용 / 금액"></label>
+        <label class="fl req shp-hide"><span>제목</span><input id="c-title" value="${esc(c.title)}" maxlength="200" placeholder="예: 거래처 / 내용 / 금액"></label>
         <div id="c-fields"></div>
-        <section class="blk ed-hide"><h4>첨부${f.attach === 'required' ? ' (필수)' : /^required_unless/.test(f.attach) ? ' (증빙 필수, 증빙없음은 제외)' : ''}</h4><div id="c-files" class="files"></div>
+        <section class="blk ed-hide shp-hide"><h4>첨부${f.attach === 'required' ? ' (필수)' : /^required_unless/.test(f.attach) ? ' (증빙 필수, 증빙없음은 제외)' : ''}</h4><div id="c-files" class="files"></div>
           <div style="display:flex;gap:8px;margin-top:8px"><label class="btn sm">${icon('clip')} 파일 추가<input type="file" multiple hidden id="c-file"></label>
           <label class="btn sm">사진 촬영<input type="file" accept="image/*" capture="environment" hidden id="c-cam"></label>
           <button type="button" class="btn sm" data-a="link-add">${icon('clip')} 드라이브 링크 추가</button>${myTeamDrive() ? `<a class="btn sm" href="${esc(myTeamDrive())}" target="_blank" rel="noopener">우리 부서 폴더 열기</a>` : ''}</div>
           <p class="sub" style="margin:6px 0 0;font-size:12px">큰 파일은 부서 폴더에 올린 뒤 링크를 붙여 넣으세요. 링크는 드라이브 공유 설정대로 열려요(결재자에게 공유되어 있어야 함).</p></section>
-        <section class="blk ed-hide"><h4>결재선</h4>
+        <section class="blk ed-hide shp-only"><h4>결재선 (자동)</h4><div class="autoline">${(S.boot.shipSteps || []).map(st => `<span class="al"><small>${esc(st.label)}</small><b>${st.approvers.map(e => esc(person(e).name)).join(', ')}</b></span>`).join('<i class="arr">›</i>')}</div><p class="sub" style="margin:6px 0 0;font-size:12px">기안자의 부서장 → 이정호 → 이재명 → 최정우 순서로 자동 지정돼요.</p></section>
+        <section class="blk ed-hide shp-hide"><h4>결재선</h4>
           <div class="lr"><select id="c-lines"><option value="">내 결재선 불러오기</option>${S.boot.lines.map(l => `<option value="${esc(l.lineId)}">${esc(l.name)}${l.shared ? ' · 공용' + (l.mine ? '' : ' (' + esc(l.ownerName) + ')') : ''}</option>`).join('')}${(f.defaultLine || []).length ? '<option value="_default">서식 기본 결재선</option>' : ''}</select>
             <button class="btn sm" data-a="line-save">이 결재선 저장</button></div>
           <div id="c-line"></div></section>
@@ -528,6 +539,7 @@
       <div class="pa">${c.editing ? '<button class="btn" data-a="close-sheet">취소</button><button class="btn pri" data-a="c-edit-save">수정 저장</button>' : '<button class="btn" data-a="c-save">임시저장</button><button class="btn pri" data-a="c-submit">상신</button>'}</div>`);
     $('#sheet').classList.toggle('editing', !!c.editing);
     $('#c-title').oninput = e => { c.title = e.target.value; };
+    $('#sheet').classList.toggle('shpform', c.formId === 'SHP');
     $('#c-lines').onchange = e => {
       const v = e.target.value; if (!v) return;
       const l = v === '_default' ? { steps: f.defaultLine, cc: [] } : S.boot.lines.find(x => x.lineId === v);
@@ -560,11 +572,14 @@
           if (g && g.evidence && !c.data.evidence) c.data.evidence = g.evidence;
           drawFields(); return;
         }
+        if (fd.key === 'category' && f.fields.some(x => x.phBy)) drawFields();
         if (fd.key === f.amountField) drawCalc();
         if (f.fields.some(x => x.showIf && x.showIf.field === fd.key)) drawFields();
       });
       if (el.dataset.money) el.addEventListener('blur', () => { const n = Number(String(el.value).replace(/[^\d.-]/g, '')); if (el.value && !isNaN(n)) el.value = n.toLocaleString('ko-KR'); });
     });
+    $$('[data-rp]', box).forEach(el => { el.oninput = () => { S.cmp.data.recipients[+el.closest('.rcp').dataset.ri][el.dataset.rp] = el.value; }; });
+    $$('[data-ip]', box).forEach(el => { el.oninput = () => { S.cmp.data.recipients[+el.closest('.rcp').dataset.ri].items[+el.closest('.rcp-it').dataset.ii][el.dataset.ip] = el.value; }; });
     drawGuide();
   }
   /** 작성 화면 위쪽 가이드: 선택한 지출 유형의 규칙, 체크리스트, 3.3% 계산기, 본문 양식 */
@@ -615,12 +630,22 @@
         ${rows.map((r, i) => `<div class="trow">${cols.map(c => `<input data-k="${k}" data-i="${i}" data-c="${esc(c.key)}" value="${esc(r[c.key])}" placeholder="${esc(c.label)}${c.list ? ' ▾' : ''}"${c.list ? ` list="dl-${esc(c.list)}"` : ''}>`).join('')}<button type="button" class="ic" data-a="t-del" data-k="${k}" data-i="${i}" aria-label="줄 삭제">${icon('x')}</button></div>`).join('')}
         <button type="button" class="btn sm" data-a="t-add" data-k="${k}">+ 줄 추가</button></div></div>`;
     }
+    if (fd.type === 'recipients') {
+      const rc = Array.isArray(S.cmp.data[fd.key]) && S.cmp.data[fd.key].length ? S.cmp.data[fd.key] : (S.cmp.data[fd.key] = [{ rname: '', phone: '', addr: '', items: [{ name: '', qty: '1' }] }]);
+      return `<div class="fl full req"><span>${esc(fd.label)}</span><datalist id="dl-product">${(S.boot.options.product || []).map(o => `<option value="${esc(o)}">`).join('')}</datalist>
+        ${rc.map((r, ri) => `<div class="rcp" data-ri="${ri}"><div class="rcp-h"><b>받는 사람 ${ri + 1}</b>${rc.length > 1 ? `<button type="button" class="ic" data-a="rcp-del" data-ri="${ri}" aria-label="받는 사람 삭제">${icon('x')}</button>` : ''}</div>
+          <div class="rcp-line"><input data-rp="rname" placeholder="받는 사람" value="${esc(r.rname)}"><input data-rp="phone" inputmode="tel" placeholder="연락처 (010-0000-0000)" value="${esc(r.phone)}"><input data-rp="addr" placeholder="주소 (상세주소까지)" value="${esc(r.addr)}"></div>
+          <div class="rcp-items">${(r.items || []).map((it, ii) => `<div class="rcp-it" data-ii="${ii}"><input data-ip="name" list="dl-product" placeholder="제품 선택 ▾" value="${esc(it.name)}"><input data-ip="qty" class="q" inputmode="numeric" placeholder="수량" value="${esc(it.qty)}"><button type="button" class="ic" data-a="rcp-item-del" data-ri="${ri}" data-ii="${ii}" aria-label="제품 삭제">${icon('x')}</button></div>`).join('')}
+            <button type="button" class="btn sm" data-a="rcp-item-add" data-ri="${ri}">+ ${esc(r.rname || '이 사람')}에게 제품 추가</button></div></div>`).join('')}
+        <button type="button" class="btn" data-a="rcp-add">+ 받는 사람 추가 (새로운 받는 곳)</button></div>`;
+    }
     if (fd.type === 'docref') {
       const refs = Array.isArray(v) ? v : [];
       return `<div class="fl${req}"><span>${esc(fd.label)}</span><div class="chips">${refs.map((r, i) => `<span class="pchip">${esc(r.docNo)} ${esc(r.title).slice(0, 24)}<button type="button" data-a="ref-del" data-k="${k}" data-i="${i}">${icon('x')}</button></span>`).join('')}
         <button type="button" class="pchip add" data-a="ref-add" data-k="${k}">+ 완료 문서 연결</button></div></div>`;
     }
-    return `<label class="fl${req}"><span>${esc(fd.label)}</span><input data-k="${k}" value="${esc(v)}"></label>`;
+    const ph = (fd.phBy && fd.phBy[S.cmp.data.category]) || fd.ph || '';
+    return `<label class="fl${req}"><span>${esc(fd.label)}</span><input data-k="${k}" value="${esc(v)}"${ph ? ` placeholder="${esc(ph)}"` : ''}></label>`;
   }
   const myTeamDrive = () => { const t = (S.boot.teams || []).find(x => x.teamId === S.boot.me.teamId); return t && t.driveUrl || ''; };
   function drawFiles() {
@@ -663,6 +688,7 @@
     (f.fields || []).forEach(fd => {
       if ((fd.type === 'money' || fd.type === 'number') && data[fd.key] != null) data[fd.key] = String(data[fd.key]).replace(/[^\d.-]/g, '');
       if (fd.type === 'table' && Array.isArray(data[fd.key])) data[fd.key] = data[fd.key].filter(r => Object.values(r).some(v => String(v || '').trim()));
+      if (fd.type === 'recipients' && Array.isArray(data[fd.key])) data[fd.key] = data[fd.key].map(r => ({ rname: String(r.rname || '').trim(), phone: String(r.phone || '').trim(), addr: String(r.addr || '').trim(), items: (r.items || []).filter(i => String(i.name || '').trim()).map(i => ({ name: String(i.name).trim(), qty: String(i.qty || '1').replace(/[^\d]/g, '') || '1' })) })).filter(r => r.rname || r.phone || r.addr || r.items.length);
     });
     const ref = (f.fields || []).find(fd => fd.type === 'docref');
     return { docId: c.docId, formId: c.formId, title: c.title.trim(), data, files: c.files.filter(x => x.fileId || x.url), cc: c.cc, line: c.line, refs: ref ? (data[ref.key] || []) : [], visibility: c.visibility || '', shareWith: c.shareWith || [] };
@@ -1172,7 +1198,7 @@
       newCmp(d.formId, { editing: true, docId: d.docId, formId: d.formId, title: d.title, data: clone(d.data || {}), files: clone(d.files || []), cc: [], line: [], visibility: '', shareWith: [] });
     },
     'c-edit-save': async b => {
-      const c = S.cmp; if (!c.title.trim()) return toast('제목을 입력해 주세요', true);
+      const c = S.cmp; if (!c.title.trim() && c.formId !== 'SHP') return toast('제목을 입력해 주세요', true);
       const p = cmpPayload();
       const g = await run(() => api('docEdit', { docId: c.docId, title: c.title.trim(), data: p.data }), b);
       if (!g) return;
@@ -1268,8 +1294,8 @@
         if (go2 === null) return;
       }
       if (c.files.some(x => x.uploading)) return toast('파일을 올리는 중입니다', true);
-      if (!c.title.trim()) return toast('제목을 입력해 주세요', true);
-      if (!c.line.length && !f.financeCoop) return toast('결재선을 지정해 주세요', true);
+      if (!c.title.trim() && c.formId !== 'SHP') return toast('제목을 입력해 주세요', true);
+      if (!c.line.length && !f.financeCoop && c.formId !== 'SHP') return toast('결재선을 지정해 주세요', true);
       const g = await run(() => api('submit', cmpPayload()), b);
       if (!g) return;
       closeSheet(); S.refCands = null;
@@ -1302,6 +1328,10 @@
       drawPeopleList();
     },
     'm-more': b => { b.closest('.mrow').classList.toggle('open'); },
+    'rcp-add': () => { S.cmp.data.recipients.push({ rname: '', phone: '', addr: '', items: [{ name: '', qty: '1' }] }); drawFields(); const e = $$('.rcp [data-rp=rname]'); if (e.length) e[e.length - 1].focus(); },
+    'rcp-del': b => { S.cmp.data.recipients.splice(+b.dataset.ri, 1); drawFields(); },
+    'rcp-item-add': b => { const ri = +b.dataset.ri; S.cmp.data.recipients[ri].items.push({ name: '', qty: '1' }); drawFields(); const e = $$('[data-ip=name]', $$('.rcp')[ri]); if (e.length) e[e.length - 1].focus(); },
+    'rcp-item-del': b => { const r = S.cmp.data.recipients[+b.dataset.ri]; if (r.items.length > 1) r.items.splice(+b.dataset.ii, 1); else r.items = [{ name: '', qty: '1' }]; drawFields(); },
     'u-undo': () => { S.org.edits = {}; drawPeopleList(); },
     'u-save-all': async b => {
       const ed = S.org.edits, emails = Object.keys(ed); if (!emails.length) return;

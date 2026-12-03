@@ -23,7 +23,7 @@ var PUBLIC_ACTIONS = { me: 1, teams: 1, register: 1 };
 // 데이터를 바꾸는 동작은 잠금(LockService) 안에서 실행
 var WRITE_ACTIONS = {
   register: 1, save: 1, submit: 1, act: 1, bulkApprove: 1, withdraw: 1, addApprover: 1,
-  comment: 1, remove: 1, lineSave: 1, lineDelete: 1, adminUpdateUser: 1, adminBulk: 1, teamSave: 1, orgSave: 1, attachFolderSave: 1, docEdit: 1, adminUpdateUsers: 1, sampleLoad: 1, sampleClear: 1, legacyCheck: 1, legacyImport: 1, legacyClear: 1, drivesSync: 1, shipCheck: 1, shipResync: 1, shareSet: 1, prefsSave: 1, guideSave: 1, reqSave: 1, reqAct: 1
+  comment: 1, remove: 1, lineSave: 1, lineDelete: 1, adminUpdateUser: 1, adminBulk: 1, teamSave: 1, orgSave: 1, attachFolderSave: 1, docEdit: 1, adminUpdateUsers: 1, sampleLoad: 1, sampleClear: 1, notifyMute: 1, legacyCheck: 1, legacyImport: 1, legacyClear: 1, drivesSync: 1, shipCheck: 1, shipResync: 1, shareSet: 1, prefsSave: 1, guideSave: 1, reqSave: 1, reqAct: 1
 };
 
 var ROUTES = {
@@ -56,6 +56,7 @@ var ROUTES = {
   adminUpdateUsers: function (d, c) { return Org.saveUsers(d, c); },
   sampleLoad: function (d, c) { return Engine.sampleLoad(d, c); },
   sampleClear: function (d, c) { return Engine.sampleClear(d, c); },
+  notifyMute: function (d, c) { if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다'); Db.setCfg('notifyMute', d.on ? '1' : '', '알림(메일·메신저) 일시 중지: 1=중지 (시험할 때만)'); return { mute: !!d.on }; },
   legacyCheck: function (d, c) { return Engine.legacyCheck(d, c); },
   legacyImport: function (d, c) { return Engine.legacyImport(d, c); },
   legacyClear: function (d, c) { return Engine.legacyClear(d, c); },
@@ -594,6 +595,7 @@ var Notify = (function () {
    */
   function send(email, title, text, url, opts) {
     opts = opts || {};
+    if (String(Db.cfg('notifyMute', '')) === '1') { log(email, 'mute', opts.event || title, true, '알림 일시 중지 중'); return; } // 시험·이관 때 최고관리자가 잠시 끔
     var u = Db.one('Users', 'email', email);
     var ev = opts.event || title;
     var body = function () { return '<p>' + esc_(text).replace(/\n/g, '<br>') + '</p>' + (url ? '<p><a href="' + esc_(url) + '">열기</a></p>' : ''); };
@@ -885,7 +887,37 @@ var Ship = (function () {
     return { rows: n };
   }
 
-  return { onEvent: onEvent, check: check, resync: resync, linesOf: linesOf, _hook: function (f) { sheetHook = f; } };
+  /** 받는 사람 목록(recipients)과 품목 줄(items)을 서로 맞춘다. recipients가 있으면 items를 만들고, items만 있는 예전 문서는 recipients를 만든다 */
+  function normalize(data) {
+    function s(v) { return String(v == null ? '' : v).trim(); }
+    if (Array.isArray(data.recipients)) {
+      data.recipients = data.recipients.map(function (r) {
+        return { rname: s(r && r.rname), phone: s(r && r.phone), addr: s(r && r.addr), items: ((r && r.items) || []).filter(function (i) { return i && s(i.name); }).map(function (i) { return { name: s(i.name), qty: s(i.qty) || '1' }; }) };
+      }).filter(function (r) { return r.rname || r.phone || r.addr || r.items.length; });
+      var flat = [];
+      data.recipients.forEach(function (r) { r.items.forEach(function (i) { flat.push({ name: i.name, qty: i.qty, rname: r.rname, phone: r.phone, addr: r.addr }); }); });
+      data.items = flat;
+    } else if (Array.isArray(data.items)) {
+      var by = {}, list = [];
+      data.items.forEach(function (i) {
+        if (!i || !Object.keys(i).some(function (k) { return s(i[k]); })) return;
+        var key = [s(i.rname), s(i.phone), s(i.addr)].join('|');
+        if (!by[key]) { by[key] = { rname: s(i.rname), phone: s(i.phone), addr: s(i.addr), items: [] }; list.push(by[key]); }
+        if (s(i.name)) by[key].items.push({ name: s(i.name), qty: s(i.qty) || '1' });
+      });
+      data.recipients = list;
+    }
+    return data;
+  }
+  /** 제목은 사람이 쓰지 않고 내용으로 자동 만든다 */
+  function title(data) {
+    var rc = data.recipients || [], first = rc.length ? rc[0].rname : '', n = rc.length, kinds = {};
+    rc.forEach(function (r) { r.items.forEach(function (i) { kinds[i.name] = 1; }); });
+    var why = String(data.reason || '').trim();
+    return ('[출고] ' + (data.category || '출고') + (why ? ' - ' + why : '') + (first ? ' · ' + first + (n > 1 ? ' 외 ' + (n - 1) + '명' : '') : '') + ' · 제품 ' + Object.keys(kinds).length + '종').slice(0, 200);
+  }
+
+  return { normalize: normalize, title: title, onEvent: onEvent, check: check, resync: resync, linesOf: linesOf, _hook: function (f) { sheetHook = f; } };
 })();
 
 // ===== Drives.gs =====
@@ -1087,6 +1119,7 @@ var Engine = (function () {
       orgs: guest ? [] : Org.orgList().map(function (o) { return { orgId: o.orgId, name: o.name, fullName: o.fullName, kind: o.kind, defaultVisibility: o.defaultVisibility, channel: o.channel }; }),
       teams: guest ? [] : Org.teamList().map(function (t) { return { teamId: t.teamId, orgId: t.orgId, name: t.team, driveUrl: t.driveUrl || '' }; }),
       attachFolder: Db.cfg('attachFolderId', '') ? true : false,
+      shipSteps: guest ? [] : shipLine(c),
       vis: Org.VIS, defaultVis: Org.defaultVisibility(guest ? 'GUEST' : c.user.orgId, c.user.teamId)
     };
   }
@@ -1118,6 +1151,7 @@ var Engine = (function () {
     (form.fields || []).forEach(function (fd) {
       if (fd.type === 'combo') bump(fd.list, data[fd.key]);
       if (fd.type === 'table') (data[fd.key] || []).forEach(function (r) { (fd.columns || []).forEach(function (cl) { if (cl.list) bump(cl.list, r[cl.key]); }); });
+      if (fd.type === 'recipients') (data[fd.key] || []).forEach(function (r) { (r.items || []).forEach(function (i) { bump('product', i.name); }); });
     });
   }
   /** 내가 자주 결재선에 넣는 사람 (없으면 같은 팀 팀장·전결 권한자) */
@@ -1226,6 +1260,20 @@ var Engine = (function () {
     };
   }
 
+  /** 출고요청서 결재선(자동): 기안자의 부서장 → 기본 결재선(Config shipLine, 기본 이정호·이재명·최정우). 같은 사람은 앞에 나온 한 번만 */
+  function shipLine(c) {
+    var def = [];
+    try { def = JSON.parse(Db.cfg('shipLine', '[]')) || []; } catch (e) { def = []; }
+    if (!def.length) ['이정호', '이재명', '최정우'].forEach(function (n) { var u = Db.rows('Users').filter(function (x) { return x.name === n && x.status === 'active' && !isGuest(x); })[0]; if (u) def.push(u.email); });
+    var tm = Org.teamById(c.user.teamId), leaders = [];
+    if (tm && tm.leaderEmail) leaders.push(tm.leaderEmail);
+    Db.rows('Users').forEach(function (u) { if (u.status === 'active' && u.teamId === c.user.teamId && truthy_(u.isLeader) && leaders.indexOf(u.email) < 0) leaders.push(u.email); });
+    var seen = {}, steps = [];
+    function add(label, emails) { var list = []; emails.forEach(function (e) { if (e && !seen[e]) { seen[e] = 1; list.push(e); } }); if (list.length) steps.push({ label: label, mode: 'AND', approvers: list }); }
+    add('부서장', leaders.filter(function (e) { return e !== c.email; }).slice(0, 1));
+    def.forEach(function (e) { add('승인', [e]); });
+    return steps;
+  }
   /** 연관 문서: 이 문서가 참조한 문서 + 이 문서를 참조한 문서 (내가 볼 수 있는 것만) */
   function relatedDocs(d, c) {
     var out = [], seen = {};
@@ -1256,12 +1304,14 @@ var Engine = (function () {
     var prev = d.docId ? doc(d.docId) : null;
     if (prev && (prev.author !== c.email || prev.status !== 'draft')) throw err_('forbidden', '임시저장 문서만 수정할 수 있습니다');
     var people = activePeople(c);
+    var shp = f.formId === 'SHP';
+    if (shp) Ship.normalize(data); // 받는 사람 ↔ 품목 줄 맞추기
     var base = {
-      formId: f.formId, formName: f.name, kind: f.kind, title: String(d.title || '').trim().slice(0, 200), data: data,
+      formId: f.formId, formName: f.name, kind: f.kind, title: shp ? Ship.title(data) : String(d.title || '').trim().slice(0, 200), data: data,
       files: Out.checkFiles(d.files || [], c, prev),
       cc: (d.cc || []).filter(function (e) { return people[e]; }),
       refs: (d.refs || []).slice(0, 10).map(function (r) { return { docId: r.docId, docNo: r.docNo, title: r.title }; }),
-      line: cleanLine(d.line, c), amount: f.amountField ? num(data[f.amountField]) : '',
+      line: shp ? cleanLine(shipLine(c), c) : cleanLine(d.line, c), amount: f.amountField ? num(data[f.amountField]) : '',
       category: String(data.category || ''), updatedAt: nowIso_()
     };
     if (d.visibility !== undefined || !prev) base.visibility = Org.VIS[d.visibility] ? d.visibility : Org.defaultVisibility(prev ? prev.orgId : (isGuest(c.user) ? 'GUEST' : c.user.orgId), prev ? prev.teamId : c.user.teamId);
@@ -1289,6 +1339,7 @@ var Engine = (function () {
       if (fd.required && empty) errs.push(fd.label);
       if (!empty && (fd.type === 'money' || fd.type === 'number') && num(v) === '') errs.push(fd.label + '(숫자)');
     });
+    if (f.formId === 'SHP') (data.recipients || []).forEach(function (r, i) { if (!(r.items || []).length) errs.push('받는 사람 ' + (i + 1) + '의 제품'); });
     if (f.formId === 'SHP') (data.items || []).forEach(function (r, i) {
       if (!r || !Object.keys(r).some(function (k) { return String(r[k] || '').trim(); })) return;
       var miss = [];
@@ -1437,7 +1488,7 @@ var Engine = (function () {
     if (x.formId !== 'SHP' || x.source === 'sample' || x.source === 'legacy') throw err_('invalid', '출고요청서만 상신 후 내용을 고칠 수 있습니다 (예시 문서 제외)');
     if (x.author !== c.email && !has(c.user, 'admin')) throw err_('forbidden', '기안자나 최고관리자만 고칠 수 있습니다');
     if (x.status !== 'progress' && x.status !== 'done') throw err_('closed', '진행 중이거나 완료된 문서만 고칠 수 있습니다');
-    var data = d.data || {}, title = String(d.title == null ? x.title : d.title).trim().slice(0, 200);
+    var data = Ship.normalize(d.data || {}), title = Ship.title(data);
     validate(f, { title: title, data: data, files: x.files });
     var before = x.data || {}, changed = [];
     (f.fields || []).forEach(function (fd) { if (JSON.stringify(before[fd.key] == null ? '' : before[fd.key]) !== JSON.stringify(data[fd.key] == null ? '' : data[fd.key])) changed.push(fd.label); });
@@ -1902,6 +1953,7 @@ var Out = (function () {
 
   // ---------- 메일 ----------
   function mail(to, subject, html) {
+    if (String(Db.cfg('notifyMute', '')) === '1') return;
     try { MailApp.sendEmail({ to: to, subject: '[라이브 전자결재] ' + subject, htmlBody: html, name: '라이브 전자결재' }); }
     catch (e) { console.error('mail fail', to, e); }
   }
@@ -2238,6 +2290,17 @@ function upgrade_() {
     if (prow.length) Db.insertMany('Options', prow);
     Db.setCfg('formsVersion', 6, '서식 항목 버전 (자동)');
   }
+  // v0.7.7: 출고요청서 간소화 (제목·비용·첨부 삭제, 받는 사람별 제품 선택, 결재선 자동) — 한 번만
+  if (Number(Db.cfg('formsVersion', 0)) < 7) {
+    var shp7 = Db.one('Forms', 'formId', 'SHP'), sf7 = SEED_FORMS.filter(function (x) { return x.formId === 'SHP'; })[0];
+    if (shp7 && sf7) Db.update('Forms', shp7, { fields: sf7.fields, guide: sf7.guide, amountField: '' });
+    Db.setCfg('formsVersion', 7, '서식 항목 버전 (자동)');
+  }
+  if (!Db.cfg('shipLine', '')) {
+    var sl = [];
+    ['이정호', '이재명', '최정우'].forEach(function (n) { var u = Db.rows('Users').filter(function (x) { return x.name === n && x.status === 'active'; })[0]; if (u) sl.push(u.email); });
+    if (sl.length) Db.setCfg('shipLine', JSON.stringify(sl), '출고요청서 기본 결재선(이메일 목록, 부서장 다음에 순서대로)');
+  }
   if (typeof SHIP_SHEET_ !== 'undefined' && !Db.cfg('shipSheetId', '')) { // Roster.gs (Apps Script 전용)
     Db.setCfg('shipSheetId', SHIP_SHEET_.id, '출고요청서가 입력되는 발송리스트 시트 ID');
     Db.setCfg('shipSheetGid', SHIP_SHEET_.gid, '발송 리스트 탭 gid');
@@ -2337,15 +2400,13 @@ var EXP_TYPE_FIELD = { key: 'expType', label: '지출 유형 (업체 = 사업자
  * def = 새 문서의 기본값, showIf = 조건부 표시.
  */
 var SHP_FIELDS = [
-  { key: 'category', label: '출고 목적', type: 'select', options: ['영업 샘플', '공구 샘플', '올리브영·쿠팡 납품', '해외 발송', 'AS 교환', '인플루언서', '기타'], required: true },
-  { key: 'reason', label: '구분 상세 (예: 포도마미, 12/9~12/11)', type: 'text' },
-  { key: 'items', label: '출고 품목·받는 곳 (한 줄 = 발송리스트 한 줄)', type: 'table', required: true, columns: [{ key: 'name', label: '물품명', list: 'product' }, { key: 'qty', label: '수량' }, { key: 'rname', label: '받는 분' }, { key: 'phone', label: '연락처' }, { key: 'addr', label: '주소' }] },
-  { key: 'note', label: '배송 요청사항', type: 'text' },
+  { key: 'category', label: '출고 목적', type: 'select', options: ['공구 샘플', '영업 샘플', '올리브영·쿠팡 납품', '해외 발송', 'AS 교환', '인플루언서', '기타'], required: true },
+  { key: 'reason', label: '구분 상세 (생략 가능)', type: 'text', phBy: { '공구 샘플': '예: 공구 셀러·기간 (포도마미, 12/9~12/11)', '영업 샘플': '예: 영업 대상·내용 (○○몰 입점 제안용)', '올리브영·쿠팡 납품': '예: B2B 출고 내용 (올리브영 정기 발주, PO번호·수량)', '해외 발송': '예: 발송 대상·내용 (에어포스트 입고분)', 'AS 교환': '예: 증상·접수 내용 (전동칫솔 방전불량)', '인플루언서': '예: 인스타 계정·협업 내용' }, ph: '출고 목적에 맞게 적어 주세요 (생략해도 돼요)' },
+  { key: 'recipients', label: '받는 사람 · 연락처 · 주소 / 제품', type: 'recipients', required: true },
+  { key: 'note', label: '배송 요청사항 (생략 가능)', type: 'text' },
   { key: 'method', label: '발송 방법', type: 'select', options: ['택배', '화물·차량', '퀵', '직접 전달'], required: true, def: '택배' },
   { key: 'shipDate', label: '출고 희망일', type: 'date', required: true },
-  { key: 'cost', label: '비용 발생', type: 'select', options: ['없음', '있음'], required: true, def: '없음' },
-  { key: 'costAmount', label: '비용(원)', type: 'money', required: true, showIf: { field: 'cost', eq: '있음' } },
-  { key: 'body', label: '메모', type: 'textarea' }
+  { key: 'body', label: '메모 (생략 가능)', type: 'textarea' }
 ];
 // 발송리스트 시트 '입력 가이드'의 물품명 (드롭다운 선택지로 넣는다. 목록에 없는 이름도 입력할 수 있다)
 var SHIP_PRODUCTS = ["퓨어다이아 치아미백제","퓨어다이아 치아미백제(소프트)","퓨어다이아 치아미백제 기획 세트","퓨어다이아 미백겔 단품","퓨어다이아 미백겔 리필","미백 끝장 세트(올리브영)","퓨어다이아 미백치약","퓨어다이아 미백치약 2개입","퓨어다이아 미백치약(20g)","퓨어다이아 미백치약(20g 5개입)","숨결치약 80g","숨결치약 100g","퓨어브레스 치약","레페티오 펌핑치약","제로워터 고체치약","제로워터 고체치약(120정)","농축가글액","퓨어브레스 오라케어가글","농축가글 키링 10ml","치카퐁(30정)","전동칫솔_그레이","전동칫솔_민트","전동칫솔 추가칫솔모_브라이트모 4개입","전동칫솔 추가칫솔모_데일리모 4개입","전동칫솔 추가칫솔모_딥클린모 4개입","전동칫솔 추가칫솔모_어린이모 4개입","초극세모 칫솔","초극세모 칫솔_민트","초극세모 칫솔_화이트","V컷팅 교정칫솔","V컷팅 교정칫솔_민트","V컷팅 교정칫솔_화이트","어린이 에듀 칫솔_민트","어린이 에듀 칫솔_화이트","어린이 에듀 칫솔 6개입","치간칫솔","오라젯 본체","오라젯 노즐팁 5개입","오라젯 거치대","브리스퍼퓸","키링 스프레이 10ml","퓨어브레스365 구강유산균","퓨어테라피 괄사 혀클리너","혀클리너+버블치약 세트","스펀지 치실","셀프 투스바니쉬(10개입)","셀프 투스바니쉬(5개입)","무타공 칫솔꽂이_그레이","무타공 칫솔꽂이_화이트"];
@@ -2384,8 +2445,8 @@ var SEED_FORMS = [
     defaultLine: []
   },
   {
-    formId: 'SHP', name: '출고요청서', kind: '출고', active: 'Y', order: 3, financeCoop: '', attach: 'optional', amountField: 'costAmount',
-    guide: '같은 출고 건은 한 문서로 올려 주세요. 표 한 줄 = 발송리스트 시트 한 줄(물품 1개 + 받는 분 1명)입니다. 상신하면 시트에 "예정"으로 들어가고 최종 승인되면 "승인"으로 바뀝니다. 시트 내용을 고쳐야 하면 시트가 아니라 이 문서의 "내용 수정"으로 고쳐 주세요.',
+    formId: 'SHP', name: '출고요청서', kind: '출고', active: 'Y', order: 3, financeCoop: '', attach: 'optional', amountField: '',
+    guide: '출고 목적을 고르고, 받는 사람(이름·연락처·주소)을 한 줄로 적은 뒤 그 사람에게 보낼 제품을 고르세요. 사람을 추가하면 새 받는 곳, 같은 사람에게 제품을 더 보내려면 "제품 추가"를 누르세요. 결재선은 부서장 → 이정호 → 이재명 → 최정우로 자동 지정돼요. 상신하면 발송리스트 시트에 "예정"으로 들어가고 최종 승인되면 "승인"으로 바뀝니다. 내용을 고칠 땐 시트가 아니라 이 문서의 "내용 수정"을 쓰세요.',
     fields: SHP_FIELDS,
     defaultLine: []
   }

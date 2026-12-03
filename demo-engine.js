@@ -1217,8 +1217,23 @@ var Engine = (function () {
         shipResync: d.source !== 'sample' && d.formId === 'SHP' && has(c.user, 'admin') && !!d.docNo && d.status !== 'draft' && d.status !== 'withdrawn',
         share: d.status !== 'draft' && (isAuthor || has(c.user, 'admin') || has(c.user, 'ceo'))
       },
+      related: relatedDocs(d, c),
       share: { visibility: d.visibility || Org.defaultVisibility(d.orgId, d.teamId), visLabel: Org.VIS[d.visibility || Org.defaultVisibility(d.orgId, d.teamId)], with: (d.shareWith || []).map(Org.shareLabel), org: Org.orgName(d.orgId), team: Org.teamName(d.teamId) }
     };
+  }
+
+  /** 연관 문서: 이 문서가 참조한 문서 + 이 문서를 참조한 문서 (내가 볼 수 있는 것만) */
+  function relatedDocs(d, c) {
+    var out = [], seen = {};
+    function add(x, dir) {
+      if (!x || x.status === 'deleted' || x.status === 'draft' || seen[x.docId] || x.docId === d.docId) return;
+      if (!canView(x, steps(x.docId), c)) return;
+      seen[x.docId] = 1;
+      out.push({ docId: x.docId, docNo: x.docNo, title: x.title, formName: x.formName, status: x.status, dir: dir });
+    }
+    (d.refs || []).forEach(function (r) { add(Db.one('Docs', 'docId', r.docId), '이 문서가 참조한 문서'); });
+    Db.rows('Docs').forEach(function (x) { if ((x.refs || []).some(function (r) { return r.docId === d.docId; })) add(x, '이 문서를 참조한 문서'); });
+    return out.slice(0, 12);
   }
 
   // ---------- 작성 / 임시저장 ----------

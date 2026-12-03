@@ -74,7 +74,8 @@ input:focus, select:focus, textarea:focus { border-color: var(--pri); box-shadow
 
 /* 기본 틀 */
 .shell { display: grid; grid-template-columns: var(--side) minmax(0, 1fr); height: 100vh; }
-@media (min-width: 1280px) { body.doc-open .shell { grid-template-columns: var(--side) minmax(0, 1fr) var(--panel); } }
+/* PC: 문서를 열면 목록과 문서가 반반 (플로우처럼). 연관 문서를 열면 문서 2개가 반반 */
+@media (min-width: 1100px) { body.doc-open .shell { grid-template-columns: var(--side) minmax(0, 1fr) minmax(0, 1fr); } body.doc2-open .main { display: none; } }
 .top, .tabbar { display: none; }
 .side { background: #fff; border-right: 1px solid var(--line); padding: 16px 12px; display: flex; flex-direction: column; gap: 4px; overflow: auto; }
 .brand { display: flex; align-items: center; gap: 8px; font-weight: 800; padding: 4px 8px 14px; }
@@ -307,8 +308,9 @@ dialog::backdrop { background: rgba(16, 24, 40, .45); }
 .tl li span { color: var(--sub); }
 @media (max-width: 760px) { .rq-sum { grid-template-columns: repeat(2, 1fr); } }
 
-/* 태블릿: 문서 보기는 오른쪽 오버레이 */
-@media (max-width: 1279px) {
+/* 태블릿·모바일: 문서 보기는 오른쪽 오버레이 */
+@media (max-width: 1099px) {
+  .panel2 { display: none !important; }
   .panel { position: fixed; inset: 0 0 0 auto; width: min(560px, 100%); z-index: 30; box-shadow: -12px 0 40px rgba(16, 24, 40, .18); display: none; }
   .panel.open { display: flex; }
 }
@@ -519,3 +521,18 @@ body.wait, body.wait * { cursor: wait !important; }
 
 .mrow .m2 { grid-template-columns: 1fr 1fr; } .mrow .m2b select { width: 100%; } .mrow .s-title { width: 100%; } .mrow .m3 { grid-template-columns: 1fr 1fr; }
 .mrow .m1 b { max-width: 96px; } .mrow .ldr { font-size: 11px; background: transparent; color: #d99a00; padding: 0; }
+
+.panel2 { background: #fff; border-left: 1px solid var(--line); display: none; flex-direction: column; min-height: 0; }
+body.doc2-open .panel2 { display: flex; }
+.panel2 .ph { background: #f7f9ff; }
+.rel { display: grid; gap: 6px; }
+.rel a { display: flex; align-items: center; justify-content: space-between; gap: 10px; border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; color: var(--text); background: #fff; }
+.rel a:hover { border-color: var(--pri); background: var(--pri-w); }
+.rel a b, .rel a small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .rel a > div { min-width: 0; }
+/* 사이드바 대시보드 버튼: 규칙·매뉴얼 / 개선 요청과 같은 크기의 색 카드 */
+.dashbtn { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: #e8f1ff; border: 1px solid #b7d0fb; color: #12409a; font-weight: 700; }
+.dashbtn small { display: block; font-weight: 500; color: #4c78c8; font-size: 11px; }
+.dashbtn em { margin-left: auto; font-style: normal; font-size: 11px; background: #2f5bea; color: #fff; border-radius: 999px; padding: 1px 8px; } .dashbtn em:empty { display: none; }
+.dashbtn.on { box-shadow: 0 0 0 2px #7aa5f0 inset; }
+.dashbtn .ico { width: 20px; height: 20px; }
+.rulebtn, .reqbtn { margin-top: 8px; }

@@ -236,7 +236,7 @@
         <aside class="side" id="side">
           <div class="brand"><span class="logo sm">LIVE</span>${esc(b.config.appName)}${DEMO ? '<span class="demo">체험</span>' : ''}${b.guest ? '<span class="demo">게스트</span>' : ''}</div>
           <button class="btn pri wide" data-a="new">${icon('plus')} 문서 작성</button>
-          <nav class="mainnav"><a href="#/dashboard" data-v="dashboard">${icon('home')}대시보드</a></nav>
+          <a class="dashbtn" href="#/dashboard" data-v="dashboard">${icon('home')}<span>대시보드<small>내 결재 · 전체 현황 한눈에</small></span><em id="db-todo"></em></a>
           <a class="rulebtn" href="#/rules" data-v="rules">${icon('book')}<span>규칙·매뉴얼<small>지결 작성 기준, 바뀐 규칙</small></span>${(() => { const n = G().list.filter(g => isNew(g.updatedAt)).length; return n ? `<em>NEW ${n}</em>` : ''; })()}</a>
           <a class="reqbtn" href="#/requests" data-v="requests">${icon('msg')}<span>개선 요청<small>불편·수정 요청을 올려 주세요</small></span>${(b.requests && b.requests.open) ? `<em>${b.requests.open}</em>` : ''}</a>
           <nav id="boxes" style="margin-top:6px"></nav>
@@ -249,6 +249,7 @@
         </aside>
         <main class="main" id="main"></main>
         <section class="panel" id="panel"><div class="placeholder">${icon('file')}<p>문서를 선택하세요</p></div></section>
+        <section class="panel2" id="panel2"></section>
       </div>
       <section class="sheet" id="sheet"></section>
       <nav class="tabbar">
@@ -265,6 +266,7 @@
     const c = S.boot.counts || {};
     $('#boxes').innerHTML = BOXES.map(([k, n]) => `<a href="#/box/${k}" data-box="${k}">${n}${k === 'todo' && c.todo ? `<em>${c.todo}</em>` : ''}${k === 'draft' && c.draft ? `<em class="g">${c.draft}</em>` : ''}</a>`).join('');
     const tb = $('#tb-todo'); if (tb) tb.textContent = c.todo || '';
+    const dt = $('#db-todo'); if (dt) dt.textContent = c.todo || '';
     markNav();
   }
   function markNav() {
@@ -355,6 +357,7 @@
     S.doc = g; renderDoc(); markRow();
   }
   function closePanel() {
+    closeDoc2();
     S.doc = null; S.req = null;
     const p = $('#panel'); if (!p) return;
     p.classList.remove('open'); document.body.classList.remove('doc-open');
@@ -369,7 +372,7 @@
       const cols = fd.columns || [];
       return `<table class="mini"><tr>${cols.map(c => `<th>${esc(c.label)}</th>`).join('')}</tr>${v.map(r => `<tr>${cols.map(c => `<td>${esc(r[c.key])}</td>`).join('')}</tr>`).join('')}</table>`;
     }
-    if (fd.type === 'docref') return v.map(r => `<a href="#/doc/${esc(r.docId)}">${esc(r.docNo)} ${esc(r.title)}</a>`).join('<br>');
+    if (fd.type === 'docref') return v.map(r => `<a href="#/doc/${esc(r.docId)}" data-a="open-rel" data-id="${esc(r.docId)}">${esc(r.docNo)} ${esc(r.title)}</a>`).join('<br>');
     return esc(v);
   }
   function groupSteps(steps) {
@@ -377,13 +380,13 @@
     steps.forEach(s => { if (!m.has(s.seq)) m.set(s.seq, []); m.get(s.seq).push(s); });
     return Array.from(m.values());
   }
-  function renderDoc() {
-    const g = S.doc, d = g.doc, c = g.can, f = g.form;
+  function docHtml(g, ro) {
+    const d = g.doc, c = ro ? {} : g.can, f = g.form;
     const line = groupSteps(g.steps).map(rows => `<div class="stp${rows.some(r => r.status === 'pending') ? ' now' : ''}">
         <div class="sl">${esc(rows[0].label)}${rows[0].locked === 'Y' ? icon('lock') : ''}${rows.length > 1 ? `<span>· ${rows[0].mode === 'OR' ? '1명' : '전원'}</span>` : ''}</div>
         ${rows.map(r => `<div class="sp s-${r.status}"><b>${esc(r.approverName)}</b><small>${r.status === 'pending' ? '결재 안 함 · ' + (dleft(r.pendingAt) > 0 ? dleft(r.pendingAt) + '일째' : '오늘부터') : (SS[r.status] || r.status)}${r.actedAt ? ' · ' + day(r.actedAt) : ''}</small>${r.comment ? `<q>${esc(r.comment)}</q>` : ''}</div>`).join('')}</div>`).join('');
     const fields = (f.fields || []).filter(fd => visible(fd, d.data || {})).map(fd => `<div class="fv"><dt>${esc(fd.label)}</dt><dd>${fieldView(fd, (d.data || {})[fd.key])}</dd></div>`).join('');
-    const files = (d.files || []).map(x => x.kind === 'link' ? `<div class="file">${icon('clip')}<span>${esc(x.name)} <small>(드라이브 링크)</small></span><a class="btn sm" href="${esc(x.url)}" target="_blank" rel="noopener">열기</a></div>` : `<div class="file">${icon('clip')}<span>${esc(x.name)}</span><button class="btn sm" data-a="dl" data-f="${esc(x.fileId)}">받기</button></div>`).join('');
+    const files = (d.files || []).map(x => x.kind === 'link' ? `<div class="file">${icon('clip')}<span>${esc(x.name)} <small>(드라이브 링크)</small></span><a class="btn sm" href="${esc(x.url)}" target="_blank" rel="noopener">열기</a></div>` : `<div class="file">${icon('clip')}<span>${esc(x.name)}</span><button class="btn sm" data-a="dl" data-f="${esc(x.fileId)}" data-doc="${esc(d.docId)}">받기</button></div>`).join('');
     const acts = [];
     if (c.edit) acts.push(`<button class="btn bad" data-a="remove">삭제</button>`, `<button class="btn pri" data-a="edit">이어서 작성</button>`);
     if (c.withdraw) acts.push(`<button class="btn" data-a="withdraw">회수</button>`);
@@ -394,8 +397,8 @@
     if (c.reject) acts.push(`<button class="btn bad" data-a="reject">반려</button>`);
     if (c.decide) acts.push(`<button class="btn" data-a="decide">전결</button>`);
     if (c.approve) acts.push(`<button class="btn pri" data-a="approve">${icon('check')} 승인</button>`);
-    $('#panel').innerHTML = `
-      <div class="ph"><button class="ic" data-a="close-doc" aria-label="닫기">${icon('x')}</button><span class="chip k-${esc(d.kind)}">${esc(d.formName)}</span>
+    return `
+      <div class="ph"><button class="ic" data-a="${ro ? 'close-doc2' : 'close-doc'}" aria-label="닫기">${icon('x')}</button><span class="chip k-${esc(d.kind)}">${esc(d.formName)}</span>
         <span class="badge b-${d.status}">${ST[d.status] || d.status}</span><span class="grow"></span><small>${esc(d.docNo)}</small></div>
       <div class="pb">
         <h2>${esc(d.title || '(제목 없음)')}</h2>
@@ -403,16 +406,28 @@
         ${g.share ? `<div class="shr"><span class="chip">${icon('shield')} ${esc(g.share.org || '')} · ${esc(g.share.visLabel)}</span>${g.share.with.map(w => `<span class="chip">${esc(w.kind)}: ${esc(w.name)}</span>`).join('')}${c.share ? '<button class="btn sm" data-a="share-edit">공유 설정</button>' : ''}</div>` : ''}
         ${line ? `<div class="line">${line}</div>` : ''}
         <dl class="fields">${fields}</dl>
+        ${(g.related || []).length ? `<h4>연관 문서 ${g.related.length}</h4><div class="rel">${g.related.map(x => `<a href="#/doc/${esc(x.docId)}" data-a="open-rel" data-id="${esc(x.docId)}"><div><b>${esc(x.title || '(제목 없음)')}</b><small>${esc(x.dir)} · ${esc(x.formName)} · ${esc(x.docNo)}</small></div><span class="badge b-${x.status}">${ST[x.status] || x.status}</span></a>`).join('')}</div>${ro ? '' : '<p class="sub" style="font-size:12px;margin:6px 0 0">누르면 오른쪽에 나란히 열려요 (PC)</p>'}` : ''}
         ${d.source === 'sample' ? '<p class="hint">작성 참고용 예시 문서입니다. 마이라이브 실제 문서를 정리했고 개인정보(연락처·주소·계좌 등)는 가렸어요. 위 "이 예시로 새 문서 작성"을 누르면 내용이 복사된 새 문서가 열려요.</p>' : ''}
         ${d.formId === 'SHP' && d.docNo && d.source !== 'sample' ? '<p class="hint">발송리스트 시트에 이 문서번호로 입력됩니다 (상신 = 예정, 최종 승인 = 승인). 내용을 고칠 때는 위 "내용 수정"을 쓰세요.</p>' : ''}
         ${files ? `<h4>첨부 ${d.files.length}</h4><div class="files">${files}</div>` : ''}
-        ${d.pdfFileId ? `<h4>보관 문서</h4><div class="file">${icon('file')}<span>${esc(d.docNo)}.pdf</span><button class="btn sm" data-a="dl" data-f="${esc(d.pdfFileId)}">받기</button></div>` : ''}
+        ${d.pdfFileId ? `<h4>보관 문서</h4><div class="file">${icon('file')}<span>${esc(d.docNo)}.pdf</span><button class="btn sm" data-a="dl" data-f="${esc(d.pdfFileId)}" data-doc="${esc(d.docId)}">받기</button></div>` : ''}
         ${d.status !== 'draft' ? `<h4>댓글 ${g.comments.length}</h4>${g.comments.map(x => `<div class="cmt"><b>${esc(x.authorName)}</b><small>${day(x.at)} ${String(x.at).slice(11, 16)}</small><div>${esc(x.text)}</div></div>`).join('')}
           ${c.comment ? `<div class="cmt-in"><textarea id="cmt" rows="1" placeholder="댓글 입력"></textarea><button class="btn sm" data-a="comment">등록</button></div>` : ''}` : ''}
         ${g.history.length ? `<details><summary>처리 이력 ${g.history.length}</summary><ul>${g.history.map(h => `<li>${day(h.at)} ${String(h.at).slice(11, 16)} · ${esc(h.actor === 'system' ? '시스템' : person(h.actor).name)} · ${esc(h.action)} ${esc(h.detail)}</li>`).join('')}</ul></details>` : ''}
       </div>
-      <div class="pa">${acts.join('')}</div>`;
+      ${ro ? '' : `<div class="pa">${acts.join('')}</div>`}`;
   }
+  function renderDoc() { $('#panel').innerHTML = docHtml(S.doc, false); }
+  /** 연관 문서를 오른쪽에 나란히 (PC). 목록은 잠시 접히고 문서 2개가 반반 */
+  async function openDoc2(id) {
+    document.body.classList.add('doc2-open');
+    $('#panel2').innerHTML = '<div class="placeholder"><div class="spin"></div></div>';
+    const g = await run(() => api('get', { docId: id }));
+    if (!g) return closeDoc2();
+    S.doc2 = g; renderDoc2();
+  }
+  function renderDoc2() { $('#panel2').innerHTML = docHtml(S.doc2, true); }
+  function closeDoc2() { S.doc2 = null; document.body.classList.remove('doc2-open'); const p = $('#panel2'); if (p) p.innerHTML = ''; }
   async function afterAct(g, msg) {
     if (!g) return;
     S.doc = g; renderDoc(); toast(msg);
@@ -1048,6 +1063,8 @@
     menu: () => document.body.classList.toggle('drawer'),
     scrim: () => { if (document.body.classList.contains('drawer')) closeDrawer(); },
     'focus-q': () => { const q = $('#q'); if (q) q.focus(); },
+    'open-rel': (b) => { if (window.innerWidth >= 1100) openDoc2(b.dataset.id); else location.hash = '#/doc/' + b.dataset.id; },
+    'close-doc2': () => closeDoc2(),
     'close-doc': () => { closePanel(); if (/^#\/doc\//.test(location.hash)) history.replaceState(null, '', '#/box/' + S.box); },
     'close-sheet': async () => {
       const filled = v => Array.isArray(v) ? v.some(r => r && typeof r === 'object' ? Object.values(r).some(filled) : String(r || '').trim()) : String(v == null ? '' : v).trim() !== '';
@@ -1091,7 +1108,7 @@
     edit: () => { const d = S.doc.doc; newCmp(d.formId, { docId: d.docId, formId: d.formId, title: d.title, data: clone(d.data || {}), files: clone(d.files || []), cc: clone(d.cc || []), line: clone(d.line || []), visibility: d.visibility || '', shareWith: clone(d.shareWith || []) }); },
     copy: () => { const d = S.doc.doc; newCmp(d.formId, { docId: '', formId: d.formId, title: d.title, data: clone(d.data || {}), files: clone(d.files || []), cc: clone(d.cc || []), line: clone(d.line || []), visibility: d.visibility || '', shareWith: clone(d.shareWith || []) }); },
     dl: async b => {
-      const r = await run(() => api('file', { docId: S.doc.doc.docId, fileId: b.dataset.f }), b);
+      const r = await run(() => api('file', { docId: b.dataset.doc || S.doc.doc.docId, fileId: b.dataset.f }), b);
       if (!r) return;
       const bin = atob(r.base64), u = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
@@ -1341,7 +1358,7 @@
     updateBulk();
   });
   window.addEventListener('hashchange', route);
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && S.doc && !$('#dlg').open) ACT['close-doc'](); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && S.doc && !$('#dlg').open) { if (S.doc2) closeDoc2(); else ACT['close-doc'](); } });
 
   // ---------- 시작 ----------
   (async function init() {

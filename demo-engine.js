@@ -1246,7 +1246,7 @@ var Engine = (function () {
       history: Db.find('History', 'docId', id).map(Db.strip),
       comments: Db.find('Comments', 'docId', id).map(Db.strip),
       can: {
-        approve: myTurn, reject: myTurn, decide: myTurn && has(c.user, 'decide'),
+        approve: myTurn, reject: myTurn, decide: myTurn && (has(c.user, 'decide') || d.formId === 'SHP'),
         withdraw: isAuthor && d.status === 'progress' && !started,
         edit: isAuthor && d.status === 'draft', remove: isAuthor && d.status === 'draft',
         addApprover: d.status === 'progress' && (isAuthor || has(c.user, 'admin')),
@@ -1273,6 +1273,12 @@ var Engine = (function () {
     add('부서장', leaders.filter(function (e) { return e !== c.email; }).slice(0, 1));
     def.forEach(function (e) { add('승인', [e]); });
     return steps;
+  }
+  /** 출고요청서는 순서 없이 한 단계: 줄에 걸린 누구든 먼저 승인·반려·전결할 수 있고, 전결이 없으면 전원 승인해야 완료 */
+  function shipLineOne(c) {
+    var ap = [];
+    shipLine(c).forEach(function (s) { s.approvers.forEach(function (e) { if (ap.indexOf(e) < 0) ap.push(e); }); });
+    return ap.length ? [{ label: '결재', mode: 'AND', approvers: ap }] : [];
   }
   /** 연관 문서: 이 문서가 참조한 문서 + 이 문서를 참조한 문서 (내가 볼 수 있는 것만) */
   function relatedDocs(d, c) {
@@ -1311,7 +1317,7 @@ var Engine = (function () {
       files: Out.checkFiles(d.files || [], c, prev),
       cc: (d.cc || []).filter(function (e) { return people[e]; }),
       refs: (d.refs || []).slice(0, 10).map(function (r) { return { docId: r.docId, docNo: r.docNo, title: r.title }; }),
-      line: shp ? cleanLine(shipLine(c), c) : cleanLine(d.line, c), amount: f.amountField ? num(data[f.amountField]) : '',
+      line: shp ? cleanLine(shipLineOne(c), c) : cleanLine(d.line, c), amount: f.amountField ? num(data[f.amountField]) : '',
       category: String(data.category || ''), updatedAt: nowIso_()
     };
     if (d.visibility !== undefined || !prev) base.visibility = Org.VIS[d.visibility] ? d.visibility : Org.defaultVisibility(prev ? prev.orgId : (isGuest(c.user) ? 'GUEST' : c.user.orgId), prev ? prev.teamId : c.user.teamId);
@@ -1461,7 +1467,7 @@ var Engine = (function () {
       return getDoc(x.docId, c);
     }
     if (d.op === 'decide') {
-      if (!has(c.user, 'decide')) throw err_('forbidden', '전결 권한이 없습니다');
+      if (!has(c.user, 'decide') && x.formId !== 'SHP') throw err_('forbidden', '전결 권한이 없습니다'); // 출고요청서는 결재선에 있는 누구나 전결 가능
       mine.forEach(function (r) { Db.update('Steps', r, { status: 'approved', actedAt: t, comment: ('[전결] ' + cm).trim() }); });
       // 남은 일반 단계는 생략, 재무 협조(잠금)는 그대로 진행
       st.forEach(function (r) { if (OPEN[r.status] && !truthy_(r.locked)) Db.update('Steps', r, { status: 'skipped' }); });
@@ -1470,7 +1476,7 @@ var Engine = (function () {
       mine.forEach(function (r) { Db.update('Steps', r, { status: 'approved', actedAt: t, comment: cm }); });
       log(x.docId, c.email, '승인', cm);
     }
-    var rows = st.filter(function (r) { return r.seq === cur; });
+    var rows = steps(x.docId).filter(function (r) { return r.seq === cur; });
     if (stepDone(rows)) { closeStep(rows); advance(x); } else Db.update('Docs', x, { updatedAt: t });
     return getDoc(x.docId, c);
   }
@@ -2291,10 +2297,10 @@ function upgrade_() {
     Db.setCfg('formsVersion', 6, '서식 항목 버전 (자동)');
   }
   // v0.7.7: 출고요청서 간소화 (제목·비용·첨부 삭제, 받는 사람별 제품 선택, 결재선 자동) — 한 번만
-  if (Number(Db.cfg('formsVersion', 0)) < 7) {
+  if (Number(Db.cfg('formsVersion', 0)) < 8) {
     var shp7 = Db.one('Forms', 'formId', 'SHP'), sf7 = SEED_FORMS.filter(function (x) { return x.formId === 'SHP'; })[0];
     if (shp7 && sf7) Db.update('Forms', shp7, { fields: sf7.fields, guide: sf7.guide, amountField: '' });
-    Db.setCfg('formsVersion', 7, '서식 항목 버전 (자동)');
+    Db.setCfg('formsVersion', 8, '서식 항목 버전 (자동)');
   }
   if (!Db.cfg('shipLine', '')) {
     var sl = [];
@@ -2446,7 +2452,7 @@ var SEED_FORMS = [
   },
   {
     formId: 'SHP', name: '출고요청서', kind: '출고', active: 'Y', order: 3, financeCoop: '', attach: 'optional', amountField: '',
-    guide: '출고 목적을 고르고, 받는 사람(이름·연락처·주소)을 한 줄로 적은 뒤 그 사람에게 보낼 제품을 고르세요. 사람을 추가하면 새 받는 곳, 같은 사람에게 제품을 더 보내려면 "제품 추가"를 누르세요. 결재선은 부서장 → 이정호 → 이재명 → 최정우로 자동 지정돼요. 상신하면 발송리스트 시트에 "예정"으로 들어가고 최종 승인되면 "승인"으로 바뀝니다. 내용을 고칠 땐 시트가 아니라 이 문서의 "내용 수정"을 쓰세요.',
+    guide: '출고 목적을 고르고, 받는 사람(이름·연락처·주소)을 한 줄로 적은 뒤 그 사람에게 보낼 제품을 고르세요. 사람을 추가하면 새 받는 곳, 같은 사람에게 제품을 더 보내려면 "제품 추가"를 누르세요. 결재선(담당 부서장·이정호·이재명·최정우)은 자동 지정되고, 순서 없이 누구든 먼저 결재·전결할 수 있어요. 상신하면 발송리스트 시트에 "예정"으로 들어가고 최종 승인되면 "승인"으로 바뀝니다. 내용을 고칠 땐 시트가 아니라 이 문서의 "내용 수정"을 쓰세요.',
     fields: SHP_FIELDS,
     defaultLine: []
   }

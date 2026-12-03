@@ -7,6 +7,7 @@
   const CFG = window.APP_CONFIG || {};
   const DEMO = !CFG.API_URL || new URLSearchParams(location.search).has('demo');
   const app = document.getElementById('app');
+  const TKEY = DEMO ? 'la_demo_t' : 'la_t'; // 게스트(체험)와 실제 로그인을 섞지 않음
 
   // ---------- 공통 도구 ----------
   const $ = (s, el) => (el || document).querySelector(s);
@@ -27,7 +28,7 @@
   };
   const icon = (n, cls) => `<svg class="ico ${cls || ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${P[n]}"/></svg>`;
 
-  const S = { token: sessionStorage.getItem('la_t') || '', boot: null, box: 'todo', list: [], total: 0, sel: new Set(), q: '', formId: '', doc: null, cmp: null, view: '', refCands: null };
+  const S = { token: sessionStorage.getItem(TKEY) || '', boot: null, box: 'todo', list: [], total: 0, sel: new Set(), q: '', formId: '', doc: null, cmp: null, view: '', refCands: null };
   const isMe = r => S.boot && S.boot.me.roles.includes(r);
   const person = e => (S.boot.people.find(p => p.email === e) || { name: e, team: '' });
 
@@ -57,7 +58,7 @@
     if (btn) btn.disabled = true;
     try { return await fn(); } catch (e) { toast(e.message, true); return null; } finally { if (btn) btn.disabled = false; }
   }
-  function setToken(t) { S.token = t; if (t) sessionStorage.setItem('la_t', t); else sessionStorage.removeItem('la_t'); }
+  function setToken(t) { S.token = t; if (t) sessionStorage.setItem(TKEY, t); else sessionStorage.removeItem(TKEY); }
 
   // ---------- 로그인, 가입 ----------
   function loadScript(src) { return new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = no; document.head.appendChild(s); }); }

@@ -1188,7 +1188,7 @@
   document.addEventListener('click', e => {
     if (e.target.closest('dialog')) return; // 대화상자는 자체 처리
     const a = e.target.closest('[data-a]');
-    if (a) { e.preventDefault(); const fn = ACT[a.dataset.a]; if (fn) fn(a, e); return; }
+    if (a) { if (a.tagName !== 'INPUT') e.preventDefault(); const fn = ACT[a.dataset.a]; if (fn) fn(a, e); return; }
     if (e.target.closest('[data-stop]')) return;
     const rr = e.target.closest('[data-req]');
     if (rr) { location.hash = '#/req/' + rr.dataset.req; return; }

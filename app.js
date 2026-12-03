@@ -74,7 +74,7 @@
   const ACT_MSG = { upload: '파일을 올리는 중입니다', file: '파일을 받는 중입니다', submit: '상신하는 중입니다', save: '임시저장하는 중입니다', act: '결재 처리 중입니다', bulkApprove: '일괄 승인 중입니다',
     withdraw: '회수하는 중입니다', remove: '삭제하는 중입니다', comment: '댓글을 올리는 중입니다', addApprover: '결재자를 추가하는 중입니다', shareSet: '공개 범위를 바꾸는 중입니다',
     docEdit: '문서를 고치고 발송리스트에 반영하는 중입니다', shipResync: '발송리스트에 다시 쓰는 중입니다', shipCheck: '발송리스트 연결을 확인하는 중입니다',
-    drivesSync: '공유 드라이브를 만들고 권한을 맞추는 중입니다. 1~3분 걸릴 수 있어요', adminBulk: '승인 처리 중입니다 (공유 드라이브 권한 포함)', adminUpdateUser: '저장하는 중입니다 (공유 드라이브 권한 포함)',
+    drivesSync: '공유 드라이브를 만들고 권한을 맞추는 중입니다. 1~3분 걸릴 수 있어요', adminBulk: '승인 처리 중입니다 (공유 드라이브 권한 포함)', adminUpdateUser: '저장하는 중입니다 (공유 드라이브 권한 포함)', adminUpdateUsers: '인원 정보를 저장하는 중입니다 (공유 드라이브 권한 포함)',
     teamSave: '부서를 저장하는 중입니다 (공유 드라이브 포함)', orgSave: '저장하는 중입니다', attachFolderSave: '폴더를 지정하는 중입니다', notifyTest: '테스트 알림을 보내는 중입니다', prefsSave: '저장하는 중입니다', lineSave: '결재선을 저장하는 중입니다', guideSave: '규칙을 저장하는 중입니다' };
   const READ_MSG = { dashboard: '대시보드를 불러오는 중…', list: '문서 목록을 불러오는 중…', get: '문서를 불러오는 중…', orgChart: '조직도를 불러오는 중…', adminUsers: '인원 목록을 불러오는 중…', boot: '불러오는 중…', me: '로그인 확인 중…' };
   let busyN = 0, busyW = 0, busyT = null, busyAct = '', busySince = 0;
@@ -899,7 +899,7 @@
     const ch = await run(() => api('orgChart'));
     if (!ch) return;
     S.org.chart = ch;
-    if (adm && tab === 'people') { const u = await run(() => api('adminUsers')); if (!u) return; S.org.users = u; }
+    if (adm && tab === 'people') { const u = await run(() => api('adminUsers')); if (!u) return; S.org.users = u; S.org.edits = {}; S.org.sel = new Set(); }
     S.org.ns = null;
     if (adm && tab === 'notify') S.org.ns = await run(() => api('notifyStatus'));
     if (adm && tab === 'settings') S.org.ds = await run(() => api('drivesStatus'));
@@ -917,37 +917,66 @@
         <div class="oc-grid">${o.teams.map(t => `<div class="oc-t"><b>${esc(t.name)}<small>${t.members.filter(m => m.status === 'active').length}명</small></b>
           ${t.members.length ? t.members.map(m => `<div class="oc-m ${m.status === 'pending' ? 'pend' : ''}"><span>${esc(m.name)}${m.isLeader ? ' <i>부서장</i>' : ''}</span><small>${esc(m.title || '')}${m.status === 'pending' ? ' · 승인 대기' : ''}</small></div>`).join('') : '<small>구성원 없음</small>'}</div>`).join('')}</div></section>`).join('')}`;
   }
+  // 권한은 자주 쓰는 조합을 드롭다운 하나로 고른다 (여러 개를 따로 체크하지 않음)
+  const roleKey = r => (Array.isArray(r) ? r : String(r || '').split(',')).map(x => String(x).trim()).filter(Boolean).sort().join(',');
+  const ROLE_PRESETS = [['', '일반 사용자'], ['admin', '최고관리자'], ['admin,decide', '최고관리자 + 전결'], ['ceo', '대표'], ['ceo,decide', '대표 + 전결'], ['finance', '재무'], ['finance,decide', '재무 + 전결'], ['decide', '전결 권한자'], ['viewAll', '전체 열람'], ['editor', '규칙 편집']].map(p => [roleKey(p[0]), p[1]]);
+  const roleLabel = k => k ? k.split(',').map(x => (ROLE_DEFS.find(d => d[0] === x) || [x, x])[1]).join(' + ') : '일반 사용자';
+  const origOf = u => ({ teamId: u.teamId || '', title: u.title || '', roles: roleKey(u.roles), leader: !!u.isLeader, status: u.status });
+  const curOf = u => Object.assign(origOf(u), S.org.edits[u.email] || {});
+  const sameV = (a, b) => ['teamId', 'title', 'roles', 'leader', 'status'].every(k => a[k] === b[k]);
+  const STATUS_OPTS = [['pending', '승인 대기'], ['active', '사용'], ['left', '퇴사']];
   function peopleRows() {
     const fl = S.org.f, q = fl.q.trim();
     const rank = { pending: 0, active: 1, left: 2 };
     return S.org.users.filter(u => (!q || (u.name + u.email + u.title).includes(q)) && (!fl.org || u.orgId === fl.org) && (!fl.team || u.teamId === fl.team) && (!fl.st || u.status === fl.st))
       .sort((a, b) => (rank[a.status] - rank[b.status]) || String(a.orgId + a.teamId).localeCompare(b.orgId + b.teamId) || a.name.localeCompare(b.name));
   }
+  const titleOpts = (t, none) => [['', none || '직급'], ...TITLES.map(x => [x, x]), ...(TITLES.includes(t) || !t ? [] : [[t, t]])].map(([v, l]) => `<option value="${esc(v)}" ${v === t ? 'selected' : ''}>${esc(l)}</option>`).join('');
+  const roleOpts = (k, none) => (none ? `<option value="__keep">${none}</option>` : '') + [...ROLE_PRESETS, ...(ROLE_PRESETS.some(p => p[0] === k) || none ? [] : [[k, roleLabel(k) + ' (현재)']])].map(([v, l]) => `<option value="${esc(v)}" ${!none && v === k ? 'selected' : ''}>${esc(l)}</option>`).join('');
   function drawPeople() {
     const fl = S.org.f, pend = S.org.users.filter(u => u.status === 'pending').length;
-    $('#orgbody').innerHTML = `<p class="hint">처음 로그인한 사람, 플로우에서 가져온 사람은 <b>승인 대기</b>로 들어옵니다. 최고관리자가 승인해야 로그인할 수 있어요. 부서·직급·권한은 줄 안에서 바로 고치고 저장하면 됩니다.</p>
+    $('#orgbody').innerHTML = `<p class="hint">부서·직급·권한·상태를 줄에서 드롭다운으로 고르면 <b>파란색</b>으로 표시되고, 맨 아래 <b>전체 저장</b> 한 번으로 모두 저장됩니다. 여러 명은 체크한 뒤 "선택에 일괄 적용"으로 한꺼번에 바꿀 수 있어요. 처음 로그인한 사람은 상태가 <b>승인 대기</b>이고, 상태를 "사용"으로 바꿔 저장하면 승인됩니다.</p>
       <div class="tools"><div class="q">${icon('search')}<input id="pf-q" type="search" placeholder="이름, 이메일 검색" value="${esc(fl.q)}"></div>
         <select id="pf-o"><option value="">모든 사업장</option>${S.boot.orgs.map(o => `<option value="${o.orgId}" ${fl.org === o.orgId ? 'selected' : ''}>${esc(o.name)}</option>`).join('')}</select>
         <select id="pf-t"><option value="">모든 부서</option>${S.boot.teams.filter(t => !fl.org || t.orgId === fl.org).map(t => `<option value="${t.teamId}" ${fl.team === t.teamId ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>
-        <select id="pf-s"><option value="">모든 상태</option>${[['pending', '승인 대기'], ['active', '사용'], ['left', '퇴사']].map(([v, l]) => `<option value="${v}" ${fl.st === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
-      <div class="tb">${pend ? `<button class="btn pri sm" data-a="u-approve-all">대기 ${pend}명 전체 승인</button><button class="btn sm" data-a="u-approve-sel" id="selBtn" disabled>선택 승인</button>` : ''}<span class="grow"></span><button class="btn sm" data-a="u-add">+ 인원 추가</button></div>
-      <div class="ulist" id="ulist"></div>`;
+        <select id="pf-s"><option value="">모든 상태</option>${STATUS_OPTS.map(([v, l]) => `<option value="${v}" ${fl.st === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div class="bulkbar"><b><span id="selN">0</span>명 선택</b><button class="btn sm" data-a="u-sel-all">보이는 사람 전체 선택/해제</button>
+        <select id="bk-team"><option value="__keep">부서: 변경 안 함</option>${teamOpts('')}</select>
+        <select id="bk-title">${'<option value="__keep">직급: 변경 안 함</option>' + TITLES.map(x => `<option>${x}</option>`).join('')}</select>
+        <select id="bk-roles">${roleOpts('', '권한: 변경 안 함')}</select>
+        <select id="bk-leader"><option value="__keep">부서장: 변경 안 함</option><option value="1">부서장으로</option><option value="0">부서장 해제</option></select>
+        <select id="bk-status"><option value="__keep">상태: 변경 안 함</option>${STATUS_OPTS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>
+        <button class="btn sm pri" data-a="u-apply">선택에 일괄 적용</button><span class="grow"></span>${pend ? `<button class="btn sm" data-a="u-approve-all">대기 ${pend}명 전체 승인</button>` : ''}<button class="btn sm" data-a="u-add">+ 인원 추가</button></div>
+      <div class="ulist" id="ulist"></div><div id="savebar"></div>`;
     $('#pf-q').oninput = () => { fl.q = $('#pf-q').value; drawPeopleList(); };
     $('#pf-o').onchange = e => { fl.org = e.target.value; fl.team = ''; drawPeople(); };
     $('#pf-t').onchange = e => { fl.team = e.target.value; drawPeopleList(); };
     $('#pf-s').onchange = e => { fl.st = e.target.value; drawPeopleList(); };
     drawPeopleList();
   }
+  function drawSaveBar() {
+    const n = Object.keys(S.org.edits).length, bar = $('#savebar'); if (!bar) return;
+    const appr = Object.keys(S.org.edits).filter(e => { const u = S.org.users.find(x => x.email === e); return u && u.status === 'pending' && S.org.edits[e].status === 'active'; }).length;
+    bar.innerHTML = n ? `<div class="savebar"><span><b>${n}명</b> 변경됨${appr ? ` · 승인 ${appr}명 포함` : ''}</span><span class="grow"></span><button class="btn sm" data-a="u-undo">모두 되돌리기</button><button class="btn pri" data-a="u-save-all">전체 저장 (${n}명)</button></div>` : '';
+    $('#selN').textContent = S.org.sel.size;
+  }
   function drawPeopleList() {
     const list = peopleRows();
-    $('#ulist').innerHTML = list.map(u => `<div class="urow2 ${esc(u.status)}" data-u="${esc(u.email)}">
-        <div class="u1">${u.status === 'pending' ? `<label class="ck"><input type="checkbox" data-usel="${esc(u.email)}"></label>` : ''}<div><b>${esc(u.name)}${u.status === 'pending' ? ' <span class="badge b-pending">승인 대기</span>' : ''}</b><small>${esc(u.email)}</small></div></div>
-        <select data-f="team">${teamOpts(u.teamId)}</select>
-        <select data-f="title">${['', ...TITLES, ...(TITLES.includes(u.title) || !u.title ? [] : [u.title])].map(t => `<option value="${esc(t)}" ${t === (u.title || '') ? 'selected' : ''}>${esc(t || '직급')}</option>`).join('')}</select>
-        <div class="roles">${ROLE_DEFS.map(([r, l, h]) => `<label title="${esc(h)}"><input type="checkbox" data-r="${r}" ${(u.roles || []).includes(r) ? 'checked' : ''}>${l}</label>`).join('')}<label title="부서 구성원 목록 맨 위"><input type="checkbox" data-f="leader" ${u.isLeader ? 'checked' : ''}>부서장</label></div>
-        <select data-f="status">${[['pending', '승인 대기'], ['active', '사용'], ['left', '퇴사']].map(([v, l]) => `<option value="${v}" ${u.status === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
-        <div class="ub">${u.status === 'pending' ? '<button class="btn sm pri" data-a="u-approve">승인</button>' : ''}<button class="btn sm" data-a="u-save2">저장</button></div></div>`).join('') || '<div class="empty">조건에 맞는 사람이 없습니다</div>';
-    $$('[data-usel]').forEach(c => c.onchange = () => { const b = $('#selBtn'), n = $$('[data-usel]:checked').length; if (b) { b.disabled = !n; b.textContent = n ? `선택 승인 (${n})` : '선택 승인'; } });
+    $('#ulist').innerHTML = list.map(u => { const v = curOf(u), dirty = !sameV(v, origOf(u)); return `<div class="urow2 ${esc(u.status)}${dirty ? ' dirty' : ''}" data-u="${esc(u.email)}">
+        <div class="u1"><label class="ck"><input type="checkbox" data-usel="${esc(u.email)}" ${S.org.sel.has(u.email) ? 'checked' : ''}></label><div><b>${esc(u.name)}${u.status === 'pending' ? ' <span class="badge b-pending">승인 대기</span>' : ''}</b><small>${esc(u.email)}</small></div></div>
+        <select data-f="teamId">${teamOpts(v.teamId)}</select>
+        <select data-f="title">${titleOpts(v.title)}</select>
+        <select data-f="roles">${roleOpts(v.roles)}</select>
+        <select data-f="leader"><option value="0" ${v.leader ? '' : 'selected'}>구성원</option><option value="1" ${v.leader ? 'selected' : ''}>부서장</option></select>
+        <select data-f="status">${STATUS_OPTS.map(([k, l]) => `<option value="${k}" ${v.status === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`; }).join('') || '<div class="empty">조건에 맞는 사람이 없습니다</div>';
+    $$('[data-usel]').forEach(c => c.onchange = () => { if (c.checked) S.org.sel.add(c.dataset.usel); else S.org.sel.delete(c.dataset.usel); drawSaveBar(); });
+    $$('.urow2 select').forEach(el => el.onchange = () => {
+      const row = el.closest('[data-u]'), u = S.org.users.find(x => x.email === row.dataset.u);
+      const v = { teamId: $('[data-f=teamId]', row).value, title: $('[data-f=title]', row).value, roles: $('[data-f=roles]', row).value, leader: $('[data-f=leader]', row).value === '1', status: $('[data-f=status]', row).value };
+      if (sameV(v, origOf(u))) delete S.org.edits[u.email]; else S.org.edits[u.email] = v;
+      row.classList.toggle('dirty', !!S.org.edits[u.email]); drawSaveBar();
+    });
+    drawSaveBar();
   }
   function drawOrgSettings() {
     const ch = S.org.chart;
@@ -1195,11 +1224,42 @@
       location.hash = '#/doc/' + g.doc.docId;
       loadList();
     },
-    'u-save2': async b => {
-      const row = b.closest('[data-u]'), tm = S.boot.teams.find(t => t.teamId === $('[data-f=team]', row).value);
-      const patch = { teamId: tm ? tm.teamId : '', title: $('[data-f=title]', row).value, status: $('[data-f=status]', row).value, isLeader: $('[data-f=leader]', row).checked, roles: $$('[data-r]:checked', row).map(x => x.dataset.r).join(',') };
-      const r = await run(() => api('adminUpdateUser', { email: row.dataset.u, patch }), b);
-      if (r) { toast('저장했습니다'); await orgBoot(); renderOrg('people'); }
+    'u-sel-all': () => {
+      const rows = peopleRows(), all = rows.every(u => S.org.sel.has(u.email));
+      rows.forEach(u => { if (all) S.org.sel.delete(u.email); else S.org.sel.add(u.email); });
+      drawPeopleList();
+    },
+    'u-apply': () => {
+      const picks = { teamId: $('#bk-team').value, title: $('#bk-title').value, roles: $('#bk-roles').value, leader: $('#bk-leader').value, status: $('#bk-status').value };
+      if (!S.org.sel.size) return toast('먼저 바꿀 사람을 체크해 주세요', true);
+      if (Object.values(picks).every(x => x === '__keep')) return toast('바꿀 항목을 하나 이상 골라 주세요', true);
+      S.org.sel.forEach(email => {
+        const u = S.org.users.find(x => x.email === email); if (!u) return;
+        const v = curOf(u);
+        if (picks.teamId !== '__keep') v.teamId = picks.teamId;
+        if (picks.title !== '__keep') v.title = picks.title;
+        if (picks.roles !== '__keep') v.roles = picks.roles;
+        if (picks.leader !== '__keep') v.leader = picks.leader === '1';
+        if (picks.status !== '__keep') v.status = picks.status;
+        if (sameV(v, origOf(u))) delete S.org.edits[email]; else S.org.edits[email] = v;
+      });
+      toast(S.org.sel.size + '명에게 적용했어요. 아래 "전체 저장"을 눌러야 저장돼요');
+      drawPeopleList();
+    },
+    'u-undo': () => { S.org.edits = {}; drawPeopleList(); },
+    'u-save-all': async b => {
+      const ed = S.org.edits, emails = Object.keys(ed); if (!emails.length) return;
+      const appr = emails.filter(e => { const u = S.org.users.find(x => x.email === e); return u && u.status === 'pending' && ed[e].status === 'active'; }).length;
+      const left = emails.filter(e => ed[e].status === 'left').length;
+      const v = await ask(emails.length + '명의 변경을 저장할까요?', { input: false, ok: '전체 저장', text: (appr ? '승인 ' + appr + '명: 각자에게 승인 메일이 가고 바로 로그인할 수 있어요. ' : '') + (left ? '퇴사 ' + left + '명: 로그인과 공유 드라이브 권한이 막혀요. ' : '') + '부서나 권한이 바뀌면 공유 드라이브 권한도 함께 맞춰져요.' });
+      if (v === null) return;
+      const items = emails.map(e => ({ email: e, patch: { teamId: ed[e].teamId, title: ed[e].title, roles: ed[e].roles, isLeader: ed[e].leader, status: ed[e].status } }));
+      const r = await run(() => api('adminUpdateUsers', { items }), b);
+      if (!r) return;
+      S.org.edits = {}; S.org.sel = new Set();
+      await orgBoot(); await renderOrg('people');
+      if (r.errors.length) await ask('일부는 저장하지 못했어요', { input: false, ok: '확인', text: r.errors.join('\n') });
+      else toast(r.saved + '명을 저장했습니다');
     },
     'u-approve': async b => { const e = b.closest('[data-u]').dataset.u; if (await run(() => api('adminBulk', { emails: [e], op: 'approve' }), b)) { toast('승인했습니다. 메일로 알려 드렸어요'); await orgBoot(); renderOrg('people'); } },
     'u-approve-sel': async b => { const emails = $$('[data-usel]:checked').map(x => x.dataset.usel); if (!emails.length) return; const r = await run(() => api('adminBulk', { emails, op: 'approve' }), b); if (r) { toast(r.done + '명을 승인했습니다'); await orgBoot(); renderOrg('people'); } },

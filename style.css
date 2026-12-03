@@ -447,3 +447,13 @@ body.wait, body.wait * { cursor: wait !important; }
 .spin { width: 34px; height: 34px; border: 0; border-radius: 0; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%232f5bea' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 2h12M6 22h12M7 2v4.5a5 5 0 0 0 2 4L12 12l-3 1.5a5 5 0 0 0-2 4V22M17 2v4.5a5 5 0 0 1-2 4L12 12l3 1.5a5 5 0 0 1 2 4V22'/%3E%3C/svg%3E") center / contain no-repeat; animation: hgturn 1.6s ease-in-out infinite; }
 
 .chip.smp { background: #fff4d6; color: #8a5a00; font-size: 11px; padding: 1px 7px; }
+
+/* ===== 인원 관리: 드롭다운 + 전체 저장 ===== */
+.urow2 { grid-template-columns: minmax(200px, 1.3fr) minmax(150px, 1fr) 100px minmax(150px, 1fr) 100px 110px; }
+.urow2.dirty { border-color: var(--pri); background: var(--pri-w); }
+.bulkbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: var(--gray-w); border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; }
+.bulkbar select { width: auto; min-width: 120px; max-width: 170px; }
+#savebar { position: sticky; bottom: 14px; z-index: 6; margin-top: 12px; }
+.savebar { display: flex; gap: 10px; align-items: center; background: #161a23; color: #fff; border-radius: 14px; padding: 10px 14px; box-shadow: 0 8px 24px rgba(16,24,40,.3); }
+.savebar .btn:not(.pri) { background: transparent; color: #fff; border-color: rgba(255,255,255,.35); }
+@media (max-width: 1100px) { .urow2 { grid-template-columns: 1fr 1fr; } }

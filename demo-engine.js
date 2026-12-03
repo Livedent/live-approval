@@ -23,7 +23,7 @@ var PUBLIC_ACTIONS = { me: 1, teams: 1, register: 1 };
 // 데이터를 바꾸는 동작은 잠금(LockService) 안에서 실행
 var WRITE_ACTIONS = {
   register: 1, save: 1, submit: 1, act: 1, bulkApprove: 1, withdraw: 1, addApprover: 1,
-  comment: 1, remove: 1, lineSave: 1, lineDelete: 1, adminUpdateUser: 1, adminBulk: 1, teamSave: 1, orgSave: 1, attachFolderSave: 1, docEdit: 1, sampleLoad: 1, sampleClear: 1, drivesSync: 1, shipCheck: 1, shipResync: 1, shareSet: 1, prefsSave: 1, guideSave: 1, reqSave: 1, reqAct: 1
+  comment: 1, remove: 1, lineSave: 1, lineDelete: 1, adminUpdateUser: 1, adminBulk: 1, teamSave: 1, orgSave: 1, attachFolderSave: 1, docEdit: 1, adminUpdateUsers: 1, sampleLoad: 1, sampleClear: 1, drivesSync: 1, shipCheck: 1, shipResync: 1, shareSet: 1, prefsSave: 1, guideSave: 1, reqSave: 1, reqAct: 1
 };
 
 var ROUTES = {
@@ -53,6 +53,7 @@ var ROUTES = {
   orgSave: function (d, c) { return Org.orgSave(d, c); },
   attachFolderSave: function (d, c) { return Org.attachFolderSave(d, c); },
   docEdit: function (d, c) { return Engine.docEdit(d, c); },
+  adminUpdateUsers: function (d, c) { return Org.saveUsers(d, c); },
   sampleLoad: function (d, c) { return Engine.sampleLoad(d, c); },
   sampleClear: function (d, c) { return Engine.sampleClear(d, c); },
   drivesSync: function (d, c) { var r = Drives.syncAll(c); r.chart = Org.chart(c); return r; },
@@ -408,6 +409,31 @@ var Org = (function () {
     var o = Db.strip(u); o.roles = roles(u); o.created = created;
     return o;
   }
+  /** 인원 여러 명 한 번에 저장 (인원 관리 '전체 저장'). 한 명이 잘못돼도 나머지는 저장하고 오류만 모아서 돌려준다 */
+  function saveUsers(d, c) {
+    needAdmin(c);
+    var items = asArr(d.items).slice(0, 150), saved = 0, errors = [], teams = {}, priv = false, KEYS = ['admin', 'ceo', 'finance', 'viewAll'];
+    holdSync = true; // 드라이브 권한은 마지막에 한 번만 맞춘다
+    try {
+      items.forEach(function (it) {
+        var email = String(it.email || '').toLowerCase(), u = Db.one('Users', 'email', email);
+        if (!u) { errors.push(email + ': 사용자를 찾을 수 없습니다'); return; }
+        var name = u.name, oldTeam = u.teamId, oldRoles = u.roles;
+        try {
+          saveUser({ email: email, patch: it.patch || {} }, c);
+          var nu = Db.one('Users', 'email', email);
+          saved++; teams[oldTeam] = 1; teams[nu.teamId] = 1;
+          KEYS.forEach(function (k) { if (has({ roles: oldRoles }, k) !== has(nu, k)) priv = true; });
+          if (nu.status !== 'active') priv = priv || false;
+        } catch (e) { errors.push(name + ': ' + e.message); }
+      });
+    } finally { holdSync = false; }
+    try {
+      if (priv) { if (Drives.ready() && Db.cfg('drivesSyncedAt', '')) Drives.syncAll(null); }
+      else Object.keys(teams).forEach(function (id) { if (id) Drives.syncTeamById(id); });
+    } catch (e) { console.error('drive sync', e); }
+    return { saved: saved, errors: errors.slice(0, 20) };
+  }
   /** 승인 대기자 여러 명 한 번에 승인/거절 */
   function bulk(d, c) {
     needAdmin(c);
@@ -511,7 +537,7 @@ var Org = (function () {
 
   return {
     VIS: VIS, roles: roles, has: has, isGuest: isGuest, orgById: orgById, teamById: teamById, orgName: orgName, teamName: teamName, prefixOf: prefixOf,
-    defaultVisibility: defaultVisibility, canView: canView, attachFolderSave: attachFolderSave, cleanShare: cleanShare, shareLabel: shareLabel, chart: chart, publicTeams: publicTeams,
+    defaultVisibility: defaultVisibility, canView: canView, attachFolderSave: attachFolderSave, saveUsers: saveUsers, cleanShare: cleanShare, shareLabel: shareLabel, chart: chart, publicTeams: publicTeams,
     users: users, saveUser: saveUser, bulk: bulk, register: register, prefsSave: prefsSave, teamSave: teamSave, orgSave: orgSave, orgList: orgList, teamList: teamList
   };
 })();

@@ -893,24 +893,26 @@
   }
 
   // ---------- 조직·인원 ----------
-  const ORG_TABS = [['chart', '조직도'], ['people', '인원 관리', 1], ['settings', '부서·공유 설정', 1], ['notify', '알림']];
+  // 관리자의 '조직도'는 곧 인원 편집 화면 (드롭다운으로 고르고 전체 저장). 일반 사용자는 보기만.
+  const ORG_TABS = [['chart', '조직도'], ['settings', '부서·공유 설정', 1], ['notify', '알림']];
   async function renderOrg(tab) {
     const adm = isMe('admin');
+    if (tab === 'people') tab = 'chart';
     tab = ORG_TABS.some(t => t[0] === tab && (!t[2] || adm)) ? tab : 'chart';
     S.view = 'org'; S.org.tab = tab; markNav(); closePanel();
     $('#main').innerHTML = '<div class="empty"><div class="spin" style="margin:auto"></div></div>';
     const ch = await run(() => api('orgChart'));
     if (!ch) return;
     S.org.chart = ch;
-    if (adm && tab === 'people') { const u = await run(() => api('adminUsers')); if (!u) return; S.org.users = u; S.org.edits = {}; S.org.sel = new Set(); }
+    if (adm && tab === 'chart') { const u = await run(() => api('adminUsers')); if (!u) return; S.org.users = u; S.org.edits = {}; S.org.sel = new Set(); }
     S.org.ns = null;
     if (adm && tab === 'notify') S.org.ns = await run(() => api('notifyStatus'));
     if (adm && tab === 'settings') S.org.ds = await run(() => api('drivesStatus'));
     const pend = ch.pending || 0;
     $('#main').innerHTML = `<div class="tb"><h2>조직·인원<small>${adm && pend ? ' 승인 대기 ' + pend + '명' : ''}</small></h2></div>
-      <div class="tabs">${ORG_TABS.filter(t => !t[2] || adm).map(t => `<a href="#/org/${t[0]}" class="${t[0] === tab ? 'on' : ''}">${t[1]}${t[0] === 'people' && pend ? `<em>${pend}</em>` : ''}</a>`).join('')}</div>
+      <div class="tabs">${ORG_TABS.filter(t => !t[2] || adm).map(t => `<a href="#/org/${t[0]}" class="${t[0] === tab ? 'on' : ''}">${t[1]}${t[0] === 'chart' && adm && pend ? `<em>${pend}</em>` : ''}</a>`).join('')}</div>
       <div id="orgbody"></div>`;
-    ({ chart: drawOrgChart, people: drawPeople, settings: drawOrgSettings, notify: drawNotify })[tab]();
+    (adm && tab === 'chart' ? drawPeople : ({ chart: drawOrgChart, settings: drawOrgSettings, notify: drawNotify })[tab])();
   }
   function drawOrgChart() {
     const ch = S.org.chart, adm = isMe('admin');
@@ -938,7 +940,7 @@
   const roleOpts = (k, none) => (none ? `<option value="__keep">${none}</option>` : '') + [...ROLE_PRESETS, ...(ROLE_PRESETS.some(p => p[0] === k) || none ? [] : [[k, roleLabel(k) + ' (현재)']])].map(([v, l]) => `<option value="${esc(v)}" ${!none && v === k ? 'selected' : ''}>${esc(l)}</option>`).join('');
   function drawPeople() {
     const fl = S.org.f, pend = S.org.users.filter(u => u.status === 'pending').length;
-    $('#orgbody').innerHTML = `<p class="hint">부서·직급·권한·상태를 줄에서 드롭다운으로 고르면 <b>파란색</b>으로 표시되고, 맨 아래 <b>전체 저장</b> 한 번으로 모두 저장됩니다. 여러 명은 체크한 뒤 "선택에 일괄 적용"으로 한꺼번에 바꿀 수 있어요. 처음 로그인한 사람은 상태가 <b>승인 대기</b>이고, 상태를 "사용"으로 바꿔 저장하면 승인됩니다.</p>
+    $('#orgbody').innerHTML = `<p class="hint">조직도에서 바로 고칠 수 있어요. 부서·직급·권한·상태를 줄에서 드롭다운으로 고르면 <b>파란색</b>으로 표시되고, 맨 아래 <b>전체 저장</b> 한 번으로 모두 저장됩니다. 여러 명은 체크한 뒤 "선택에 일괄 적용"으로 한꺼번에 바꿀 수 있어요. 처음 로그인한 사람은 상태가 <b>승인 대기</b>이고, 상태를 "사용"으로 바꿔 저장하면 승인됩니다.</p>
       <div class="tools"><div class="q">${icon('search')}<input id="pf-q" type="search" placeholder="이름, 이메일 검색" value="${esc(fl.q)}"></div>
         <select id="pf-o"><option value="">모든 사업장</option>${S.boot.orgs.map(o => `<option value="${o.orgId}" ${fl.org === o.orgId ? 'selected' : ''}>${esc(o.name)}</option>`).join('')}</select>
         <select id="pf-t"><option value="">모든 부서</option>${S.boot.teams.filter(t => !fl.org || t.orgId === fl.org).map(t => `<option value="${t.teamId}" ${fl.team === t.teamId ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>
@@ -965,13 +967,18 @@
   }
   function drawPeopleList() {
     const list = peopleRows();
-    $('#ulist').innerHTML = list.map(u => { const v = curOf(u), dirty = !sameV(v, origOf(u)); return `<div class="urow2 ${esc(u.status)}${dirty ? ' dirty' : ''}" data-u="${esc(u.email)}">
+    const rowH = u => { const v = curOf(u), dirty = !sameV(v, origOf(u)); return `<div class="urow2 ${esc(u.status)}${dirty ? ' dirty' : ''}" data-u="${esc(u.email)}">
         <div class="u1"><label class="ck"><input type="checkbox" data-usel="${esc(u.email)}" ${S.org.sel.has(u.email) ? 'checked' : ''}></label><div><b>${esc(u.name)}${u.status === 'pending' ? ' <span class="badge b-pending">승인 대기</span>' : ''}</b><small>${esc(u.email)}</small></div></div>
         <select data-f="teamId">${teamOpts(v.teamId)}</select>
         <select data-f="title">${titleOpts(v.title)}</select>
         <select data-f="roles">${roleOpts(v.roles)}</select>
         <select data-f="leader"><option value="0" ${v.leader ? '' : 'selected'}>구성원</option><option value="1" ${v.leader ? 'selected' : ''}>부서장</option></select>
-        <select data-f="status">${STATUS_OPTS.map(([k, l]) => `<option value="${k}" ${v.status === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`; }).join('') || '<div class="empty">조건에 맞는 사람이 없습니다</div>';
+        <select data-f="status">${STATUS_OPTS.map(([k, l]) => `<option value="${k}" ${v.status === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`; };
+    const byTeam = {}; list.forEach(u => { (byTeam[u.teamId || '_'] = byTeam[u.teamId || '_'] || []).push(u); });
+    const orgNm = id => (S.boot.orgs.find(o => o.orgId === id) || {}).name || '';
+    let html = S.boot.teams.filter(t => byTeam[t.teamId]).map(t => `<div class="ghd"><b>${esc(orgNm(t.orgId))} · ${esc(t.name)}</b><small>${byTeam[t.teamId].length}명</small></div>${byTeam[t.teamId].map(rowH).join('')}`).join('');
+    if (byTeam._) html += `<div class="ghd"><b>부서 미지정</b><small>${byTeam._.length}명</small></div>${byTeam._.map(rowH).join('')}`;
+    $('#ulist').innerHTML = html || '<div class="empty">조건에 맞는 사람이 없습니다</div>';
     $$('[data-usel]').forEach(c => c.onchange = () => { if (c.checked) S.org.sel.add(c.dataset.usel); else S.org.sel.delete(c.dataset.usel); drawSaveBar(); });
     $$('.urow2 select').forEach(el => el.onchange = () => {
       const row = el.closest('[data-u]'), u = S.org.users.find(x => x.email === row.dataset.u);

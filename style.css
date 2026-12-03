@@ -465,3 +465,5 @@ body.wait, body.wait * { cursor: wait !important; }
 .dh-days.ok { background: var(--ok-w); color: var(--ok); }
 .dh-card h4 { display: flex; align-items: center; } .dh-card h4 a { margin-left: auto; font-size: 12px; }
 @media (max-width: 760px) { .dh-mini { grid-template-columns: repeat(2, 1fr); } }
+
+.ghd { display: flex; align-items: baseline; gap: 8px; margin: 16px 2px 6px; } .ghd:first-child { margin-top: 4px; } .ghd b { font-size: 15px; } .ghd small { color: var(--sub); }

@@ -294,6 +294,7 @@
   // ---------- 화면 이동 ----------
   function route() {
     if (!S.boot) return;
+    if (document.body.classList.contains('sheet-open')) hideSheet();
     const h = location.hash.replace(/^#\/?/, '').split('/');
     closeDrawer();
     if (h[0] === 'doc' && h[1]) { if (S.view !== 'list') loadList(); return openDoc(h[1]); }
@@ -519,8 +520,27 @@
   }
 
   // ---------- 작성 ----------
-  function openSheet(html) { const s = $('#sheet'); s.innerHTML = html; s.classList.add('open'); document.body.classList.add('sheet-open'); }
-  function closeSheet() { $('#sheet').classList.remove('open', 'editing', 'shpform'); document.body.classList.remove('sheet-open'); S.cmp = null; }
+  // 작성창(시트)을 열면 브라우저 기록에 한 칸을 넣어, '뒤로 가기'가 페이지 이동 대신 작성창 닫기가 되게 한다
+  function openSheet(html) {
+    const s = $('#sheet'); s.innerHTML = html; s.classList.add('open'); document.body.classList.add('sheet-open');
+    if (!(history.state && history.state.sheet)) history.pushState({ sheet: 1 }, '', location.href);
+  }
+  /** 작성창에 손댄 내용이 있나 (처음 기본값 그대로면 false) */
+  function cmpDirty() { const c = S.cmp; if (!c || c.docId) return false; return !!(c.title.trim() || c.files.length || (JSON.stringify(c.data) + '|' + JSON.stringify(c.line || [])) !== c._init); }
+  function hideSheet() { $('#sheet').classList.remove('open', 'editing', 'shpform', 'wideform'); document.body.classList.remove('sheet-open'); S.cmp = null; }
+  // byUser = X·바탕 클릭으로 직접 닫음 → 넣어 둔 기록 한 칸을 되돌림. 저장·상신 뒤 닫을 때는 기록만 정리(그 뒤 화면 이동과 충돌하지 않게)
+  function closeSheet(byUser) { const had = history.state && history.state.sheet; hideSheet(); if (!had) return; if (byUser) history.back(); else history.replaceState(null, '', location.href); }
+  window.addEventListener('popstate', async () => {
+    if (!document.body.classList.contains('sheet-open') || (history.state && history.state.sheet)) return;
+    const d = $('#dlg'); if (d && d.open) d.close();
+    if (cmpDirty()) {
+      history.pushState({ sheet: 1 }, '', location.href); // 일단 작성창 유지
+      const ok = await ask('작성 중인 내용을 닫을까요?', { input: false, ok: '닫기', text: '임시저장하지 않은 내용은 사라집니다.' });
+      if (ok === null) return;
+      return closeSheet(true);
+    }
+    hideSheet();
+  });
   function formPicker() {
     openSheet(`<div class="ph"><button class="ic" data-a="close-sheet">${icon('x')}</button><b>어떤 문서를 쓸까요?</b></div>
       <div class="pb"><div class="forms">${S.boot.forms.map(f => `<button class="fcard" data-a="pick-form" data-f="${f.formId}"><span class="chip k-${esc(f.kind)}">${esc(f.kind)}</span><b>${esc(f.name)}</b><small>${esc(f.guide || '')}</small></button>`).join('')}</div></div>`);
@@ -542,6 +562,7 @@
     const defs = {}; (f.fields || []).forEach(fd => { if (fd.def != null) defs[fd.key] = fd.def; if (fd.template) defs[fd.key] = fd.template; });
     S.cmp = from || { docId: '', formId, title: '', data: defs, files: [], cc: [], visibility: '', shareWith: [], line: (formId === 'EXP' && S.boot.expFixed) ? [] : clone(((S.boot.defaultLines || {})[formId] || []).length ? S.boot.defaultLines[formId] : saved ? saved.steps : (f.defaultLine || [])) };
     S.cmp.other = {};
+    S.cmp._init = JSON.stringify(S.cmp.data) + '|' + JSON.stringify(S.cmp.line || []);
     if (formId === 'SHP' && S.cmp.data) { const rr = shpRecips(S.cmp.data); if (rr.length) S.cmp.data.recipients = clone(rr); }
     if (!from && saved) S.cmp.cc = clone(saved.cc || []);
     renderCompose();
@@ -1290,18 +1311,17 @@
     reload: () => start(),
     logout: () => { if (!DEMO && window.google && google.accounts) google.accounts.id.disableAutoSelect(); setToken(''); clearSnap(); S.boot = null; S.dash = null; location.hash = ''; renderLogin(); },
     menu: () => document.body.classList.toggle('drawer'),
-    scrim: () => { if (document.body.classList.contains('drawer')) closeDrawer(); },
+    scrim: () => { if (document.body.classList.contains('drawer')) closeDrawer(); else if (document.body.classList.contains('sheet-open')) closeSheet(true); },
     'focus-q': () => { const q = $('#q'); if (q) q.focus(); },
     'open-rel': (b) => { if (window.innerWidth >= 1100) openDoc2(b.dataset.id); else location.hash = '#/doc/' + b.dataset.id; },
     'close-doc2': () => closeDoc2(),
     'close-doc': () => { closePanel(); if (/^#\/doc\//.test(location.hash)) history.replaceState(null, '', '#/box/' + S.box); },
     'close-sheet': async () => {
-      const filled = v => Array.isArray(v) ? v.some(r => r && typeof r === 'object' ? Object.values(r).some(filled) : String(r || '').trim()) : String(v == null ? '' : v).trim() !== '';
-      if (S.cmp && !S.cmp.docId && (S.cmp.title.trim() || Object.values(S.cmp.data).some(filled) || S.cmp.files.length)) {
+      if (cmpDirty()) {
         const ok = await ask('작성 중인 내용을 닫을까요?', { input: false, ok: '닫기', text: '임시저장하지 않은 내용은 사라집니다.' });
         if (ok === null) return;
       }
-      closeSheet();
+      closeSheet(true);
     },
     new: () => { closeDrawer(); formPicker(); },
     'pick-form': b => newCmp(b.dataset.f),
@@ -1483,7 +1503,7 @@
       const d = { guideId: b.dataset.g, formId: 'EXP', title: v('title').trim(), expType: v('expType'), summary: v('summary'), body: v('body'), checklist: v('checklist').split('\n').map(s => s.trim()).filter(Boolean), titleFormat: v('titleFormat'), evidence: v('evidence'), template: v('template'), note: v('note').trim(), reqId: v('reqId') };
       if (!d.note) return toast('무엇이 바뀌었는지 한 줄 적어 주세요', true);
       const r = await run(() => api('guideSave', d), b);
-      if (r) { S.boot.guides = r; if (d.reqId) { S.rq.loaded = false; api('requests').then(x => { S.boot.requests = x.summary; refreshReqBadge(); }).catch(() => {}); } $('#sheet').classList.remove('open'); document.body.classList.remove('sheet-open'); toast('저장했어요. 모두의 작성 화면에 바로 반영돼요'); renderRules(r.list.find(x => x.title === d.title) ? r.list.find(x => x.title === d.title).guideId : ''); }
+      if (r) { S.boot.guides = r; if (d.reqId) { S.rq.loaded = false; api('requests').then(x => { S.boot.requests = x.summary; refreshReqBadge(); }).catch(() => {}); } closeSheet(); toast('저장했어요. 모두의 작성 화면에 바로 반영돼요'); renderRules(r.list.find(x => x.title === d.title) ? r.list.find(x => x.title === d.title).guideId : ''); }
     },
     'g-template': () => {
       const c = S.cmp, g = guideFor(c.formId, c.data.expType); if (!g) return;

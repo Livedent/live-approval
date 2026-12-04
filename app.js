@@ -1161,7 +1161,7 @@
     const ch = S.org.chart, allTeams = S.boot.teams || [];
     const orgName = id => (S.boot.orgs.find(z => z.orgId === id) || {}).name || '';
     $('#orgbody').innerHTML = `<div class="os-intro"><b>부서마다 두 가지만 정하면 돼요.</b> ① 부서장(결재선에 자동으로 들어가는 사람) ② 그 부서가 올린 문서를 누가 볼 수 있는지.
-        <span>대표 · 최고관리자는 설정과 상관없이 모든 문서를 봐요. <b>재무팀</b>은 라오 · 라이브 모든 사업장 문서를 보되 <b>출고요청서만 빠져요</b>. 바꾼 칸은 파랗게 표시되고, 맨 아래 <b>전체 저장</b>을 눌러야 저장돼요.</span></div>
+        <span><b>최정우 대표 · 최고관리자(이재명 등)</b>는 모든 문서, <b>재무팀 · 인사팀</b>은 라오 · 라이브 모든 사업장 문서를 봐요(출고요청서만 빠져요). 결재선 · 참조에 들어간 사람은 설정과 상관없이 그 문서를 봐요. 바꾼 칸은 파랗게 표시되고, 맨 아래 <b>전체 저장</b>을 눌러야 저장돼요.</span></div>
       ${ch.orgs.map(o => `<section class="oc os-org" data-org="${esc(o.orgId)}">
         <div class="os-head"><h3>${esc(o.name)} <small>${esc(o.fullName)}</small></h3>
           <label class="os-def">이 사업장 문서는 기본으로

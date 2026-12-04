@@ -354,7 +354,7 @@ var Db = (function () {
  *
  * 문서 열람 규칙 (canView)
  *  1) 기안자 본인, 임시저장은 기안자만
- *  2) 최고관리자·대표·전체열람 권한자는 모든 문서. 재무(finance)는 모든 사업장 문서를 보되 출고요청서(Config financeHideForms)는 결재선·참조일 때만
+ *  2) 최고관리자·대표·전체열람 권한자는 모든 문서. 재무(finance)·재무팀·인사팀(Config viewAllTeams)은 모든 사업장 문서를 보되 출고요청서(Config financeHideForms)는 결재선·참조일 때만. 예시 문서는 모두
  *  3) 결재선에 있거나 참조자인 사람
  *  4) 문서의 '추가 공유' 대상(사람 u: / 부서 t: / 사업장 o:)
  *  5) 공개 범위: org = 같은 사업장 전체, team = 같은 부서(+ 부서 설정에서 공유한 다른 부서), private = 위 1~4만
@@ -387,6 +387,15 @@ var Org = (function () {
   }
 
   /** 문서를 볼 수 있는가 */
+  /** 모든 사업장·부서 문서를 보는 사람: 'all' = 최고관리자·대표·전체열람 권한, 'most' = 재무(finance 역할)·Config viewAllTeams 부서(기본 재무팀·인사팀, 출고요청서 제외), '' = 일반 */
+  function seesAll(u) {
+    if (!u || isGuest(u)) return '';
+    if (has(u, 'admin') || has(u, 'ceo') || has(u, 'viewAll')) return 'all';
+    if (has(u, 'finance')) return 'most';
+    var teams = String(Db.cfg('viewAllTeams', '재무팀,인사팀') || '').split(',').map(function (s) { return s.trim(); }).filter(String);
+    var tn = String(u.team || (teamById(u.teamId) || {}).team || '').trim();
+    return teams.indexOf(tn) >= 0 ? 'most' : '';
+  }
   /** 재무가 보지 않는 서식 (기본: 출고요청서 SHP) */
   function financeHidden(formId) {
     var v = String(Db.cfg('financeHideForms', 'SHP') || '');
@@ -398,9 +407,11 @@ var Org = (function () {
     if (d.status === 'draft' || d.status === 'deleted') return false;
     var guestDoc = String(d.orgId) === 'GUEST', g = isGuest(u);
     if (g !== guestDoc) return false;
-    if (!g && (has(u, 'admin') || has(u, 'ceo') || has(u, 'viewAll'))) return true;
-    // 재무: 라오·라이브 모든 사업장 문서를 보되, 제품 출고 지결(출고요청서 등 Config financeHideForms)은 제외
-    if (!g && has(u, 'finance')) {
+    var sa = g ? '' : seesAll(u);
+    if (sa === 'all') return true;
+    if (!g && d.source === 'sample') return !!sa || d.orgId === u.orgId; // 예시 문서는 작성 참고용: 같은 사업장 모두
+    // 재무팀·인사팀: 라오·라이브 모든 사업장 문서를 보되, 제품 출고 지결(Config financeHideForms, 기본 출고요청서)은 제외
+    if (sa === 'most') {
       if (financeHidden(d.formId)) return (st || []).some(function (r) { return r.approver === e; }) || asArr(d.cc).indexOf(e) >= 0;
       return true;
     }
@@ -648,7 +659,7 @@ var Org = (function () {
 
   return {
     VIS: VIS, roles: roles, has: has, isGuest: isGuest, orgById: orgById, teamById: teamById, orgName: orgName, teamName: teamName, prefixOf: prefixOf,
-    defaultVisibility: defaultVisibility, canView: canView, attachFolderSave: attachFolderSave, saveUsers: saveUsers, cleanShare: cleanShare, shareLabel: shareLabel, chart: chart, publicTeams: publicTeams,
+    defaultVisibility: defaultVisibility, canView: canView, seesAll: seesAll, attachFolderSave: attachFolderSave, saveUsers: saveUsers, cleanShare: cleanShare, shareLabel: shareLabel, chart: chart, publicTeams: publicTeams,
     users: users, saveUser: saveUser, bulk: bulk, register: register, prefsSave: prefsSave, teamSave: teamSave, orgSave: orgSave, orgList: orgList, teamList: teamList
   };
 })();
@@ -975,11 +986,11 @@ var Dash = (function () {
         .sort(function (a, b) { return (b.progress + b.done) - (a.progress + a.done); }).slice(0, 10),
       months: months,
       types: Object.keys(typeStat).map(function (k) { return typeStat[k]; }).sort(function (a, b) { return b.amount - a.amount; }).slice(0, 8),
-      scope: Org.has(c.user, 'admin') || Org.has(c.user, 'ceo') || Org.has(c.user, 'finance') || Org.has(c.user, 'viewAll') ? 'all' : 'visible',
+      scope: Org.seesAll(c.user) ? 'all' : 'visible',
       total: docs.length
     };
   }
-  function canReport(c) { return !Org.isGuest(c.user) && (Org.has(c.user, 'admin') || Org.has(c.user, 'ceo') || Org.has(c.user, 'finance') || Org.has(c.user, 'viewAll')); }
+  function canReport(c) { return !Org.isGuest(c.user) && !!Org.seesAll(c.user); }
   /** 첫 화면(대시보드): 내 할 일만. 회사 전체 통계는 report 로 분리 */
   function mine(d, c) {
     var b = build(d, c);
@@ -1293,7 +1304,7 @@ var Drives = (function () {
       if (u.status !== 'active' || Org.isGuest(u)) return;
       var e = lc(u.email);
       if (Org.has(u, 'admin')) writers[e] = 1;
-      else if (u.teamId === t.teamId || Org.has(u, 'ceo') || Org.has(u, 'finance') || Org.has(u, 'viewAll')) readers[e] = 1;
+      else if (u.teamId === t.teamId || Org.seesAll(u)) readers[e] = 1;
     });
     return { readers: readers, writers: writers };
   }
@@ -1355,7 +1366,7 @@ var Drives = (function () {
       var t = Org.teamById(id);
       if (t && t.driveId) syncTeam(t, res);
     });
-    if (Org.has(u, 'admin') || Org.has(u, 'ceo') || Org.has(u, 'finance') || Org.has(u, 'viewAll')) syncAll(null); // 전 부서에 영향
+    if (Org.seesAll(u)) syncAll(null); // 전 부서에 영향
     return res;
   }
   /** 부서를 새로 만들었거나 이름을 바꿨을 때 */
@@ -1540,7 +1551,7 @@ var Engine = (function () {
       options: optionLists(), frequent: frequentApprovers(c),
       requests: requestSummary(c),
       config2: { appVersion: Db.cfg('appVersion', '0.6.0') },
-      reportable: !guest && (Org.has(c.user, 'admin') || Org.has(c.user, 'ceo') || Org.has(c.user, 'finance') || Org.has(c.user, 'viewAll')),
+      reportable: !guest && !!Org.seesAll(c.user),
       adminPending: (!guest && Org.has(c.user, 'admin')) ? Db.rows('Users').filter(function (u) { return u.status === 'pending' && !Org.isGuest(u); }).length : 0,
       orgs: guest ? [] : Org.orgList().map(function (o) { return { orgId: o.orgId, name: o.name, fullName: o.fullName, kind: o.kind, defaultVisibility: o.defaultVisibility, channel: o.channel }; }),
       teams: guest ? [] : Org.teamList().map(function (t) { return { teamId: t.teamId, orgId: t.orgId, name: t.team, driveUrl: t.driveUrl || '' }; }),
@@ -2879,6 +2890,7 @@ var SEED_CONFIG = [
   { key: 'docPrefix', value: '라브', note: '문서번호 앞자리 (라브-YYYYMMDD-지출-001)' },
   { key: 'financeLabel', value: '협조', note: '재무 자동 단계 이름' },
   { key: 'financePosition', value: 'beforeLast', note: '재무 협조 위치: first / beforeLast(최종결재 바로 앞) / last' },
+  { key: 'viewAllTeams', value: '재무팀,인사팀', note: '모든 사업장·부서 문서를 보는 부서(쉼표 구분). 출고요청서(financeHideForms)는 제외' },
   { key: 'financeHideForms', value: 'SHP', note: '재무팀이 전체 열람에서 빼는 서식(쉼표 구분). 기본 SHP=출고요청서' },
   { key: 'financeMode', value: 'AND', note: '재무 협조: AND=재무 담당 전원, OR=1명' },
   { key: 'remindDays', value: 2, note: '결재 대기 N일째부터 매일 09:00 리마인드 메일 (0=끔)' },

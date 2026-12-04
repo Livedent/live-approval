@@ -354,7 +354,7 @@ var Db = (function () {
  *
  * 문서 열람 규칙 (canView)
  *  1) 기안자 본인, 임시저장은 기안자만
- *  2) 최고관리자·대표·재무팀·전체열람 권한자는 모든 문서
+ *  2) 최고관리자·대표·전체열람 권한자는 모든 문서. 재무(finance)는 모든 사업장 문서를 보되 출고요청서(Config financeHideForms)는 결재선·참조일 때만
  *  3) 결재선에 있거나 참조자인 사람
  *  4) 문서의 '추가 공유' 대상(사람 u: / 부서 t: / 사업장 o:)
  *  5) 공개 범위: org = 같은 사업장 전체, team = 같은 부서(+ 부서 설정에서 공유한 다른 부서), private = 위 1~4만
@@ -387,13 +387,23 @@ var Org = (function () {
   }
 
   /** 문서를 볼 수 있는가 */
+  /** 재무가 보지 않는 서식 (기본: 출고요청서 SHP) */
+  function financeHidden(formId) {
+    var v = String(Db.cfg('financeHideForms', 'SHP') || '');
+    return v.split(',').map(function (s) { return s.trim(); }).indexOf(String(formId || '')) >= 0;
+  }
   function canView(d, st, c) {
     var u = c.user, e = c.email;
     if (d.author === e) return true;
     if (d.status === 'draft' || d.status === 'deleted') return false;
     var guestDoc = String(d.orgId) === 'GUEST', g = isGuest(u);
     if (g !== guestDoc) return false;
-    if (!g && (has(u, 'admin') || has(u, 'ceo') || has(u, 'finance') || has(u, 'viewAll'))) return true;
+    if (!g && (has(u, 'admin') || has(u, 'ceo') || has(u, 'viewAll'))) return true;
+    // 재무: 라오·라이브 모든 사업장 문서를 보되, 제품 출고 지결(출고요청서 등 Config financeHideForms)은 제외
+    if (!g && has(u, 'finance')) {
+      if (financeHidden(d.formId)) return (st || []).some(function (r) { return r.approver === e; }) || asArr(d.cc).indexOf(e) >= 0;
+      return true;
+    }
     if ((st || []).some(function (r) { return r.approver === e; })) return true;
     if (asArr(d.cc).indexOf(e) >= 0) return true;
     var sw = asArr(d.shareWith);
@@ -2869,6 +2879,7 @@ var SEED_CONFIG = [
   { key: 'docPrefix', value: '라브', note: '문서번호 앞자리 (라브-YYYYMMDD-지출-001)' },
   { key: 'financeLabel', value: '협조', note: '재무 자동 단계 이름' },
   { key: 'financePosition', value: 'beforeLast', note: '재무 협조 위치: first / beforeLast(최종결재 바로 앞) / last' },
+  { key: 'financeHideForms', value: 'SHP', note: '재무팀이 전체 열람에서 빼는 서식(쉼표 구분). 기본 SHP=출고요청서' },
   { key: 'financeMode', value: 'AND', note: '재무 협조: AND=재무 담당 전원, OR=1명' },
   { key: 'remindDays', value: 2, note: '결재 대기 N일째부터 매일 09:00 리마인드 메일 (0=끔)' },
   { key: 'autoApproveDays', value: 0, note: 'N일 지나면 자동 승인 (0=끔, 재무 협조는 제외)' },

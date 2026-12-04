@@ -1671,6 +1671,7 @@ var Engine = (function () {
     };
     (form.fields || []).forEach(function (fd) {
       if (fd.type === 'combo') { bump(fd.list, data[fd.key]); if (fd.byTeam && c.user.teamId) bump(fd.list + '@' + c.user.teamId, data[fd.key]); }
+      if (fd.type === 'payees') (data[fd.key] || []).forEach(function (r) { bump(fd.list, r.payee); if (fd.byTeam && c.user.teamId) bump(fd.list + '@' + c.user.teamId, r.payee); });
       if (fd.type === 'table') (data[fd.key] || []).forEach(function (r) { (fd.columns || []).forEach(function (cl) { if (cl.list) bump(cl.list, r[cl.key]); }); });
       if (fd.type === 'recipients') (data[fd.key] || []).forEach(function (r) { (r.items || []).forEach(function (i) { bump('product', i.name); }); });
     });
@@ -1863,13 +1864,40 @@ var Engine = (function () {
     if (!parts.length) return '';
     return (cat && cat !== '일반' ? '[' + cat + '] ' : '') + parts.join(' · ');
   }
+  /** 지출결의서 지급처 줄 정리: 예전 한 칸 입력(payee·amount…)도 한 줄로 바꾸고, 합계·대표값을 위 칸들(payee·amount·evidence·currency…)에 채운다 */
+  function normalizePayees(data) {
+    var rows = Array.isArray(data.payees) ? data.payees : [];
+    rows = rows.map(function (r) { r = r || {}; return { payee: String(r.payee || '').trim().slice(0, 60), account: String(r.account || '').trim().slice(0, 60), holder: String(r.holder || '').trim().slice(0, 40), cur: String(r.cur || '원화'), amount: r.amount == null ? '' : String(r.amount).replace(/[^\d.-]/g, ''), evidence: String(r.evidence || '').trim(), reason: String(r.reason || '').trim().slice(0, 200), files: Array.isArray(r.files) ? r.files.slice(0, 10).map(String) : [] }; })
+      .filter(function (r) { return r.payee || r.amount || r.account || r.evidence; });
+    if (!rows.length && (data.payee || data.amount || data.fxAmount)) {
+      var fx = data.currency === '외화';
+      rows = [{ payee: String(data.payee || '').trim(), account: String(data.account || '').trim(), holder: String(data.holder || '').trim(), cur: fx ? String(data.fxCur || 'USD') : '원화', amount: String(fx ? (data.fxAmount || '') : (data.amount || '')).replace(/[^\d.-]/g, ''), evidence: String(data.evidence || ''), reason: String(data.noEvidenceReason || ''), files: [] }];
+    }
+    data.payees = rows;
+    if (!rows.length) return data;
+    var krw = 0, fxSum = 0, fxCur = '', ev = '', reasons = [];
+    rows.forEach(function (r) {
+      var n = Number(r.amount) || 0;
+      if (r.cur === '원화' || !r.cur) krw += n; else { if (!fxCur) fxCur = r.cur; if (r.cur === fxCur) fxSum += n; }
+      if (!ev && r.evidence && r.evidence !== '증빙없음') ev = r.evidence;
+      if (r.evidence === '증빙없음' && r.reason) reasons.push(r.reason);
+    });
+    data.payee = rows[0].payee + (rows.length > 1 ? ' 외 ' + (rows.length - 1) + '곳' : '');
+    data.account = rows[0].account; data.holder = rows[0].holder;
+    data.amount = krw > 0 ? String(krw) : '';
+    data.currency = fxCur ? '외화' : '원화'; data.fxCur = fxCur; data.fxAmount = fxCur ? String(fxSum) : '';
+    data.evidence = ev || (rows.some(function (r) { return r.evidence === '증빙없음'; }) ? '증빙없음' : '');
+    data.noEvidenceReason = reasons.join(' / ');
+    return data;
+  }
   function upsert(d, c) {
     var f = form(d.formId), data = d.data || {};
     var prev = d.docId ? doc(d.docId) : null;
     if (prev && (prev.author !== c.email || prev.status !== 'draft')) throw err_('forbidden', '임시저장 문서만 수정할 수 있습니다');
     var people = activePeople(c);
     var shp = f.formId === 'SHP';
-    if (shp) Ship.normalize(data); // 받는 사람 ↔ 품목 줄 맞추기
+    if (shp) Ship.normalize(data);
+    if ((f.fields || []).some(function (x) { return x.type === 'payees'; })) normalizePayees(data); // 받는 사람 ↔ 품목 줄 맞추기
     var base = {
       formId: f.formId, formName: f.name, kind: f.kind, title: shp ? Ship.title(data) : (String(d.title || '').trim() || autoTitle(f, data)).slice(0, 200), data: data,
       files: Out.checkFiles(d.files || [], c, prev),
@@ -1913,6 +1941,14 @@ var Engine = (function () {
       if (!empty && (fd.type === 'money' || fd.type === 'number') && num(v) === '') errs.push(fd.label + '(숫자)');
     });
     if (f.formId === 'SHP') (data.recipients || []).forEach(function (r, i) { if (!(r.items || []).length) errs.push('받는 사람 ' + (i + 1) + '의 제품'); });
+    (f.fields || []).filter(function (x) { return x.type === 'payees'; }).forEach(function (fd) {
+      (data[fd.key] || []).forEach(function (r, i) {
+        var miss = [];
+        if (!r.payee) miss.push('지급처'); if (!(Number(r.amount) > 0)) miss.push('금액'); if (!r.evidence) miss.push('증빙');
+        if (r.evidence === '증빙없음' && !r.reason) miss.push('증빙없음 사유');
+        if (miss.length) errs.push('지급처 ' + (i + 1) + '줄(' + miss.join('·') + ')');
+      });
+    });
     if (f.formId === 'SHP' && d.orgId !== 'GUEST') {
       // 물품명은 발송리스트 '입력 가이드' B열 이름만 (원가 매칭용)
       var pn = {}, plist = []; try { plist = Ship.productNames(); } catch (e) { plist = []; }
@@ -2604,9 +2640,10 @@ var Out = (function () {
     return (form.fields || []).map(function (fd) {
       if (fd.showIf && String(data[fd.showIf.field] || '') !== String(fd.showIf.eq)) return '';
       var v = data[fd.key];
-      if (fd.type === 'table') {
+      if (fd.type === 'table' || fd.type === 'payees') {
         var cols = fd.columns || [];
-        var body = (v || []).map(function (r) { return '<tr>' + cols.map(function (cl) { return '<td>' + esc_(r[cl.key]) + '</td>'; }).join('') + '</tr>'; }).join('');
+        var cell = function (r, cl) { var t = r[cl.key]; if (Array.isArray(t)) t = t.join(', '); if (cl.key === 'amount' && t !== '' && !isNaN(Number(t))) t = Number(t).toLocaleString('ko-KR') + (r.cur && r.cur !== '원화' ? ' ' + r.cur : '원'); return t; };
+        var body = (v || []).map(function (r) { return '<tr>' + cols.map(function (cl) { return '<td>' + esc_(cell(r, cl)) + '</td>'; }).join('') + '</tr>'; }).join('');
         return '<tr><th>' + esc_(fd.label) + '</th><td><table class="in"><tr>' + cols.map(function (cl) { return '<th>' + esc_(cl.label) + '</th>'; }).join('') + '</tr>' + body + '</table></td></tr>';
       }
       return '<tr><th>' + esc_(fd.label) + '</th><td style="white-space:pre-wrap">' + esc_(fmt(fd, v)) + '</td></tr>';
@@ -3145,6 +3182,12 @@ function upgrade_() {
     if (ceo13 && !Db.cfg('finalApprover', '')) Db.setCfg('finalApprover', ceo13.email, '지출결의서 기본 결재선의 마지막 결재자(이메일)');
     Db.setCfg('formsVersion', 13, '서식 항목 버전 (자동)');
   }
+  // v0.9.9: 지출결의서 지급처 여러 줄 — 한 번만
+  if (Number(Db.cfg('formsVersion', 0)) < 14) {
+    var exp14 = Db.one('Forms', 'formId', 'EXP');
+    if (exp14) Db.update('Forms', exp14, { fields: EXP_FIELDS });
+    Db.setCfg('formsVersion', 14, '서식 항목 버전 (자동)');
+  }
   // v0.7.10: 출고요청서 결재 = 최형철·이재명·최정우, 협조 = 이정호 (사용자 요청 2026-12-04) — 한 번만
   if (!Db.cfg('shipCoop', '')) {
     var pick = function (names) { var out = []; names.forEach(function (n) { var u = Db.rows('Users').filter(function (x) { return x.name === n && x.status === 'active'; })[0]; if (u) out.push(u.email); }); return out; };
@@ -3261,22 +3304,15 @@ var AMOUNT_LABEL = '금액(원) - 업체: VAT 포함 총액 / 개인: 세전 금
  *  입금 은행은 직접 입력, '지급 예정일' → '지급 요청일', 내용은 필수 항목 템플릿 */
 var EXP_MEMO_TEMPLATE = '■ 사용 내용 (무엇을 · 왜): \n■ 관련 링크 (예: 관리시트 · 플로우 티켓 · 구글챗 링크, 없으면 생략): ';
 var EXP_FIELDS = [
-  { key: 'category', label: '구분', type: 'select', display: 'chips', options: ['일반', '사후보고', '당일', '월말결산', '부서운영비'], required: true, def: '일반' },
+  { key: 'category', label: '구분', type: 'select', display: 'chips', inline: true, options: ['일반', '사후보고', '당일', '월말결산', '부서운영비'], required: true, def: '일반' },
   { key: 'acct', label: '결제분류', type: 'combo', list: 'acct', required: true },
-  { key: 'payee', label: '지급처 (업체명)', type: 'combo', list: 'payee', byTeam: true, otherFirst: true, required: true },
-  { key: 'amount', label: '금액(원) · VAT 포함 (개인은 세전)', type: 'money', required: true, optionalIf: { field: 'currency', eq: '외화' }, labelBy: { field: 'currency', eq: '외화', label: '원화 금액 (알면 · 카드는 비워도 됨)' } },
-  { key: 'currency', label: '통화', type: 'select', display: 'chips', inline: true, options: ['원화', '외화'], def: '원화' },
-  { key: 'fxCur', label: '외화 종류', type: 'select', display: 'chips', inline: true, options: ['USD', 'CNY', 'JPY', 'EUR'], required: true, def: 'USD', showIf: { field: 'currency', eq: '외화' } },
-  { key: 'fxAmount', label: '외화 금액', type: 'number', required: true, placeholder: '예: 320', showIf: { field: 'currency', eq: '외화' } },
   { key: 'payMethod', label: '결제방식', type: 'combo', list: 'payMethod', byOrg: true, required: true, def: '계좌이체' },
   { key: 'payDate', label: '지급 요청일', type: 'date', required: true },
-  { key: 'bank', label: '입금 은행', type: 'text', placeholder: '예: 국민은행', showIf: { field: 'payMethod', eq: '계좌이체' } },
-  { key: 'account', label: '계좌번호', type: 'text', placeholder: '예: 123-456-789012', showIf: { field: 'payMethod', eq: '계좌이체' } },
-  { key: 'holder', label: '예금주', type: 'text', placeholder: '예: 홍길동 / (주)OO', showIf: { field: 'payMethod', eq: '계좌이체' } },
-  { key: 'evidence', label: '증빙방식', type: 'select', options: EVIDENCE, required: true },
-  { key: 'noEvidenceReason', label: '증빙없음 사유', type: 'text', required: true, showIf: { field: 'evidence', eq: '증빙없음' } },
-  { key: 'refs', label: '참조 문서 (발주 사전승인 기안 등)', type: 'docref' },
-  { key: 'body', label: '내용', type: 'textarea', required: true, template: EXP_MEMO_TEMPLATE, templateReq: ['사용 내용'] }
+  // v0.9.9: 지급처 여러 곳 (같은 성격의 비용은 한 장에). 한 줄 = 지급처 · 계좌번호 · 예금주 · 통화 · 금액 · 증빙 · 첨부
+  { key: 'payees', label: '지급처', type: 'payees', required: true, list: 'payee', byTeam: true, evidence: EVIDENCE, currencies: ['원화', 'USD', 'CNY', 'JPY', 'EUR'],
+    columns: [{ key: 'payee', label: '지급처' }, { key: 'account', label: '계좌번호' }, { key: 'holder', label: '예금주' }, { key: 'cur', label: '통화' }, { key: 'amount', label: '금액' }, { key: 'evidence', label: '증빙' }, { key: 'reason', label: '증빙없음 사유' }, { key: 'files', label: '첨부' }] },
+  { key: 'body', label: '내용', type: 'textarea', required: true, template: EXP_MEMO_TEMPLATE, templateReq: ['사용 내용'] },
+  { key: 'refs', label: '참조 문서 (발주 사전승인 기안 등)', type: 'docref' }
 ];
 var EXP_TYPE_FIELD = { key: 'expType', label: '지출 유형 (업체 = 사업자등록증 있음·세금계산서 / 개인 = 사업자 없음·원천징수 3.3%)', type: 'select',
   options: ['일반 비용', '공동구매 정산 - 업체', '공동구매 정산 - 개인', '인플루언서 - 업체', '인플루언서 - 개인'], required: true };

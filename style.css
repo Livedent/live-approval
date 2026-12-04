@@ -731,3 +731,28 @@ body.doc2-open .panel2 { display: flex; }
 .xl-n:has(.ic) { padding-right: 22px; }
 .xl-add { padding: 8px 9px; font-size: 12.5px; flex: 0 0 auto; white-space: nowrap; }
 .xl-ar { font-size: 12px; flex: 0 0 auto; }
+
+/* v0.9.9 지출결의서: 한 장 넓게 — 결재선·참조 맨 위, 지급처 줄 입력 */
+@media (min-width: 1100px) {
+  #sheet.expform { width: min(1320px, 96vw); }
+  #sheet.expform .pb { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); grid-template-areas: "guide guide" "line cc" "title title" "fields fields" "files share"; gap: 10px 14px; align-content: start; }
+  #sheet.expform .cmp-l, #sheet.expform .cmp-r { display: contents; }
+  #sheet.expform .pb > .guide { grid-area: guide; margin: 0; }
+  #sheet.expform .a-line { grid-area: line; } #sheet.expform .a-cc { grid-area: cc; } #sheet.expform .a-title { grid-area: title; margin: 0 !important; }
+  #sheet.expform .a-fields { grid-area: fields; } #sheet.expform .a-files { grid-area: files; } #sheet.expform .a-share { grid-area: share; }
+  #sheet.expform .a-line, #sheet.expform .a-cc, #sheet.expform .a-files, #sheet.expform .a-share { background: #f6f7f9; border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px !important; margin: 0 !important; }
+  #sheet.expform .a-line h4, #sheet.expform .a-cc h4, #sheet.expform .a-files h4, #sheet.expform .a-share h4 { margin: 0 0 6px; font-size: 13px; }
+  #sheet.expform #c-fields { grid-template-columns: minmax(0, 1.5fr) repeat(3, minmax(0, 1fr)); }
+  #sheet.expform .a-files .sub { display: none; }
+}
+.py-t { display: grid; gap: 6px; }
+.py-r { display: grid; grid-template-columns: 1.5fr 1.4fr 1fr .7fr 1fr 1.1fr .75fr 30px; gap: 6px; align-items: center; }
+.py-r.h span { font-size: 11.5px; color: var(--sub); font-weight: 600; }
+.py-r input, .py-r select { height: 36px; min-width: 0; width: 100%; }
+.py-r .py-why { grid-column: 1 / -2; height: 32px; border-color: #f3c1c1; }
+.py-f { justify-content: center; white-space: nowrap; }
+.py-f.on { color: var(--ok); border-color: var(--ok); }
+.py-foot { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 13px; }
+.py-foot .grow { flex: 1; }
+@media (max-width: 900px) { .py-r { grid-template-columns: 1fr 1fr; } .py-r.h { display: none; } }
+@media (min-width: 1100px) { #sheet.expform .xl-tip { display: none; } #sheet.expform textarea[data-k=body] { height: 84px; } #sheet.expform .pb > .guide { padding: 6px 12px; } #sheet.expform .a-line h4 small { display: none; } }

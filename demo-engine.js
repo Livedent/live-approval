@@ -1428,6 +1428,7 @@ var Engine = (function () {
     var started = st.some(function (r) { return (r.status === 'approved' && r.approver !== d.author) || r.status === 'rejected'; });
     var isAuthor = d.author === c.email;
     var myDone = d.status === 'progress' && st.some(function (r) { return r.approver === c.email && r.status === 'approved' && !autoStep(r); });
+    var myUndo = d.status === 'progress' && st.some(function (r) { return r.approver === c.email && r.status === 'approved' && undoable(r); });
     return {
       doc: Db.strip(d),
       form: { formId: f.formId, name: f.name, kind: f.kind, fields: f.fields || [], attach: f.attach, financeCoop: truthy_(f.financeCoop) },
@@ -1435,10 +1436,10 @@ var Engine = (function () {
       history: Db.find('History', 'docId', id).map(Db.strip),
       comments: Db.find('Comments', 'docId', id).map(Db.strip),
       can: {
-        approve: myTurn, reject: myTurn || myDone, undo: myDone, decide: myTurn && (has(c.user, 'decide') || d.formId === 'SHP'),
+        approve: myTurn, reject: myTurn || myDone, undo: myUndo, decide: myTurn && (has(c.user, 'decide') || d.formId === 'SHP'),
         withdraw: isAuthor && d.status === 'progress', // 최종 승인 전이면 결재가 시작됐어도 회수 가능
         edit: isAuthor && d.status === 'draft', remove: isAuthor && d.status === 'draft',
-        addApprover: d.status === 'progress' && (isAuthor || has(c.user, 'admin')),
+        addApprover: d.status === 'progress' && d.formId !== 'SHP' && (isAuthor || has(c.user, 'admin')), // 출고요청서는 결재선이 자동
         comment: d.status !== 'draft', copy: isAuthor || d.source === 'sample' || d.source === 'legacy',
         docEdit: d.source !== 'sample' && d.source !== 'legacy' && d.formId === 'SHP' && (isAuthor || has(c.user, 'admin')) && (d.status === 'progress' || d.status === 'done'),
         shipResync: d.source !== 'sample' && d.source !== 'legacy' && d.formId === 'SHP' && has(c.user, 'admin') && !!d.docNo && d.status !== 'draft' && d.status !== 'withdrawn',
@@ -1636,6 +1637,7 @@ var Engine = (function () {
     return { removed: del.length, docs: docs };
   }
   /** 사람이 직접 누른 승인이 아닌 것 (기안자 본인 자동, 자동 승인, 전결) */
+  function undoable(r) { var m = String(r.comment || ''); return !/^자동 승인/.test(m) && !/^\[전결\]/.test(m); }
   function autoStep(r) { var m = String(r.comment || ''); return m === '기안자 본인(자동)' || /^자동 승인/.test(m) || /^\[전결\]/.test(m); }
   function stepDone(rows) {
     var ok = function (r) { return r.status === 'approved' || r.status === 'skipped'; };
@@ -1682,12 +1684,13 @@ var Engine = (function () {
     var st = steps(x.docId), cur = Number(x.curSeq);
     var mine = st.filter(function (r) { return r.seq === cur && r.approver === c.email && r.status === 'pending'; });
     var myDone = st.filter(function (r) { return r.approver === c.email && r.status === 'approved' && !autoStep(r); });
+    var myUndo = st.filter(function (r) { return r.approver === c.email && r.status === 'approved' && undoable(r); }); // 기안자 본인 자동 승인도 풀 수 있음
     var t = nowIso_(), cm = String(d.comment || '').trim().slice(0, 1000);
     // 최종 승인 전이면 내가 한 승인을 되돌릴 수 있다 (내 단계는 다시 '결재 안 함', 뒤 단계로 넘어간 차례도 나에게로 돌아옴)
     if (d.op === 'undo') {
-      if (!myDone.length) throw err_('forbidden', '되돌릴 내 승인이 없습니다 (자동·전결 승인은 되돌릴 수 없습니다)');
-      var r0 = myDone[0], back = Number(r0.seq) < cur;
-      myDone.forEach(function (r) { Db.update('Steps', r, { status: 'pending', actedAt: '', comment: '', pendingAt: t }); });
+      if (!myUndo.length) throw err_('forbidden', '풀 수 있는 내 승인이 없습니다 (전결·기한 자동 승인은 풀 수 없습니다)');
+      var r0 = myUndo[0], back = Number(r0.seq) < cur;
+      myUndo.forEach(function (r) { Db.update('Steps', r, { status: 'pending', actedAt: '', comment: '', pendingAt: t }); });
       st.forEach(function (r) {
         if (r.approver === c.email) return;
         if (r.seq === r0.seq && r.status === 'skipped' && !truthy_(r.locked)) Db.update('Steps', r, { status: 'pending', pendingAt: t }); // OR 단계에서 함께 닫혔던 사람
@@ -1855,7 +1858,7 @@ var Engine = (function () {
     if (x.author !== c.email && !has(c.user, 'admin')) throw err_('forbidden', '기안자나 관리자만 추가할 수 있습니다');
     var p = activePeople(c)[d.email];
     if (!p) throw err_('invalid', '사용자를 찾을 수 없습니다');
-    if (x.formId === 'SHP' && shipExcluded(d.email)) throw err_('invalid', '출고요청서에는 재무팀·인사팀을 넣지 않습니다');
+    if (x.formId === 'SHP') throw err_('invalid', '출고요청서는 결재선이 자동이라 결재자를 추가할 수 없습니다');
     var st = steps(x.docId), cur = Number(x.curSeq);
     var max = st.reduce(function (m, r) { return Math.max(m, r.seq); }, 0);
     var seq = d.at === 'end' ? max + 1 : cur + 1;

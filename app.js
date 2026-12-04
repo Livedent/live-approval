@@ -394,22 +394,24 @@
   const PVOK = /\.(png|jpe?g|gif|webp|bmp|pdf|txt)$/i;
   function docHtml(g, ro) {
     const d = g.doc, c = ro ? {} : g.can, f = g.form;
-    const line = groupSteps(g.steps).map(rows => { const hl = rows.every(r => r.label === rows[0].label) ? rows[0].label : '결재'; return `<div class="stp${rows.some(r => r.status === 'pending') ? ' now' : ''}">
+    const line = groupSteps(g.steps).map(rows => { const hl = rows.every(r => r.label === rows[0].label) ? rows[0].label : '결재'; return `<div class="stp${rows.some(r => r.status === 'pending') ? ' now' : ''}${rows.length > 2 ? ' wide' : ''}">
         <div class="sl">${esc(hl)}${rows[0].locked === 'Y' ? icon('lock') : ''}${rows.length > 1 ? `<span>· ${rows[0].mode === 'OR' ? '1명' : '전원'}</span>` : ''}</div>
-        ${rows.map(r => `<div class="sp s-${r.status}"><b>${esc(r.approverName)}${r.label !== hl ? ` <i class="slb">${esc(r.label)}</i>` : ''}</b><small>${r.status === 'pending' ? '결재 안 함 · ' + (dleft(r.pendingAt) > 0 ? dleft(r.pendingAt) + '일째' : '오늘부터') : (SS[r.status] || r.status)}${r.actedAt ? ' · ' + day(r.actedAt) : ''}</small>${r.comment ? `<q>${esc(r.comment)}</q>` : ''}</div>`).join('')}</div>`; }).join('');
+        ${rows.map(r => `<div class="sp s-${r.status}"><b>${esc(r.approverName)}${r.label !== hl ? ` <i class="slb">${esc(r.label)}</i>` : ''}</b><small>${r.status === 'pending' ? '결재 안 함 · ' + (dleft(r.pendingAt) > 0 ? dleft(r.pendingAt) + '일째' : '오늘부터') : (SS[r.status] || r.status)}${r.actedAt ? ' · ' + day(r.actedAt) : ''}</small>${r.comment ? `<q>${esc(r.comment)}</q>` : ''}${!ro && c.undo && d.status === 'progress' && r.status === 'approved' && r.approver === S.boot.me.email && !/^(\[전결\]|자동 승인)/.test(r.comment || '') ? `<button class="btn sm undo-b" data-a="undo">승인 풀기</button>` : ''}</div>`).join('')}</div>`; }).join('');
     const fields = (f.fields || []).filter(fd => visible(fd, d.data || {})).map(fd => `<div class="fv"><dt>${esc(fd.label)}</dt><dd>${fd.type === 'recipients' ? rcpView(shpRecips(d.data)) : fieldView(fd, (d.data || {})[fd.key])}</dd></div>`).join('');
     const files = (d.files || []).map(x => x.kind === 'link' ? `<div class="file">${icon('clip')}<span>${esc(x.name)} <small>(드라이브 링크)</small></span><a class="btn sm" href="${esc(x.url)}" target="_blank" rel="noopener">열기</a></div>` : `<div class="file">${icon('clip')}<span>${esc(x.name)}</span>${PVOK.test(x.name) ? `<button class="btn sm" data-a="pv" data-f="${esc(x.fileId)}" data-doc="${esc(d.docId)}">미리보기</button>` : ''}<button class="btn sm" data-a="dl" data-f="${esc(x.fileId)}" data-doc="${esc(d.docId)}">받기</button></div>`).join('');
-    const acts = [];
+    const acts = [], more = [];
     if (c.edit) acts.push(`<button class="btn bad" data-a="remove">삭제</button>`, `<button class="btn pri" data-a="edit">이어서 작성</button>`);
-    if (c.withdraw) acts.push(`<button class="btn" data-a="withdraw">회수</button>`);
-    if (c.docEdit) acts.push(`<button class="btn" data-a="doc-edit">내용 수정</button>`);
-    if (c.shipResync) acts.push(`<button class="btn" data-a="ship-resync">발송리스트에 다시 쓰기</button>`);
-    if (c.addApprover) acts.push(`<button class="btn" data-a="add-approver">결재자 추가</button>`);
-    if (c.copy && d.status !== 'draft') acts.push(`<button class="btn pri" data-a="copy">${d.source === 'sample' ? '이 예시로 새 문서 작성' : '복제해서 작성'}</button>`);
-    if (c.undo) acts.push(`<button class="btn" data-a="undo">승인 취소</button>`);
+    if (c.copy && d.status !== 'draft' && d.source === 'sample') acts.push(`<button class="btn pri" data-a="copy">이 예시로 새 문서 작성</button>`);
+    // 자주 쓰지 않는 기능은 더보기 안으로
+    if (c.withdraw) more.push(`<button class="mi" data-a="withdraw">회수 <small>최종 승인 전 기안 취소</small></button>`);
+    if (c.docEdit) more.push(`<button class="mi" data-a="doc-edit">내용 수정 <small>받는 사람·제품 고치기 (시트도 함께)</small></button>`);
+    if (c.copy && d.status !== 'draft' && d.source !== 'sample') more.push(`<button class="mi" data-a="copy">복제해서 작성 <small>같은 내용으로 새 문서</small></button>`);
+    if (c.addApprover) more.push(`<button class="mi" data-a="add-approver">결재자 추가</button>`);
+    if (c.shipResync) more.push(`<button class="mi" data-a="ship-resync">발송리스트에 다시 쓰기 <small>관리자: 시트가 어긋났을 때</small></button>`);
     if (c.reject) acts.push(`<button class="btn bad" data-a="reject">반려</button>`);
     if (c.decide) acts.push(`<button class="btn" data-a="decide">전결</button>`);
     if (c.approve) acts.push(`<button class="btn pri" data-a="approve">${icon('check')} 승인</button>`);
+    if (more.length) acts.unshift(`<div class="more-w"><button class="btn" data-a="more-toggle">더보기 ▾</button><div class="more-m">${more.join('')}</div></div>`);
     return `
       <div class="ph"><button class="ic" data-a="${ro ? 'close-doc2' : 'close-doc'}" aria-label="닫기">${icon('x')}</button><span class="chip k-${esc(d.kind)}">${esc(d.formName)}</span>
         <span class="badge b-${d.status}">${ST[d.status] || d.status}</span><span class="grow"></span><small>${esc(d.docNo)}</small></div>
@@ -429,7 +431,7 @@
           ${c.comment ? `<div class="cmt-in"><textarea id="cmt" rows="1" placeholder="댓글 입력"></textarea><button class="btn sm" data-a="comment">등록</button></div>` : ''}` : ''}
         ${g.history.length ? `<details><summary>처리 이력 ${g.history.length}</summary><ul>${g.history.map(h => `<li>${day(h.at)} ${String(h.at).slice(11, 16)} · ${esc(h.actor === 'system' ? '시스템' : person(h.actor).name)} · ${esc(h.action)} ${esc(h.detail)}</li>`).join('')}</ul></details>` : ''}
       </div>
-      ${ro ? '' : `<div class="pa">${acts.join('')}</div>`}`;
+      ${ro || !acts.length ? '' : `<div class="pa">${acts.join('')}</div>`}`;
   }
   function renderDoc() { $('#panel').innerHTML = docHtml(S.doc, false); }
   /** 연관 문서를 오른쪽에 나란히 (PC). 목록은 잠시 접히고 문서 2개가 반반 */
@@ -1123,7 +1125,8 @@
       fetchList();
     },
     approve: async b => { const v = await ask('승인할까요?', { placeholder: '의견 (선택)', ok: '승인' }); if (v === null) return; afterAct(await run(() => api('act', { docId: S.doc.doc.docId, op: 'approve', comment: v }), b), '승인했습니다'); },
-    undo: async b => { const v = await ask('내 승인을 취소할까요?', { text: '최종 승인 전이라 되돌릴 수 있어요. 내 결재가 다시 "결재 안 함"으로 바뀌고, 다음 차례로 넘어갔던 결재는 나에게 돌아옵니다.', placeholder: '사유 (선택)', ok: '승인 취소', bad: true }); if (v === null) return; afterAct(await run(() => api('act', { docId: S.doc.doc.docId, op: 'undo', comment: v }), b), '승인을 취소했습니다'); },
+    'more-toggle': b => { const w = b.closest('.more-w'); document.querySelectorAll('.more-w.open').forEach(x => { if (x !== w) x.classList.remove('open'); }); w.classList.toggle('open'); },
+    undo: async b => { document.querySelectorAll('.more-w.open').forEach(x => x.classList.remove('open')); const v = await ask('내 승인을 풀까요?', { text: '최종 승인 전이라 되돌릴 수 있어요. 내 결재가 다시 "결재 안 함"으로 바뀌고, 다음 차례로 넘어갔던 결재는 나에게 돌아옵니다.', placeholder: '사유 (선택)', ok: '승인 풀기', bad: true }); if (v === null) return; afterAct(await run(() => api('act', { docId: S.doc.doc.docId, op: 'undo', comment: v }), b), '승인을 풀었습니다'); },
     reject: async b => { const v = await ask('반려 사유', { required: true, placeholder: '기안자가 고칠 수 있게 구체적으로 적어 주세요', ok: '반려', bad: true }); if (v === null) return; afterAct(await run(() => api('act', { docId: S.doc.doc.docId, op: 'reject', comment: v }), b), '반려했습니다'); },
     decide: async b => { const v = await ask('전결할까요?', { text: '남은 결재 단계는 생략됩니다. 재무 협조는 그대로 진행됩니다.', placeholder: '의견 (선택)', ok: '전결' }); if (v === null) return; afterAct(await run(() => api('act', { docId: S.doc.doc.docId, op: 'decide', comment: v }), b), '전결했습니다'); },
     withdraw: async b => { const v = await ask('회수할까요?', { input: false, ok: '회수', bad: true, text: '최종 승인 전이면 이미 승인한 사람이 있어도 회수할 수 있어요. 회수한 문서는 "복제해서 작성"으로 다시 올릴 수 있습니다.' }); if (v === null) return; afterAct(await run(() => api('withdraw', { docId: S.doc.doc.docId }), b), '회수했습니다'); },
@@ -1431,3 +1434,5 @@
     renderLogin();
   })();
 })();
+
+document.addEventListener('click', e => { if (!(e.target.closest && e.target.closest('.more-w'))) document.querySelectorAll('.more-w.open').forEach(x => x.classList.remove('open')); });

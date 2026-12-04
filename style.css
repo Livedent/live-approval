@@ -724,3 +724,10 @@ body.doc2-open .panel2 { display: flex; }
 .xl-ar { color: var(--mute); font-weight: 700; }
 .xl-add { border: 1.5px dashed var(--pri); color: var(--pri); background: #fff; border-radius: 10px; padding: 10px 12px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
 .xl-tip { font-size: 11.5px !important; margin: 8px 0 0 !important; }
+.xl { gap: 4px; flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; }
+.xl-n { min-width: 0; padding: 6px 8px; flex: 0 0 auto; }
+.xl-n b { font-size: 12.5px; white-space: nowrap; }
+.xl-n small { font-size: 10.5px; white-space: nowrap; }
+.xl-n:has(.ic) { padding-right: 22px; }
+.xl-add { padding: 8px 9px; font-size: 12.5px; flex: 0 0 auto; white-space: nowrap; }
+.xl-ar { font-size: 12px; flex: 0 0 auto; }

@@ -550,7 +550,7 @@
     const c = S.cmp, f = formOf(c.formId);
     openSheet(`<div class="ph"><button class="ic" data-a="close-sheet" aria-label="닫기">${icon('x')}</button><span class="chip k-${esc(f.kind)}">${esc(f.kind)}</span><b>${esc(f.name)}</b>${c.editing ? '<small>상신된 문서 내용 수정</small>' : c.docId ? '<small>임시저장 문서</small>' : ''}<span class="grow"></span>${c.docId ? '' : '<button class="btn sm" data-a="new">서식 바꾸기</button>'}</div>
       <div class="pb">
-        ${f.guide ? `<div class="guide">${esc(f.guide)}</div>` : ''}
+        ${f.guide ? `<div class="guide">${esc(c.formId === 'EXP' && S.boot.expFixed ? '결재선은 재무(' + (S.boot.expFixed.finance || []).map(e => person(e).name).join('·') + ') → ' + (S.boot.expFixed.leader ? '부서장 → ' : '') + '최정우 대표가 자동으로 들어가요. 필요하면 가운데에 결재자를 추가하세요. 발주 건은 사전승인 기안을 참조 문서로 연결하고, 제목은 비우면 자동으로 만들어져요.' : f.guide)}</div>` : ''}
         <div class="cmp-l"><label class="fl${c.formId === 'EXP' ? '' : ' req'} shp-hide"><span>제목${c.formId === 'EXP' ? ' <small class="sub">(비우면 "지급처 · 결제분류 · 금액"으로 자동)</small>' : ''}</span><input id="c-title" value="${esc(c.title)}" maxlength="200" placeholder="${c.formId === 'EXP' ? '비워 두면 자동으로 만들어져요' : '예: 거래처 / 내용 / 금액'}"></label>
         <div id="c-fields"></div></div><div class="cmp-r">
         <section class="blk ed-hide shp-hide"><h4>첨부${f.attach === 'required' ? ' (필수)' : /^required_unless/.test(f.attach) ? ' (증빙 필수, 증빙없음은 제외)' : ''}</h4><div id="c-files" class="files"></div>
@@ -560,7 +560,7 @@
           <p class="sub" style="margin:6px 0 0;font-size:12px">큰 파일은 부서 폴더에 올린 뒤 링크를 붙여 넣으세요. 링크는 드라이브 공유 설정대로 열려요(결재자에게 공유되어 있어야 함).</p></section>
         <section class="blk ed-hide shp-only"><h4>결재선 (자동 · 순서 없음)</h4><div class="autoline">${(S.boot.shipSteps || []).map(st => `<span class="al"><small>${esc(st.label)}</small><b>${st.approvers.map(e => esc(person(e).name)).join(', ')}</b></span>`).join('')}</div><p class="sub" style="margin:6px 0 0;font-size:12px">자동으로 지정돼요. 순서 없이 누구든 먼저 결재할 수 있고, 누구나 전결도 할 수 있어요. (전결이 없으면 협조 포함 전원 승인)</p></section>
         <section class="blk ed-hide shp-hide"><h4>결재선${c.formId === 'EXP' ? (S.boot.expFixed ? ' <small class="sub">왼쪽부터 차례로 결재 · 가운데에 결재자를 추가할 수 있어요</small>' : ' <small class="sub">기본: 재무 협조 → 부서장 → 최정우 대표 · 누구나 바꿀 수 있어요</small>') : ''}</h4>
-          <div class="lr"${c.formId === 'EXP' && S.boot.expFixed ? ' hidden' : ''}><select id="c-lines"><option value="">내 결재선 불러오기</option>${S.boot.lines.map(l => `<option value="${esc(l.lineId)}">${esc(l.name)}${l.shared ? ' · 공용' + (l.mine ? '' : ' (' + esc(l.ownerName) + ')') : ''}</option>`).join('')}${((S.boot.defaultLines || {})[c.formId] || []).length || (f.defaultLine || []).length ? '<option value="_default">↺ 기본 결재선으로 되돌리기</option>' : ''}</select>
+          <div class="lr"${c.formId === 'EXP' && S.boot.expFixed ? ' style="display:none"' : ''}><select id="c-lines"><option value="">내 결재선 불러오기</option>${S.boot.lines.map(l => `<option value="${esc(l.lineId)}">${esc(l.name)}${l.shared ? ' · 공용' + (l.mine ? '' : ' (' + esc(l.ownerName) + ')') : ''}</option>`).join('')}${((S.boot.defaultLines || {})[c.formId] || []).length || (f.defaultLine || []).length ? '<option value="_default">↺ 기본 결재선으로 되돌리기</option>' : ''}</select>
             <button class="btn sm" data-a="line-save">이 결재선 저장</button></div>
           <div id="c-line"></div></section>
         <section class="blk ed-hide"><h4>참조자</h4><div class="chips" id="c-cc"></div></section>
@@ -708,11 +708,11 @@
     c.line = (c.line || []).filter(s => (s.approvers || []).some(e => !fixedSet.has(e))).map(s => ({ label: '결재', mode: 'AND', approvers: s.approvers.filter(e => !fixedSet.has(e)).slice(0, 1) })).filter(s => s.approvers.length);
     const node = (tag, names, opt) => `<div class="xl-n${opt && opt.fixed ? ' fixed' : ''}"><small>${opt && opt.fixed ? icon('lock') : ''}${esc(tag)}</small><b>${names}</b>${opt && opt.del != null ? `<button type="button" class="ic" data-a="xl-del" data-i="${opt.del}" aria-label="빼기">${icon('x')}</button>` : ''}</div>`;
     const parts = [];
-    if ((fx.finance || []).length) parts.push(node('재무 협조', fx.finance.map(e => esc(person(e).name)).join(', '), { fixed: true }));
+    if ((fx.finance || []).length) parts.push(node('재무', fx.finance.map(e => esc(person(e).name)).join(', '), { fixed: true }));
     if (fx.leader) parts.push(node('부서장', esc(person(fx.leader).name), { fixed: true }));
-    c.line.forEach((s, i) => parts.push(node('결재 ' + (i + 1), esc(person(s.approvers[0]).name), { del: i })));
-    parts.push('<button type="button" class="xl-add" data-a="xl-add">+ 결재자 추가</button>');
-    if (fx.final) parts.push(node('최종 결재', esc(person(fx.final).name) + ' 대표', { fixed: true }));
+    c.line.forEach((s, i) => parts.push(node('결재' + (c.line.length > 1 ? ' ' + (i + 1) : ''), esc(person(s.approvers[0]).name), { del: i })));
+    parts.push('<button type="button" class="xl-add" data-a="xl-add" title="결재자 추가">+ 결재자</button>');
+    if (fx.final) parts.push(node('대표', esc(person(fx.final).name), { fixed: true }));
     $('#c-line').innerHTML = `<div class="xl">${parts.join('<span class="xl-ar">→</span>')}</div><p class="sub xl-tip">🔒 표시는 고정이에요. 결재자를 추가하지 않으면 고정된 사람만으로 올라가요.</p>`;
   }
   function drawLine() {

@@ -479,7 +479,7 @@
       d.innerHTML = `<form method="dialog" class="dlg"><h3>${esc(title)}</h3>${o.text ? `<p class="sub">${esc(o.text)}</p>` : ''}
         ${o.input === false ? '' : `<textarea rows="3" placeholder="${esc(o.placeholder || '')}">${esc(o.value || '')}</textarea>`}
         ${o.check ? `<label class="ckl"><input type="checkbox" id="ask-ck"> ${esc(o.check)}</label>` : ''}
-        <div class="row-btn"><button value="" class="btn">취소</button><button value="ok" class="btn ${o.bad ? 'bad' : 'pri'}">${esc(o.ok || '확인')}</button></div></form>`;
+        <div class="row-btn"><button value="" class="btn" formnovalidate>취소</button><button value="ok" class="btn ${o.bad ? 'bad' : 'pri'}">${esc(o.ok || '확인')}</button></div></form>`;
       d.onclose = () => {
         if (d.returnValue !== 'ok') return res(null);
         const v = o.input === false ? '' : $('textarea', d).value.trim();
@@ -947,7 +947,7 @@
   function formDialog(title, html, ok) {
     return new Promise(res => {
       const d = $('#dlg'); d.onclick = null;
-      d.innerHTML = `<form method="dialog" class="dlg"><h3>${esc(title)}</h3>${html}<div class="row-btn"><button value="" class="btn">취소</button><button value="ok" class="btn pri">${esc(ok || '저장')}</button></div></form>`;
+      d.innerHTML = `<form method="dialog" class="dlg"><h3>${esc(title)}</h3>${html}<div class="row-btn"><button value="" class="btn" formnovalidate>취소</button><button value="ok" class="btn pri">${esc(ok || '저장')}</button></div></form>`;
       d.onclose = () => res(d.returnValue === 'ok' ? Object.fromEntries(new FormData($('form', d))) : null);
       d.returnValue = ''; d.showModal();
     });

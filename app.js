@@ -529,6 +529,7 @@
   /** 드롭다운 선택지: 서버 목록(많이 쓴 순) 우선, 없으면 서식에 적힌 options */
   const comboOpts = fd => {
     const all = (fd.list && S.boot.options[fd.list]) || fd.options || [];
+    if (fd.byOrg) { const og = S.boot.options[fd.list + '@' + ((S.boot.me || {}).orgId || '')]; if (og && og.length) return og; } // 사업장별 목록이 있으면 그것만 (예: 라오 = 라브 법인카드)
     if (!fd.byTeam) return all;
     const mine = (S.boot.options[fd.list + '@' + ((S.boot.me || {}).teamId || '')] || []);
     return mine.concat(all.filter(x => !mine.includes(x)));

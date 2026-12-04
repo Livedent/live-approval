@@ -1672,11 +1672,11 @@ var Engine = (function () {
       rejected: function (x) { return (x.status === 'rejected' || x.status === 'withdrawn') && (x.author === e || mineActed(x, ['rejected', 'approved'])); },
       cc: function (x) { return x.status !== 'draft' && (x.cc || []).indexOf(e) >= 0; },
       draft: function (x) { return x.status === 'draft' && x.author === e; },
-      all: function (x) { return x.status !== 'draft' && canView(x, st(x), c); },
+      all: function (x) { return x.status !== 'draft' && x.source !== 'sample' && canView(x, st(x), c); }, // 예시 문서는 '예시 문서'함에서만
       sample: function (x) { return x.source === 'sample' && canView(x, st(x), c); },
       legacy: function (x) { return x.source === 'legacy' && canView(x, st(x), c); },
       // 내가 볼 수 있는 전체 문서 중 상태별 (다른 사람이 올린 문서 포함)
-      alldone: function (x) { return x.status === 'done' && x.source !== 'sample' && x.source !== 'legacy' && canView(x, st(x), c); },
+      alldone: function (x) { return x.status === 'done' && x.source !== 'sample' && canView(x, st(x), c); }, // 마이라이브 복사본도 같이 (사용자 요청 2026-12-04)
       allprogress: function (x) { return x.status === 'progress' && canView(x, st(x), c); },
       allrejected: function (x) { return (x.status === 'rejected' || x.status === 'withdrawn') && canView(x, st(x), c); }
     };
@@ -3079,6 +3079,12 @@ function upgrade_() {
     if (exp11) Db.update('Forms', exp11, { fields: EXP_FIELDS });
     Db.setCfg('formsVersion', 11, '서식 항목 버전 (자동)');
   }
+  // v0.9.3: 결제방식을 사업장별 카드 목록으로 (라오 = 라브 법인카드 끝 4자리) — 한 번만
+  if (Number(Db.cfg('formsVersion', 0)) < 12) {
+    var exp12 = Db.one('Forms', 'formId', 'EXP');
+    if (exp12) Db.update('Forms', exp12, { fields: EXP_FIELDS });
+    Db.setCfg('formsVersion', 12, '서식 항목 버전 (자동)');
+  }
   // v0.7.10: 출고요청서 결재 = 최형철·이재명·최정우, 협조 = 이정호 (사용자 요청 2026-12-04) — 한 번만
   if (!Db.cfg('shipCoop', '')) {
     var pick = function (names) { var out = []; names.forEach(function (n) { var u = Db.rows('Users').filter(function (x) { return x.name === n && x.status === 'active'; })[0]; if (u) out.push(u.email); }); return out; };
@@ -3202,7 +3208,7 @@ var EXP_FIELDS = [
   { key: 'currency', label: '통화', type: 'select', display: 'chips', inline: true, options: ['원화', '외화'], def: '원화' },
   { key: 'fxCur', label: '외화 종류', type: 'select', display: 'chips', inline: true, options: ['USD', 'CNY', 'JPY', 'EUR'], required: true, def: 'USD', showIf: { field: 'currency', eq: '외화' } },
   { key: 'fxAmount', label: '외화 금액', type: 'number', required: true, placeholder: '예: 320', showIf: { field: 'currency', eq: '외화' } },
-  { key: 'payMethod', label: '결제방식', type: 'combo', list: 'payMethod', required: true, def: '계좌이체' },
+  { key: 'payMethod', label: '결제방식', type: 'combo', list: 'payMethod', byOrg: true, required: true, def: '계좌이체' },
   { key: 'payDate', label: '지급 요청일', type: 'date', required: true },
   { key: 'bank', label: '입금 은행', type: 'text', placeholder: '예: 국민은행', showIf: { field: 'payMethod', eq: '계좌이체' } },
   { key: 'account', label: '계좌번호 / 예금주', type: 'text', placeholder: '예: 123-456-789 / 홍길동', showIf: { field: 'payMethod', eq: '계좌이체' } },

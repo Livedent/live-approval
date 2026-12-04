@@ -923,30 +923,37 @@
     const d = await run(() => api('dashboard'));
     if (!d) return;
     S.dash = d; S.dsel = new Set();
-    if (!S.dtab || S.dtabAuto) { S.dtab = d.me.todo ? 'todo' : (d.myDocs.length ? 'mine' : 'todo'); S.dtabAuto = true; }
     drawDash();
   }
   const isShp = x => x.formId === 'SHP';
   function drawDash() {
-    const d = S.dash, m = d.me, tab = S.dtab;
+    const d = S.dash, m = d.me;
+    if (S.dtab !== 'cc') S.dtab = 'mine'; // 아래 상자는 내가 올린 문서 / 참조
+    const tab = S.dtab;
     const forms = (S.boot.forms || []).slice().sort((a, b) => (b.formId === 'SHP') - (a.formId === 'SHP'));
     const newBtns = forms.map((f, i) => `<button class="btn sm ${i === 0 ? 'pri' : ''}" data-a="dash-new" data-f="${esc(f.formId)}">+ ${esc(f.name)}</button>`).join('');
-    const k = (key, label, n, sub, cls) => `<button type="button" class="dk ${tab === key ? 'on' : ''} ${cls || ''}" data-a="dash-tab" data-t="${key}"><small>${label}</small><b>${n}<i>건</i></b><span>${sub}</span></button>`;
+    const k = (key, label, n, sub, cls) => `<button type="button" class="dk ${cls || ''}" data-a="dash-tab" data-t="${key}"><small>${label}</small><b>${n}<i>건</i></b><span>${sub}</span></button>`;
     const rejN = d.myDocs.filter(x => x.status === 'rejected').length;
     const late = n => n >= 2 ? `<span class="dl-late">대기 ${n}일</span>` : (n === 1 ? '<span class="dl-wait">어제부터</span>' : '<span class="dl-wait">오늘</span>');
     const amt = x => x.amount ? ` · ${won(x.amount)}` : '';
     const chip = x => `<span class="chip k-${esc(x.formId === 'SHP' ? '출고' : x.formId === 'EXP' ? '지출' : '기안')}">${esc(x.formName)}</span>`;
-    let body = '', bulk = '';
-    if (tab === 'todo') {
-      const shp = d.todo.filter(isShp);
-      if (shp.length) bulk = `<div class="dl-bulk"><label class="ck"><input type="checkbox" data-a="dash-ckall" ${S.dsel.size && S.dsel.size === shp.length ? 'checked' : ''}> 출고요청서 ${shp.length}건 전체 선택</label><span class="grow"></span><button class="btn sm pri" data-a="dash-bulk" ${S.dsel.size ? '' : 'disabled'}>선택 ${S.dsel.size}건 승인</button></div>`;
-      body = d.todo.length ? d.todo.map(x => `<div class="dl-row">
-          ${isShp(x) ? `<label class="ck"><input type="checkbox" data-a="dash-ck" data-id="${esc(x.docId)}" ${S.dsel.has(x.docId) ? 'checked' : ''}></label>` : '<span></span>'}
-          <a class="dl-main" href="#/doc/${esc(x.docId)}"><b>${esc(x.title || '(제목 없음)')}</b>
-            <div class="dl-meta">${chip(x)}<span class="dl-role">${esc(x.role)}</span><span>기안 ${esc(x.authorName)}${amt(x)}</span>${late(x.days)}${x.others.length ? `<span>함께 결재: ${x.others.map(esc).join(', ')}</span>` : ''}${x.approved.length ? `<span>승인함: ${x.approved.map(esc).join(', ')}</span>` : ''}</div></a>
-          <div class="dl-act">${isShp(x) ? `<button class="btn sm bad" data-a="dash-reject" data-id="${esc(x.docId)}">반려</button><button class="btn sm pri" data-a="dash-approve" data-id="${esc(x.docId)}">${icon('check')} 승인</button>` : `<a class="btn sm" href="#/doc/${esc(x.docId)}">열어서 결재</a>`}</div></div>`).join('')
-        : '<div class="dl-empty">결재할 문서가 없어요</div>';
-    } else if (tab === 'mine') {
+    // 왼쪽: 결재할 문서
+    const shp = d.todo.filter(isShp);
+    const bulk = shp.length ? `<div class="dl-bulk"><label class="ck"><input type="checkbox" data-a="dash-ckall" ${S.dsel.size && S.dsel.size === shp.length ? 'checked' : ''}> 출고요청서 ${shp.length}건 전체 선택</label><span class="grow"></span><button class="btn sm pri" data-a="dash-bulk" ${S.dsel.size ? '' : 'disabled'}>선택 ${S.dsel.size}건 승인</button></div>` : '';
+    const todoRows = d.todo.length ? d.todo.map(x => `<div class="dl-row">
+        ${isShp(x) ? `<label class="ck"><input type="checkbox" data-a="dash-ck" data-id="${esc(x.docId)}" ${S.dsel.has(x.docId) ? 'checked' : ''}></label>` : '<span></span>'}
+        <a class="dl-main" href="#/doc/${esc(x.docId)}"><b>${esc(x.title || '(제목 없음)')}</b>
+          <div class="dl-meta">${chip(x)}<span class="dl-role">${esc(x.role)}</span><span>기안 ${esc(x.authorName)}${amt(x)}</span>${late(x.days)}${x.others.length ? `<span>함께 결재: ${x.others.map(esc).join(', ')}</span>` : ''}${x.approved.length ? `<span>승인함: ${x.approved.map(esc).join(', ')}</span>` : ''}</div></a>
+        <div class="dl-act">${isShp(x) ? `<button class="btn sm bad" data-a="dash-reject" data-id="${esc(x.docId)}">반려</button><button class="btn sm pri" data-a="dash-approve" data-id="${esc(x.docId)}">${icon('check')} 승인</button>` : `<a class="btn sm" href="#/doc/${esc(x.docId)}">열어서 결재</a>`}</div></div>`).join('')
+      : '<div class="dl-empty">결재할 문서가 없어요</div>';
+    // 오른쪽: 결재 완료된 문서 (최근 2주)
+    const doneRows = (d.done || []).length ? d.done.map(x => `<div class="dl-row dl-row2">
+        <a class="dl-main" href="#/doc/${esc(x.docId)}"><b>${esc(x.title || '(제목 없음)')}</b>
+          <div class="dl-meta">${chip(x)}${x.mine ? '<span class="dl-role">내가 올림</span>' : ''}${x.iApproved ? '<span class="dl-ok">내가 결재</span>' : ''}<span>기안 ${esc(x.authorName)}${amt(x)}</span><span class="dl-done">${day(x.doneAt)} 완료</span></div></a></div>`).join('')
+      : '<div class="dl-empty">최근 2주 동안 결재 완료된 문서가 없어요</div>';
+    // 아래: 내가 올린 문서 / 참조
+    let body = '';
+    if (tab === 'mine') {
       body = d.myDocs.length ? d.myDocs.map(x => x.status === 'rejected' ? `<div class="dl-row"><span></span>
           <a class="dl-main" href="#/doc/${esc(x.docId)}"><b>${esc(x.title || '(제목 없음)')}</b>
             <div class="dl-meta">${chip(x)}<span class="dl-late">반려</span><span>${esc(x.rejectBy)}${x.rejectNote ? ': "' + esc(x.rejectNote) + '"' : ''}</span><span>${day(x.at)}</span></div></a>
@@ -967,11 +974,15 @@
       <div class="dk-row">
         ${k('todo', '결재할 문서', m.todo, m.todo ? (m.oldest >= 2 ? '가장 오래된 것 ' + m.oldest + '일째' : '오늘 처리하면 돼요') : '밀린 결재가 없어요', m.todo ? 'hot' : '')}
         ${k('mine', '내가 올려서 진행 중', m.progress, '누가 남았는지 아래에서 확인', '')}
-        ${k('mine', '반려 · 다시 올릴 것', rejN, '최근 30일', rejN ? 'warn' : '').replace('dk on', 'dk')}
+        ${k('mine', '반려 · 다시 올릴 것', rejN, '최근 30일', rejN ? 'warn' : '')}
       </div>
-      <section class="dl-box">
-        <div class="dl-tabs"><button class="${tab === 'todo' ? 'on' : ''}" data-a="dash-tab" data-t="todo">결재할 문서 <em>${d.todo.length}</em></button><button class="${tab === 'mine' ? 'on' : ''}" data-a="dash-tab" data-t="mine">내가 올린 문서 <em>${d.myDocs.length}</em></button><button class="${tab === 'cc' ? 'on' : ''}" data-a="dash-tab" data-t="cc">참조 <em>${d.cc.length}</em></button></div>
-        ${bulk}${body}
+      <div class="dl-two">
+        <section class="dl-box" id="dash-todo"><h3 class="dl-h">결재할 문서 <em>${d.todo.length}</em><a href="#/box/todo">결재 대기함 ›</a></h3>${bulk}${todoRows}</section>
+        <section class="dl-box" id="dash-done"><h3 class="dl-h">결재 완료된 문서 <small>최근 2주</small><em class="g">${(d.done || []).length}</em><a href="#/box/alldone">전체 보기 ›</a></h3>${doneRows}</section>
+      </div>
+      <section class="dl-box" id="dash-mine">
+        <div class="dl-tabs"><button class="${tab === 'mine' ? 'on' : ''}" data-a="dash-tab" data-t="mine">내가 올린 문서 <em>${d.myDocs.length}</em></button><button class="${tab === 'cc' ? 'on' : ''}" data-a="dash-tab" data-t="cc">참조 <em>${d.cc.length}</em></button></div>
+        ${body}
       </section>`;
   }
   async function dashAfter(msg) { toast(msg); const d = await run(() => api('dashboard')); if (d) { S.dash = d; S.dsel = new Set(); drawDash(); const c = await api('list', { box: 'todo', limit: 1 }).catch(() => null); if (c && c.counts) { S.boot.counts = c.counts; renderBoxes(); } } }
@@ -1191,7 +1202,7 @@
     },
     approve: async b => { const v = await ask('승인할까요?', { placeholder: '의견 (선택)', ok: '승인' }); if (v === null) return; afterAct(await run(() => api('act', { docId: S.doc.doc.docId, op: 'approve', comment: v }), b), '승인했습니다', true); },
     'dash-new': b => newCmp(b.dataset.f),
-    'dash-tab': b => { S.dtab = b.dataset.t; S.dtabAuto = false; drawDash(); },
+    'dash-tab': b => { const t = b.dataset.t; if (t === 'todo') { const el = $('#dash-todo'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; } S.dtab = t; drawDash(); const el = $('#dash-mine'); if (el && b.classList.contains('dk')) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); },
     'dash-ck': b => { const id = b.dataset.id; if (b.checked) S.dsel.add(id); else S.dsel.delete(id); drawDash(); },
     'dash-ckall': b => { const shp = S.dash.todo.filter(isShp); S.dsel = new Set(b.checked ? shp.map(x => x.docId) : []); drawDash(); },
     'dash-approve': async b => { const r = await run(() => api('act', { docId: b.dataset.id, op: 'approve', comment: '' }), b); if (r) dashAfter('승인했습니다'); },

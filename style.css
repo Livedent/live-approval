@@ -621,3 +621,15 @@ body.doc2-open .panel2 { display: flex; }
 .dl-act { display: flex; gap: 6px; }
 .dl-empty { padding: 16px 0; color: var(--sub); font-size: 13px; }
 @media (max-width: 760px) { .dk-row { grid-template-columns: 1fr 1fr 1fr; gap: 6px; } .dk { padding: 10px; } .dk b { font-size: 22px; } .dk span { display: none; } .dl-row { grid-template-columns: 22px 1fr; } .dl-act { grid-column: 2; } .dash-new { width: 100%; } }
+
+/* 대시보드: 결재할 문서 | 결재 완료된 문서 나란히 */
+.dl-two { display: grid; grid-template-columns: 1.15fr 1fr; gap: 12px; margin-bottom: 12px; align-items: start; }
+.dl-h { display: flex; align-items: center; gap: 8px; font-size: 15px; margin: 12px 0 4px; }
+.dl-h small { color: var(--sub); font-weight: 400; font-size: 12px; }
+.dl-h em { font-style: normal; font-size: 12px; background: var(--pri-w); color: var(--pri); border-radius: 10px; padding: 1px 8px; }
+.dl-h em.g { background: #dcfce7; color: #15803d; }
+.dl-h a { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--sub); text-decoration: none; }
+.dl-row2 { grid-template-columns: 1fr; }
+.dl-ok { background: #dcfce7; color: #15803d; font-weight: 600; border-radius: 6px; padding: 1px 7px; font-size: 11px; }
+.dl-done { color: #15803d; }
+@media (max-width: 1100px) { .dl-two { grid-template-columns: 1fr; } }

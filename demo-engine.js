@@ -814,13 +814,14 @@ var Dash = (function () {
 
     var me = { todo: 0, oldest: 0, progress: 0, rejected: 0, doneMonth: 0, drafts: drafts };
     var allS = { done: 0, doneMonth: 0, progress: 0, rejected: 0 }, doneList = [];
-    var todoList = [], myDocs = [], ccList = [], waiting = [], person = {}, orgStat = {}, teamStat = {}, month = {}, typeStat = {};
+    var todoList = [], myDocs = [], ccList = [], doneMine = [], waiting = [], person = {}, orgStat = {}, teamStat = {}, month = {}, typeStat = {};
 
     docs.forEach(function (x) {
       var st = (byDoc[x.docId] || []).slice().sort(function (a, b) { return a.seq - b.seq; });
       var pend = st.filter(function (r) { return r.status === 'pending'; });
       var amt = num(x.amount), o = x.orgId || '-', t = x.teamId || '-';
       // 내가 볼 수 있는 전체 문서 현황 (다른 사람이 올린 문서 포함)
+      if (x.status === 'done' && days(x.doneAt || x.updatedAt, now) <= 14) doneMine.push({ docId: x.docId, docNo: x.docNo, title: x.title, authorName: x.authorName, formId: x.formId, formName: x.formName, amount: x.amount, doneAt: x.doneAt || x.updatedAt, mine: x.author === e, iApproved: st.some(function (r) { return r.approver === e && r.status === 'approved'; }) });
       if (x.status === 'done') {
         allS.done++; if (ym(x.doneAt) === thisYm) allS.doneMonth++;
         doneList.push({ docId: x.docId, docNo: x.docNo, title: x.title, authorName: x.authorName, team: teams[x.teamId] ? teams[x.teamId].team : x.team, org: orgs[x.orgId] ? orgs[x.orgId].name : '', formName: x.formName, amount: x.amount, doneAt: x.doneAt || x.updatedAt });
@@ -878,6 +879,7 @@ var Dash = (function () {
       doneRecent: doneList.sort(function (a, b) { return String(b.doneAt) > String(a.doneAt) ? 1 : -1; }).slice(0, 12),
       todo: todoList.sort(byDays).slice(0, 50),
       myDocs: myDocs.sort(function (a, b) { return (a.status === 'rejected' ? 0 : 1) - (b.status === 'rejected' ? 0 : 1); }).slice(0, 30),
+      done: doneMine.sort(function (a, b) { return String(b.doneAt) > String(a.doneAt) ? 1 : -1; }).slice(0, 15),
       cc: ccList.sort(function (a, b) { return String(b.at) > String(a.at) ? 1 : -1; }).slice(0, 20),
       reportable: canReport(c),
       waiting: waiting.sort(byDays).slice(0, 12),
@@ -897,13 +899,13 @@ var Dash = (function () {
   /** 첫 화면(대시보드): 내 할 일만. 회사 전체 통계는 report 로 분리 */
   function mine(d, c) {
     var b = build(d, c);
-    return { me: b.me, todo: b.todo, myDocs: b.myDocs, cc: b.cc, reportable: b.reportable, total: b.total };
+    return { me: b.me, todo: b.todo, done: b.done, myDocs: b.myDocs, cc: b.cc, reportable: b.reportable, total: b.total };
   }
   /** 결재 현황 리포트: 대표·재무·최고관리자·전체 열람만 */
   function report(d, c) {
     if (!canReport(c)) throw err_('forbidden', '대표·재무·최고관리자만 볼 수 있습니다');
     var b = build(d, c);
-    delete b.todo; delete b.myDocs; delete b.cc;
+    delete b.todo; delete b.myDocs; delete b.cc; delete b.done;
     return b;
   }
   return { build: build, mine: mine, report: report };

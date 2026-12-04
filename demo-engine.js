@@ -23,7 +23,7 @@ var PUBLIC_ACTIONS = { me: 1, teams: 1, register: 1 };
 // 데이터를 바꾸는 동작은 잠금(LockService) 안에서 실행
 var WRITE_ACTIONS = {
   register: 1, save: 1, submit: 1, act: 1, bulkApprove: 1, withdraw: 1, addApprover: 1,
-  comment: 1, remove: 1, lineSave: 1, lineDelete: 1, adminUpdateUser: 1, adminBulk: 1, teamSave: 1, orgSave: 1, attachFolderSave: 1, docEdit: 1, adminUpdateUsers: 1, sampleLoad: 1, sampleClear: 1, notifyMute: 1, shipFlowSet: 1, flowDocSet: 1, mailSet: 1, shipFinanceClean: 1, shipLineSet: 1, notifyUserSet: 1, flowMatch: 1, shipFlowTest: 1, reqFlowTest: 1, legacyCheck: 1, legacyImport: 1, legacyClear: 1, drivesSync: 1, shipCheck: 1, shipResync: 1, shareSet: 1, prefsSave: 1, guideSave: 1, reqSave: 1, reqAct: 1
+  comment: 1, remove: 1, lineSave: 1, lineDelete: 1, adminUpdateUser: 1, adminBulk: 1, teamSave: 1, orgSave: 1, attachFolderSave: 1, docEdit: 1, adminUpdateUsers: 1, sampleLoad: 1, sampleClear: 1, notifyMute: 1, shipFlowSet: 1, flowDocSet: 1, mailSet: 1, shipFinanceClean: 1, shipLineSet: 1, notifyUserSet: 1, flowMatch: 1, shipFlowTest: 1, reqFlowTest: 1, legacyCheck: 1, legacyImport: 1, legacyClear: 1, drivesSync: 1, shipCheck: 1, shipResync: 1, shipCleanClosed: 1, shareSet: 1, prefsSave: 1, guideSave: 1, reqSave: 1, reqAct: 1
 };
 
 var ROUTES = {
@@ -74,6 +74,7 @@ var ROUTES = {
   drivesStatus: function (d, c) { return Drives.status(c); },
   shipCheck: function (d, c) { return Ship.check(c); },
   shipResync: function (d, c) { return Ship.resync(d, c); },
+  shipCleanClosed: function (d, c) { return Ship.cleanClosed(c); },
   shareSet: function (d, c) { return Engine.shareSet(d, c); },
   dashboard: function (d, c) { return Dash.build(d, c); },
   prefsSave: function (d, c) { return Org.prefsSave(d, c); },
@@ -896,7 +897,7 @@ var Dash = (function () {
  *   K 블로거 닉네임 / L 빈칸 / M 상품 출고일 / N 전자결재 문서번호 / O 송장번호
  * 규칙
  *  - 상신: 시트 맨 위(2행)에 새 줄을 끼워 넣고 J = '예정'
- *  - 최종 승인: 그 문서번호 줄의 J = '승인' / 반려: '반려' / 회수: 줄 삭제
+ *  - 최종 승인: 그 문서번호 줄의 J = '승인' / 반려·회수: 줄 삭제
  *  - 내용 수정(출고요청서 문서를 고침): 같은 문서번호 줄을 제자리에서 고친다. K(닉네임), M(출고일), O(송장번호)는 건드리지 않는다.
  *  - 시트 연결이 안 되어도 결재는 멈추지 않는다. 실패는 ShipLog 탭에 남긴다.
  */
@@ -999,7 +1000,7 @@ var Ship = (function () {
       var n;
       if (ev === 'submit') n = sync(d, '예정');
       else if (ev === 'done') { sync(d, '승인'); n = 1; }
-      else if (ev === 'reject') n = setStatus(d.docNo, '반려');
+      else if (ev === 'reject') n = removeRows(d.docNo); // 반려되면 시트 줄도 지운다 (2026-12-04 사용자 요청)
       else if (ev === 'withdraw') n = removeRows(d.docNo);
       else if (ev === 'edit') n = sync(d, d.status === 'done' ? '승인' : (d.status === 'rejected' ? '반려' : '예정'));
       log(d.docNo, ev, true, n + '줄');
@@ -1020,14 +1021,20 @@ var Ship = (function () {
   }
   function recent() { return Db.rows('ShipLog').slice(-12).reverse().map(Db.strip); }
 
+  /** 최고관리자: 반려·회수된 출고요청서의 시트 줄을 한 번에 지운다 */
+  function cleanClosed(c) {
+    if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다');
+    var out = {};
+    Db.rows('Docs').forEach(function (x) { if (x.formId === 'SHP' && x.docNo && enabled(x) && x.source !== 'sample' && x.source !== 'legacy' && (x.status === 'rejected' || x.status === 'withdrawn')) { var n = removeRows(x.docNo); if (n) { out[x.docNo] = n; log(x.docNo, 'clean', true, n + '줄 삭제'); } } });
+    return { removed: out };
+  }
   /** 최고관리자: 한 문서를 시트에 다시 맞추기 */
   function resync(d, c) {
     if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다');
     var x = Db.one('Docs', 'docId', d.docId);
     if (!x || x.formId !== 'SHP' || !x.docNo || x.source === 'sample' || x.source === 'legacy') throw err_('invalid', '상신된 출고요청서만 다시 쓸 수 있습니다');
     if (!enabled(x)) throw err_('invalid', '발송리스트 시트가 지정되지 않았습니다');
-    if (x.status === 'withdrawn' || x.status === 'deleted') throw err_('invalid', '회수·삭제된 문서입니다');
-    var n = sync(x, x.status === 'done' ? '승인' : (x.status === 'rejected' ? '반려' : '예정'));
+    var n = (x.status === 'withdrawn' || x.status === 'deleted' || x.status === 'rejected') ? removeRows(x.docNo) : sync(x, x.status === 'done' ? '승인' : '예정'); // 반려·회수는 줄 삭제
     log(x.docNo, 'resync', true, n + '줄');
     return { rows: n };
   }
@@ -1105,7 +1112,7 @@ var Ship = (function () {
     return ('[출고] ' + (data.category || '출고') + (why ? ' - ' + why : '') + (first ? ' · ' + first + (n > 1 ? ' 외 ' + (n - 1) + '명' : '') : '') + ' · 제품 ' + Object.keys(kinds).length + '종').slice(0, 200);
   }
 
-  return { normalize: normalize, title: title, flowText: flowText, flowDone: flowDone, flowTest: flowTest, setFlowHook: function (f) { flowHook = f; }, onEvent: onEvent, check: check, resync: resync, linesOf: linesOf, _hook: function (f) { sheetHook = f; } };
+  return { normalize: normalize, title: title, flowText: flowText, flowDone: flowDone, flowTest: flowTest, setFlowHook: function (f) { flowHook = f; }, onEvent: onEvent, check: check, resync: resync, cleanClosed: cleanClosed, linesOf: linesOf, _hook: function (f) { sheetHook = f; } };
 })();
 
 // ===== Drives.gs =====

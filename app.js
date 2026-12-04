@@ -1052,7 +1052,7 @@
         <div class="oset"><label class="fl" style="flex:1"><span>폴더 링크</span><input id="af-url" value="${esc(ch.attachFolder || '')}" placeholder="https://drive.google.com/drive/folders/..."></label><button class="btn sm" data-a="attach-folder">폴더 지정</button></div>
         <p class="sub">공유 드라이브가 없는 부서의 첨부만 이 폴더(부서별 하위 폴더)에 저장돼요.</p></div></details></section>
     <section class="oc"><h3>출고요청 → 발송리스트 시트 <small>출고요청서가 시트에 자동으로 입력돼요</small></h3>
-      <p class="sub">상신하면 시트 맨 위에 "예정"으로 들어가고, 최종 승인되면 "승인", 반려되면 "반려", 회수하면 줄이 지워져요. 시트 내용을 고치려면 시트가 아니라 출고요청서 문서의 "내용 수정"을 쓰세요(같은 문서번호 줄이 함께 고쳐지고 송장번호는 그대로 남아요).</p>
+      <p class="sub">상신하면 시트 맨 위에 "예정"으로 들어가고, 최종 승인되면 "승인", 반려되거나 회수하면 줄이 지워져요. 시트 내용을 고치려면 시트가 아니라 출고요청서 문서의 "내용 수정"을 쓰세요(같은 문서번호 줄이 함께 고쳐지고 송장번호는 그대로 남아요).</p>
       <div class="oset"><button class="btn sm" data-a="ship-check">연결 확인</button></div>
       <div id="ship-res">${S.org.ship ? S.org.ship : ''}</div></section>
       <p class="hint">사업장마다 문서 기본 공개 범위를 정하고, 부서마다 따로 바꾸거나 다른 부서에 문서를 열어 줄 수 있어요. 대표·재무·최고관리자는 설정과 관계없이 모든 문서를 봅니다.</p>

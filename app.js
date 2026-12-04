@@ -408,10 +408,12 @@
     if (c.copy && d.status !== 'draft' && d.source !== 'sample') more.push(`<button class="mi" data-a="copy">복제해서 작성 <small>같은 내용으로 새 문서</small></button>`);
     if (c.addApprover) more.push(`<button class="mi" data-a="add-approver">결재자 추가</button>`);
     if (c.shipResync) more.push(`<button class="mi" data-a="ship-resync">발송리스트에 다시 쓰기 <small>관리자: 시트가 어긋났을 때</small></button>`);
-    if (c.reject) acts.push(`<button class="btn bad" data-a="reject">반려</button>`);
-    if (c.decide) acts.push(`<button class="btn" data-a="decide">전결</button>`);
-    if (c.approve) acts.push(`<button class="btn pri" data-a="approve">${icon('check')} 승인</button>`);
-    if (more.length) acts.unshift(`<div class="more-w"><button class="btn" data-a="more-toggle">더보기 ▾</button><div class="more-m">${more.join('')}</div></div>`);
+    // 결재 버튼은 결재라인 바로 아래 (직관적으로)
+    const decide = [];
+    if (c.reject) decide.push(`<button class="btn bad" data-a="reject">반려</button>`);
+    if (c.decide) decide.push(`<button class="btn" data-a="decide">전결</button>`);
+    if (c.approve) decide.push(`<button class="btn pri" data-a="approve">${icon('check')} 승인</button>`);
+    if (more.length) acts.push(`<div class="more-w"><button class="btn" data-a="more-toggle">더보기 ▾</button><div class="more-m">${more.join('')}</div></div>`);
     return `
       <div class="ph"><button class="ic" data-a="${ro ? 'close-doc2' : 'close-doc'}" aria-label="닫기">${icon('x')}</button><span class="chip k-${esc(d.kind)}">${esc(d.formName)}</span>
         <span class="badge b-${d.status}">${ST[d.status] || d.status}</span><span class="grow"></span><small>${esc(d.docNo)}</small></div>
@@ -420,6 +422,7 @@
         <div class="meta">${esc(d.authorName)} · ${esc(d.team)} · ${day(d.submittedAt || d.createdAt)}${d.amount !== '' && d.amount != null ? ' · <b>' + won(d.amount) + '</b>' : ''}</div>
         ${g.share ? `<div class="shr"><span class="chip">${icon('shield')} ${esc(g.share.org || '')} · ${esc(g.share.visLabel)}</span>${g.share.with.map(w => `<span class="chip">${esc(w.kind)}: ${esc(w.name)}</span>`).join('')}${c.share ? '<button class="btn sm" data-a="share-edit">공유 설정</button>' : ''}</div>` : ''}
         ${line ? `<div class="line">${line}</div>` : ''}
+        ${!ro && decide.length ? `<div class="decide-bar">${c.approve ? '<span class="dz-t">내 결재 차례예요</span>' : '<span class="dz-t">최종 승인 전이라 반려할 수 있어요</span>'}<span class="grow"></span>${decide.join('')}</div>` : ''}
         <dl class="fields">${fields}</dl>
         ${(g.related || []).length ? `<h4>연관 문서 ${g.related.length}</h4><div class="rel">${g.related.map(x => `<a href="#/doc/${esc(x.docId)}" data-a="open-rel" data-id="${esc(x.docId)}"><div><b>${esc(x.title || '(제목 없음)')}</b><small>${esc(x.dir)} · ${esc(x.formName)} · ${esc(x.docNo)}</small></div><span class="badge b-${x.status}">${ST[x.status] || x.status}</span></a>`).join('')}</div>${ro ? '' : '<p class="sub" style="font-size:12px;margin:6px 0 0">누르면 오른쪽에 나란히 열려요 (PC)</p>'}` : ''}
         ${d.source === 'legacy' ? `<p class="hint">마이라이브에서 <b>복사</b>한 문서입니다 (원본 번호 ${esc(d.legacyNo)}). 이전 기록이라 결재·알림·대시보드 통계에는 포함되지 않아요. 원본 첨부파일은 마이라이브에 있습니다.</p>` : ''}

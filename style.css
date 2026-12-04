@@ -581,3 +581,10 @@ body.doc2-open .panel2 { display: flex; }
 .stp.wide .sp { flex: 0 0 130px; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: #fff; margin: 0; }
 .stp.wide .sp.s-approved { background: #f0fdf4; border-color: #bbf7d0; }
 .stp.wide .sp.s-pending { background: #fffbeb; border-color: #fde68a; }
+
+/* 결재 버튼: 결재라인 바로 아래 */
+.decide-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 10px 0 16px; padding: 10px 12px; border: 1px solid #c7d2fe; background: #eef2ff; border-radius: 12px; }
+.decide-bar .grow { flex: 1; }
+.decide-bar .dz-t { font-size: 13px; font-weight: 600; color: #3730a3; }
+.decide-bar .btn { min-width: 96px; }
+@media (max-width: 760px) { .decide-bar .btn { flex: 1; min-width: 0; } .decide-bar .grow { display: none; } .decide-bar .dz-t { flex-basis: 100%; } }

@@ -563,3 +563,5 @@ body.doc2-open .panel2 { display: flex; }
 .rcp-it .q { text-align: center; }
 .rv { display: grid; gap: 8px; } .rvb { border: 1px solid var(--line2); border-radius: 10px; padding: 8px 10px; background: #fafbff; } .rvb ul { margin: 6px 0 0; padding-left: 18px; }
 @media (max-width: 760px) { .rcp-line { grid-template-columns: 1fr; } }
+
+.sp b .slb { font-style: normal; font-size: 11px; font-weight: 600; color: #b45309; background: #fef3c7; border-radius: 6px; padding: 1px 6px; margin-left: 4px; }

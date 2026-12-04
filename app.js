@@ -394,9 +394,9 @@
   const PVOK = /\.(png|jpe?g|gif|webp|bmp|pdf|txt)$/i;
   function docHtml(g, ro) {
     const d = g.doc, c = ro ? {} : g.can, f = g.form;
-    const line = groupSteps(g.steps).map(rows => `<div class="stp${rows.some(r => r.status === 'pending') ? ' now' : ''}">
-        <div class="sl">${esc(rows[0].label)}${rows[0].locked === 'Y' ? icon('lock') : ''}${rows.length > 1 ? `<span>· ${rows[0].mode === 'OR' ? '1명' : '전원'}</span>` : ''}</div>
-        ${rows.map(r => `<div class="sp s-${r.status}"><b>${esc(r.approverName)}</b><small>${r.status === 'pending' ? '결재 안 함 · ' + (dleft(r.pendingAt) > 0 ? dleft(r.pendingAt) + '일째' : '오늘부터') : (SS[r.status] || r.status)}${r.actedAt ? ' · ' + day(r.actedAt) : ''}</small>${r.comment ? `<q>${esc(r.comment)}</q>` : ''}</div>`).join('')}</div>`).join('');
+    const line = groupSteps(g.steps).map(rows => { const hl = rows.every(r => r.label === rows[0].label) ? rows[0].label : '결재'; return `<div class="stp${rows.some(r => r.status === 'pending') ? ' now' : ''}">
+        <div class="sl">${esc(hl)}${rows[0].locked === 'Y' ? icon('lock') : ''}${rows.length > 1 ? `<span>· ${rows[0].mode === 'OR' ? '1명' : '전원'}</span>` : ''}</div>
+        ${rows.map(r => `<div class="sp s-${r.status}"><b>${esc(r.approverName)}${r.label !== hl ? ` <i class="slb">${esc(r.label)}</i>` : ''}</b><small>${r.status === 'pending' ? '결재 안 함 · ' + (dleft(r.pendingAt) > 0 ? dleft(r.pendingAt) + '일째' : '오늘부터') : (SS[r.status] || r.status)}${r.actedAt ? ' · ' + day(r.actedAt) : ''}</small>${r.comment ? `<q>${esc(r.comment)}</q>` : ''}</div>`).join('')}</div>`; }).join('');
     const fields = (f.fields || []).filter(fd => visible(fd, d.data || {})).map(fd => `<div class="fv"><dt>${esc(fd.label)}</dt><dd>${fd.type === 'recipients' ? rcpView(shpRecips(d.data)) : fieldView(fd, (d.data || {})[fd.key])}</dd></div>`).join('');
     const files = (d.files || []).map(x => x.kind === 'link' ? `<div class="file">${icon('clip')}<span>${esc(x.name)} <small>(드라이브 링크)</small></span><a class="btn sm" href="${esc(x.url)}" target="_blank" rel="noopener">열기</a></div>` : `<div class="file">${icon('clip')}<span>${esc(x.name)}</span>${PVOK.test(x.name) ? `<button class="btn sm" data-a="pv" data-f="${esc(x.fileId)}" data-doc="${esc(d.docId)}">미리보기</button>` : ''}<button class="btn sm" data-a="dl" data-f="${esc(x.fileId)}" data-doc="${esc(d.docId)}">받기</button></div>`).join('');
     const acts = [];
@@ -529,7 +529,7 @@
           <label class="btn sm">사진 촬영<input type="file" accept="image/*" capture="environment" hidden id="c-cam"></label>
           <button type="button" class="btn sm" data-a="link-add">${icon('clip')} 드라이브 링크 추가</button>${myTeamDrive() ? `<a class="btn sm" href="${esc(myTeamDrive())}" target="_blank" rel="noopener">우리 부서 폴더 열기</a>` : ''}</div>
           <p class="sub" style="margin:6px 0 0;font-size:12px">큰 파일은 부서 폴더에 올린 뒤 링크를 붙여 넣으세요. 링크는 드라이브 공유 설정대로 열려요(결재자에게 공유되어 있어야 함).</p></section>
-        <section class="blk ed-hide shp-only"><h4>결재선 (자동 · 순서 없음)</h4><div class="autoline">${(S.boot.shipSteps || []).map(st => `<span class="al"><small>${esc(st.label)}</small><b>${st.approvers.map(e => esc(person(e).name)).join(', ')}</b></span>`).join('')}</div><p class="sub" style="margin:6px 0 0;font-size:12px">담당 부서장·이정호·이재명·최정우가 자동 지정돼요. 순서 없이 누구든 먼저 결재할 수 있고, 누구나 전결도 할 수 있어요. (전결이 없으면 전원 승인)</p></section>
+        <section class="blk ed-hide shp-only"><h4>결재선 (자동 · 순서 없음)</h4><div class="autoline">${(S.boot.shipSteps || []).map(st => `<span class="al"><small>${esc(st.label)}</small><b>${st.approvers.map(e => esc(person(e).name)).join(', ')}</b></span>`).join('')}</div><p class="sub" style="margin:6px 0 0;font-size:12px">자동으로 지정돼요. 순서 없이 누구든 먼저 결재할 수 있고, 누구나 전결도 할 수 있어요. (전결이 없으면 협조 포함 전원 승인)</p></section>
         <section class="blk ed-hide shp-hide"><h4>결재선</h4>
           <div class="lr"><select id="c-lines"><option value="">내 결재선 불러오기</option>${S.boot.lines.map(l => `<option value="${esc(l.lineId)}">${esc(l.name)}${l.shared ? ' · 공용' + (l.mine ? '' : ' (' + esc(l.ownerName) + ')') : ''}</option>`).join('')}${(f.defaultLine || []).length ? '<option value="_default">서식 기본 결재선</option>' : ''}</select>
             <button class="btn sm" data-a="line-save">이 결재선 저장</button></div>

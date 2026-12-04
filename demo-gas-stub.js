@@ -10,6 +10,7 @@
   // ---------- Spreadsheet ----------
   function Sheet(name) { this.name = name; this.data = []; }
   Sheet.prototype.getName = function () { return this.name; };
+  Sheet.prototype.deleteRow = function (r) { this.data.splice(r - 1, 1); };
   Sheet.prototype.getLastRow = function () { return this.data.length; };
   Sheet.prototype.getLastColumn = function () { return this.data.reduce(function (m, r) { return Math.max(m, r.length); }, 0); };
   Sheet.prototype.appendRow = function (r) { this.data.push(r.map(norm)); return this; };

@@ -834,3 +834,7 @@ body.doc2-open .panel2 { display: flex; }
 .autoline.seq { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .autoline.seq .al-ar { color: var(--mute); font-weight: 700; }
 .autoline.seq .al.me { opacity: .75; }
+
+/* v0.10.8 출고요청서: 제품 추가 버튼 음영 */
+.btn.rcp-item-add { background: var(--pri-w); border: 1px dashed #b9c8f8; color: var(--pri); font-weight: 600; }
+.btn.rcp-item-add:hover { background: #dfe7ff; }

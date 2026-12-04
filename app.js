@@ -822,8 +822,8 @@
         ${rc.map((r, ri) => `<div class="rcp" data-ri="${ri}"><div class="rcp-h"><b>받는 사람 ${ri + 1}</b>${rc.length > 1 ? `<button type="button" class="ic" data-a="rcp-del" data-ri="${ri}" aria-label="받는 사람 삭제">${icon('x')}</button>` : ''}</div>
           <div class="rcp-line"><input data-rp="rname" placeholder="받는 사람" value="${esc(r.rname)}"><input data-rp="phone" inputmode="tel" placeholder="연락처 (010-0000-0000)" value="${esc(r.phone)}"><input data-rp="addr" placeholder="주소 (상세주소까지)" value="${esc(r.addr)}"></div>
           <div class="rcp-items">${(r.items || []).map((it, ii) => `<div class="rcp-it" data-ii="${ii}">${shipProdPicker(it.name)}<input data-ip="qty" class="q" inputmode="numeric" placeholder="수량" value="${esc(it.qty)}"><button type="button" class="ic" data-a="rcp-item-del" data-ri="${ri}" data-ii="${ii}" aria-label="제품 삭제">${icon('x')}</button></div>`).join('')}
-            <button type="button" class="btn sm" data-a="rcp-item-add" data-ri="${ri}">+ ${esc(r.rname || '이 사람')}에게 제품 추가</button></div></div>`).join('')}
-        <button type="button" class="btn" data-a="rcp-add">+ 받는 사람 추가 (새로운 받는 곳)</button></div>`;
+            <button type="button" class="btn sm rcp-item-add" data-a="rcp-item-add" data-ri="${ri}">+ ${esc(r.rname || '이 사람')}에게 제품 추가</button></div></div>`).join('')}
+        <button type="button" class="btn" data-a="rcp-add">+ 새로운 받는 사람 추가</button></div>`;
     }
     if (fd.type === 'docref') {
       const refs = Array.isArray(v) ? v : [];

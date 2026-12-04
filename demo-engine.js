@@ -3290,6 +3290,12 @@ function upgrade_() {
     if (shp19) Db.update('Forms', shp19, { guide: SHP_GUIDE_SEQ });
     Db.setCfg('formsVersion', 19, '서식 항목 버전 (자동)');
   }
+  // v0.10.8: 출고요청서 '구분 상세' 안내 문구 — 한 번만 (그 칸만 고침)
+  if (Number(Db.cfg('formsVersion', 0)) < 20) {
+    var shp20 = Db.one('Forms', 'formId', 'SHP');
+    if (shp20) { var f20 = (shp20.fields || []).map(function (f) { if (f.key === 'reason') { f = JSON.parse(JSON.stringify(f)); f.ph = '공구명, B2B명, 출고처명 등'; } return f; }); Db.update('Forms', shp20, { fields: f20 }); }
+    Db.setCfg('formsVersion', 20, '서식 항목 버전 (자동)');
+  }
   // v0.10.3: 결제방식 3가지(계좌이체(국내)·해외이체·카드결제), 카드 = 법인/개인사업장 — 한 번만
   if (Number(Db.cfg('formsVersion', 0)) < 17) {
     var exp17 = Db.one('Forms', 'formId', 'EXP');
@@ -3437,7 +3443,7 @@ var EXP_TYPE_FIELD = { key: 'expType', label: '지출 유형 (업체 = 사업자
 var SHP_GUIDE_SEQ = '출고 목적을 고르고, 받는 사람(이름·연락처·주소)을 한 줄로 적은 뒤 그 사람에게 보낼 제품을 고르세요. 사람을 추가하면 새 받는 곳, 같은 사람에게 제품을 더 보내려면 "제품 추가"를 누르세요. 결재선은 자동으로 정해져요: 담당 부서장 → 이정호·이재명·최정우 대표(동시, 누구나 먼저 결재) (기안자가 부서장이면 부서장 단계는 생략). 상신하면 발송리스트 시트에 "예정"으로 들어가고 최종 승인되면 "승인"으로 바뀝니다. 내용을 고칠 땐 시트가 아니라 이 문서의 "내용 수정"을 쓰세요.';
 var SHP_FIELDS = [
   { key: 'category', label: '출고 목적', type: 'select', options: ['공구 샘플', '영업 샘플', '올리브영·쿠팡 납품', '해외 발송', 'AS 교환', '인플루언서', '기타'], required: true },
-  { key: 'reason', label: '구분 상세 (생략 가능)', type: 'text', phBy: { '공구 샘플': '예: 공구 셀러·기간 (포도마미, 12/9~12/11)', '영업 샘플': '예: 영업 대상·내용 (○○몰 입점 제안용)', '올리브영·쿠팡 납품': '예: B2B 출고 내용 (올리브영 정기 발주, PO번호·수량)', '해외 발송': '예: 발송 대상·내용 (에어포스트 입고분)', 'AS 교환': '예: 증상·접수 내용 (전동칫솔 방전불량)', '인플루언서': '예: 인스타 계정·협업 내용' }, ph: '출고 목적에 맞게 적어 주세요 (생략해도 돼요)' },
+  { key: 'reason', label: '구분 상세 (생략 가능)', type: 'text', phBy: { '공구 샘플': '예: 공구 셀러·기간 (포도마미, 12/9~12/11)', '영업 샘플': '예: 영업 대상·내용 (○○몰 입점 제안용)', '올리브영·쿠팡 납품': '예: B2B 출고 내용 (올리브영 정기 발주, PO번호·수량)', '해외 발송': '예: 발송 대상·내용 (에어포스트 입고분)', 'AS 교환': '예: 증상·접수 내용 (전동칫솔 방전불량)', '인플루언서': '예: 인스타 계정·협업 내용' }, ph: '공구명, B2B명, 출고처명 등' },
   { key: 'recipients', label: '받는 사람 · 연락처 · 주소 / 제품', type: 'recipients', required: true },
   { key: 'note', label: '배송 요청사항 (생략 가능)', type: 'text' },
   { key: 'method', label: '발송 방법', type: 'select', options: ['택배', '화물·차량', '퀵', '직접 전달'], required: true, def: '택배' },

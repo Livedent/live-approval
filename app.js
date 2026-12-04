@@ -883,8 +883,8 @@
   async function pickRefDoc(key) {
     if (!S.refCands) { const r = await run(() => api('list', { box: 'done', limit: 200 })); S.refCands = r ? r.items : []; }
     const d = $('#dlg'), have = (S.cmp.data[key] || []).map(r => r.docId);
-    d.innerHTML = `<div class="dlg"><h3>완료 문서 연결</h3><input id="rq" placeholder="제목, 문서번호 검색"><div id="rl" class="plist"></div><div class="row-btn"><button class="btn" data-x="1">닫기</button></div></div>`;
-    const draw = q => { $('#rl', d).innerHTML = S.refCands.filter(x => !have.includes(x.docId) && (!q || (x.title + x.docNo).includes(q))).map(x => `<button type="button" class="pi" data-rd="${esc(x.docId)}"><b>${esc(x.docNo)}</b><span>${esc(x.title)}</span></button>`).join('') || '<div class="empty">완료된 문서가 없습니다</div>'; };
+    d.innerHTML = `<div class="dlg ref-dlg"><h3>완료 문서 연결</h3><input id="rq" placeholder="제목, 문서번호 검색"><div id="rl" class="plist"></div><div class="row-btn"><button class="btn" data-x="1">닫기</button></div></div>`;
+    const draw = q => { $('#rl', d).innerHTML = S.refCands.filter(x => !have.includes(x.docId) && (!q || (x.title + x.docNo).includes(q))).map(x => `<button type="button" class="pi ref-pi" data-rd="${esc(x.docId)}"><small>기안 ${esc(String(x.submittedAt || x.createdAt || '').slice(0, 10) || '-')}${x.formName ? ' · ' + esc(x.formName) : ''}</small><b>${esc(x.docNo)}</b><span>${esc(x.title)}</span></button>`).join('') || '<div class="empty">완료된 문서가 없습니다</div>'; };
     draw('');
     $('#rq', d).oninput = e => draw(e.target.value.trim());
     d.onclose = null;

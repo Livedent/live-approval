@@ -750,9 +750,9 @@ body.doc2-open .panel2 { display: flex; }
 }
 .py-t { display: grid; gap: 6px; }
 .py-r { display: grid; gap: 6px 8px; align-items: end; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: #fafbfc; }
-.py-r.m-bank { grid-template-columns: 1.4fr .95fr 1.4fr 1fr .6fr 1fr 1.05fr 120px 28px; }
-.py-r.m-card { grid-template-columns: 1.4fr .95fr 1.5fr .7fr 1fr 1.05fr 120px 28px; }
-.py-r.m-plain { grid-template-columns: 1.4fr .95fr .7fr 1fr 1.05fr 120px 28px; }
+.py-r.m-bank { grid-template-columns: 1.3fr 1.15fr 1.35fr .95fr .6fr 1fr 1.05fr 120px 28px; }
+.py-r.m-card { grid-template-columns: 1.3fr 1.15fr 1.5fr .7fr 1fr 1.05fr 120px 28px; }
+.py-r.m-plain { grid-template-columns: 1.4fr 1.15fr .7fr 1fr 1.05fr 120px 28px; }
 .py-c { display: block; min-width: 0; }
 .py-c small { display: block; height: 14px; line-height: 14px; font-size: 11px; color: var(--sub); font-weight: 600; margin: 0 0 2px 2px; white-space: nowrap; }
 .py-ovs .pc-x, .py-ovs .o-from { grid-column: span 2; }

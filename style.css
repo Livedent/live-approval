@@ -829,3 +829,8 @@ body.doc2-open .panel2 { display: flex; }
 .date-ph { position: absolute; left: 40px; top: 50%; transform: translateY(-50%); color: #9aa0aa; pointer-events: none; font-size: 14px; }
 .date-ph.has { display: none; }
 .ask-in { width: 100%; height: 40px; margin-top: 4px; }
+
+/* v0.10.5 출고요청서 차례 결재 미리보기 */
+.autoline.seq { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.autoline.seq .al-ar { color: var(--mute); font-weight: 700; }
+.autoline.seq .al.me { opacity: .75; }

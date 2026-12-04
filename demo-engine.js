@@ -1647,7 +1647,7 @@ var Engine = (function () {
       orgs: guest ? [] : Org.orgList().map(function (o) { return { orgId: o.orgId, name: o.name, fullName: o.fullName, kind: o.kind, defaultVisibility: o.defaultVisibility, channel: o.channel }; }),
       teams: guest ? [] : Org.teamList().map(function (t) { return { teamId: t.teamId, orgId: t.orgId, name: t.team, driveUrl: t.driveUrl || '' }; }),
       attachFolder: Db.cfg('attachFolderId', '') ? true : false,
-      shipSteps: guest ? [] : shipLine(c),
+      shipSteps: guest ? [] : (shipSeqOn() ? shipSeq(c) : shipLine(c)), shipSeq: !guest && shipSeqOn(),
       vis: Org.VIS, defaultVis: Org.defaultVisibility(guest ? 'GUEST' : c.user.orgId, c.user.teamId)
     };
   }
@@ -1777,7 +1777,7 @@ var Engine = (function () {
       history: Db.find('History', 'docId', id).map(Db.strip),
       comments: Db.find('Comments', 'docId', id).map(Db.strip),
       can: {
-        approve: myTurn, reject: myTurn || myDone, undo: myUndo, decide: myTurn && (has(c.user, 'decide') || d.formId === 'SHP'),
+        approve: myTurn, reject: myTurn || myDone, undo: myUndo, decide: myTurn && (has(c.user, 'decide') || (d.formId === 'SHP' && !shipSeqOn())),
         withdraw: isAuthor && d.status === 'progress', // 최종 승인 전이면 결재가 시작됐어도 회수 가능
         edit: isAuthor && d.status === 'draft', remove: isAuthor && d.status === 'draft',
         addApprover: d.status === 'progress' && d.formId !== 'SHP' && (isAuthor || has(c.user, 'admin')), // 출고요청서는 결재선이 자동
@@ -1798,7 +1798,30 @@ var Engine = (function () {
     if (!list.length) names.forEach(function (n) { var u = Db.rows('Users').filter(function (x) { return x.name === n && x.status === 'active' && !isGuest(x); })[0]; if (u) list.push(u.email); });
     return list;
   }
-  function shipPeople() { return { line: shipCfg('shipLine', ['최형철', '이재명', '최정우']), coop: shipCfg('shipCoop', ['이정호']) }; }
+  /** v0.10.5 출고요청서 차례 결재 (Config shipMode=seq): 기안자 → 담당 부서장 → 이정호·이재명(동시) → 최정우 대표 */
+  function shipSeqOn() { return String(Db.cfg('shipMode', 'one')) === 'seq'; }
+  function shipPeople() {
+    if (shipSeqOn()) return { line: shipCfg('shipMid', ['이정호', '이재명']).concat(shipCfg('shipFinal', ['최정우'])), coop: [] };
+    return { line: shipCfg('shipLine', ['최형철', '이재명', '최정우']), coop: shipCfg('shipCoop', ['이정호']) };
+  }
+  function shipLeader(c) {
+    var tm = Org.teamById(c.user.teamId), leaders = [];
+    if (tm && tm.leaderEmail) leaders.push(tm.leaderEmail);
+    Db.rows('Users').forEach(function (u) { if (u.status === 'active' && u.teamId === c.user.teamId && truthy_(u.isLeader) && leaders.indexOf(u.email) < 0) leaders.push(u.email); });
+    return leaders;
+  }
+  /** 차례 결재: 1) 담당 부서장(기안자가 부서장이면 생략) 2) 이정호·이재명 한 단계(동시 알림, 둘 다 승인) 3) 최정우 대표. 기안자 본인·앞 단계에 이미 있는 사람은 빠짐 */
+  function shipSeq(c) {
+    var mid = shipCfg('shipMid', ['이정호', '이재명']), fin = shipCfg('shipFinal', ['최정우']), seen = {}, out = [];
+    seen[c.email] = 1;
+    var leader = shipLeader(c).filter(function (e) { return e !== c.email && !shipExcludedRaw(e); })[0];
+    if (leader && !shipLeader(c).some(function (e) { return e === c.email; })) { seen[leader] = 1; out.push({ label: '부서장', mode: 'AND', approvers: [leader] }); }
+    var m = mid.filter(function (e) { if (seen[e]) return false; seen[e] = 1; return true; });
+    if (m.length) out.push({ label: '결재', mode: 'AND', approvers: m });
+    var f = fin.filter(function (e) { if (seen[e]) return false; seen[e] = 1; return true; });
+    if (f.length) out.push({ label: '대표', mode: 'AND', approvers: f });
+    return out;
+  }
   /** 출고요청서 결재선(자동, 사람별): 기안자의 부서장(결재) → 기본 결재(최형철·이재명·최정우) → 협조(이정호). 같은 사람은 한 번만, 협조로 정한 사람은 항상 협조 */
   function shipLine(c) {
     var sp = shipPeople(), coop = {}; sp.coop.forEach(function (e) { coop[e] = 1; });
@@ -1814,11 +1837,17 @@ var Engine = (function () {
   }
   /** 출고요청서는 순서 없이 한 단계: 줄에 걸린 누구든 먼저 승인·반려·전결할 수 있고, 전결이 없으면 전원 승인해야 완료. 사람별 표시(결재/협조)는 labels */
   function shipLineOne(c) {
+    if (shipSeqOn()) return shipSeq(c);
     var ap = [], labels = [];
     shipLine(c).forEach(function (s) { s.approvers.forEach(function (e) { if (ap.indexOf(e) < 0) { ap.push(e); labels.push(s.label); } }); });
     return ap.length ? [{ label: '결재', mode: 'AND', approvers: ap, labels: labels }] : [];
   }
   /** 출고요청서에 넣지 않는 사람: 재무(finance 역할)·제외 부서(Config shipExcludeTeams, 기본 재무팀·인사팀). 단, 출고 결재선·협조로 정한 사람은 예외(예: 최정우 대표) */
+  function shipExcludedRaw(email) {
+    var u = Db.one('Users', 'email', email); if (!u) return false;
+    var teams = String(Db.cfg('shipExcludeTeams', '재무팀,인사팀')).split(',').map(function (s) { return s.trim(); }).filter(String);
+    return has(u, 'finance') || teams.indexOf(String(u.team || '').trim()) >= 0;
+  }
   function shipExcluded(email) {
     var u = Db.one('Users', 'email', email); if (!u) return false;
     var sp = shipPeople(); if (sp.line.indexOf(email) >= 0 || sp.coop.indexOf(email) >= 0) return false;
@@ -1831,6 +1860,8 @@ var Engine = (function () {
     function emails(list) { return (list || []).map(function (v) { var u = Db.rows('Users').filter(function (x) { return (x.email === v || x.name === v) && x.status === 'active'; })[0]; if (!u) throw err_('invalid', '사용자를 찾을 수 없습니다: ' + v); return u.email; }); }
     if (d.line) Db.setCfg('shipLine', JSON.stringify(emails(d.line)), '출고요청서 결재(이메일 목록)');
     if (d.coop) Db.setCfg('shipCoop', JSON.stringify(emails(d.coop)), '출고요청서 협조(이메일 목록)');
+    if (d.mid) Db.setCfg('shipMid', JSON.stringify(emails(d.mid)), '출고요청서 차례 결재 2단계(동시, 이메일 목록)');
+    if (d.final) Db.setCfg('shipFinal', JSON.stringify(emails(d.final)), '출고요청서 차례 결재 마지막(이메일 목록)');
     if (d.excludeTeams != null) Db.setCfg('shipExcludeTeams', String(d.excludeTeams), '출고요청서에서 빼는 부서(쉼표)');
     return { steps: shipLine(c).map(function (s) { return { label: s.label, name: (Db.one('Users', 'email', s.approvers[0]) || {}).name }; }), excludeTeams: String(Db.cfg('shipExcludeTeams', '재무팀,인사팀')) };
   }
@@ -2162,7 +2193,7 @@ var Engine = (function () {
       return getDoc(x.docId, c);
     }
     if (d.op === 'decide') {
-      if (!has(c.user, 'decide') && x.formId !== 'SHP') throw err_('forbidden', '전결 권한이 없습니다'); // 출고요청서는 결재선에 있는 누구나 전결 가능
+      if (!has(c.user, 'decide') && !(x.formId === 'SHP' && !shipSeqOn())) throw err_('forbidden', '전결 권한이 없습니다'); // 출고요청서는 결재선에 있는 누구나 전결 가능
       mine.forEach(function (r) { Db.update('Steps', r, { status: 'approved', actedAt: t, comment: ('[전결] ' + cm).trim() }); });
       // 남은 일반 단계는 생략, 재무 협조(잠금)는 그대로 진행
       st.forEach(function (r) { if (OPEN[r.status] && !truthy_(r.locked)) Db.update('Steps', r, { status: 'skipped' }); });
@@ -2392,7 +2423,7 @@ var Engine = (function () {
   }
 
   /** 최고관리자: 몇 가지 설정값 바꾸기 (허용된 키만) */
-  var CFG_KEYS = { expFixedLine: /^(on|off)$/, financeLine: /^([^@\s,]+@[^@\s,]+)(,\s*[^@\s,]+@[^@\s,]+)*$|^$/, financePosition: /^(first|beforeLast|last)$/, finalApprover: /^[^@\s]+@[^@\s]+$/, costMode: /^(off|preview|on)$/, costFrom: /^\d{4}-\d{2}-\d{2}$/, appVersion: /^[\w.]{1,20}$/ };
+  var CFG_KEYS = { shipMode: /^(one|seq)$/, expFixedLine: /^(on|off)$/, financeLine: /^([^@\s,]+@[^@\s,]+)(,\s*[^@\s,]+@[^@\s,]+)*$|^$/, financePosition: /^(first|beforeLast|last)$/, finalApprover: /^[^@\s]+@[^@\s]+$/, costMode: /^(off|preview|on)$/, costFrom: /^\d{4}-\d{2}-\d{2}$/, appVersion: /^[\w.]{1,20}$/ };
   function cfgSet(d, c) {
     if (!has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다');
     var k = String(d.key || ''), v = String(d.value == null ? '' : d.value).trim();
@@ -3247,6 +3278,12 @@ function upgrade_() {
     if (exp16) Db.update('Forms', exp16, { fields: EXP_FIELDS });
     Db.setCfg('formsVersion', 16, '서식 항목 버전 (자동)');
   }
+  // v0.10.5: 출고요청서 차례 결재 안내 문구 — 한 번만
+  if (Number(Db.cfg('formsVersion', 0)) < 18) {
+    var shp18 = Db.one('Forms', 'formId', 'SHP');
+    if (shp18) Db.update('Forms', shp18, { guide: SHP_GUIDE_SEQ });
+    Db.setCfg('formsVersion', 18, '서식 항목 버전 (자동)');
+  }
   // v0.10.3: 결제방식 3가지(계좌이체(국내)·해외이체·카드결제), 카드 = 법인/개인사업장 — 한 번만
   if (Number(Db.cfg('formsVersion', 0)) < 17) {
     var exp17 = Db.one('Forms', 'formId', 'EXP');
@@ -3391,6 +3428,7 @@ var EXP_TYPE_FIELD = { key: 'expType', label: '지출 유형 (업체 = 사업자
  * 입력 칸은 가능한 한 드롭다운으로. type 'combo' = 자주 쓰는 값 드롭다운 + '직접 입력'. list = Options 탭의 목록 이름.
  * def = 새 문서의 기본값, showIf = 조건부 표시.
  */
+var SHP_GUIDE_SEQ = '출고 목적을 고르고, 받는 사람(이름·연락처·주소)을 한 줄로 적은 뒤 그 사람에게 보낼 제품을 고르세요. 사람을 추가하면 새 받는 곳, 같은 사람에게 제품을 더 보내려면 "제품 추가"를 누르세요. 결재선은 자동으로 정해져요: 담당 부서장 → 이정호·이재명(동시) → 최정우 대표 (기안자가 부서장이면 부서장 단계는 생략). 상신하면 발송리스트 시트에 "예정"으로 들어가고 최종 승인되면 "승인"으로 바뀝니다. 내용을 고칠 땐 시트가 아니라 이 문서의 "내용 수정"을 쓰세요.';
 var SHP_FIELDS = [
   { key: 'category', label: '출고 목적', type: 'select', options: ['공구 샘플', '영업 샘플', '올리브영·쿠팡 납품', '해외 발송', 'AS 교환', '인플루언서', '기타'], required: true },
   { key: 'reason', label: '구분 상세 (생략 가능)', type: 'text', phBy: { '공구 샘플': '예: 공구 셀러·기간 (포도마미, 12/9~12/11)', '영업 샘플': '예: 영업 대상·내용 (○○몰 입점 제안용)', '올리브영·쿠팡 납품': '예: B2B 출고 내용 (올리브영 정기 발주, PO번호·수량)', '해외 발송': '예: 발송 대상·내용 (에어포스트 입고분)', 'AS 교환': '예: 증상·접수 내용 (전동칫솔 방전불량)', '인플루언서': '예: 인스타 계정·협업 내용' }, ph: '출고 목적에 맞게 적어 주세요 (생략해도 돼요)' },

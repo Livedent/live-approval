@@ -527,12 +527,18 @@
   }
   const formOf = id => S.boot.forms.find(f => f.formId === id);
   /** 드롭다운 선택지: 서버 목록(많이 쓴 순) 우선, 없으면 서식에 적힌 options */
-  const comboOpts = fd => (fd.list && S.boot.options[fd.list]) || fd.options || [];
+  const comboOpts = fd => {
+    const all = (fd.list && S.boot.options[fd.list]) || fd.options || [];
+    if (!fd.byTeam) return all;
+    const mine = (S.boot.options[fd.list + '@' + ((S.boot.me || {}).teamId || '')] || []);
+    return mine.concat(all.filter(x => !mine.includes(x)));
+  };
+  const teamOptCount = fd => fd.byTeam ? (S.boot.options[fd.list + '@' + ((S.boot.me || {}).teamId || '')] || []).length : 0;
   function newCmp(formId, from) {
     const f = formOf(formId);
     if (!f) return toast('서식을 찾을 수 없습니다', true);
     const saved = S.boot.lines.find(l => l.formId === formId);
-    const defs = {}; (f.fields || []).forEach(fd => { if (fd.def != null) defs[fd.key] = fd.def; });
+    const defs = {}; (f.fields || []).forEach(fd => { if (fd.def != null) defs[fd.key] = fd.def; if (fd.template) defs[fd.key] = fd.template; });
     S.cmp = from || { docId: '', formId, title: '', data: defs, files: [], cc: [], visibility: '', shareWith: [], line: clone(saved ? saved.steps : (f.defaultLine || [])) };
     S.cmp.other = {};
     if (formId === 'SHP' && S.cmp.data) { const rr = shpRecips(S.cmp.data); if (rr.length) S.cmp.data.recipients = clone(rr); }
@@ -544,8 +550,8 @@
     openSheet(`<div class="ph"><button class="ic" data-a="close-sheet" aria-label="닫기">${icon('x')}</button><span class="chip k-${esc(f.kind)}">${esc(f.kind)}</span><b>${esc(f.name)}</b>${c.editing ? '<small>상신된 문서 내용 수정</small>' : c.docId ? '<small>임시저장 문서</small>' : ''}<span class="grow"></span>${c.docId ? '' : '<button class="btn sm" data-a="new">서식 바꾸기</button>'}</div>
       <div class="pb">
         ${f.guide ? `<div class="guide">${esc(f.guide)}</div>` : ''}
-        <label class="fl req shp-hide"><span>제목</span><input id="c-title" value="${esc(c.title)}" maxlength="200" placeholder="예: 거래처 / 내용 / 금액"></label>
-        <div id="c-fields"></div>
+        <div class="cmp-l"><label class="fl${c.formId === 'EXP' ? '' : ' req'} shp-hide"><span>제목${c.formId === 'EXP' ? ' <small class="sub">(비우면 "지급처 · 결제분류 · 금액"으로 자동)</small>' : ''}</span><input id="c-title" value="${esc(c.title)}" maxlength="200" placeholder="${c.formId === 'EXP' ? '비워 두면 자동으로 만들어져요' : '예: 거래처 / 내용 / 금액'}"></label>
+        <div id="c-fields"></div></div><div class="cmp-r">
         <section class="blk ed-hide shp-hide"><h4>첨부${f.attach === 'required' ? ' (필수)' : /^required_unless/.test(f.attach) ? ' (증빙 필수, 증빙없음은 제외)' : ''}</h4><div id="c-files" class="files"></div>
           <div style="display:flex;gap:8px;margin-top:8px"><label class="btn sm">${icon('clip')} 파일 추가<input type="file" multiple hidden id="c-file"></label>
           <label class="btn sm">사진 촬영<input type="file" accept="image/*" capture="environment" hidden id="c-cam"></label>
@@ -557,12 +563,13 @@
             <button class="btn sm" data-a="line-save">이 결재선 저장</button></div>
           <div id="c-line"></div></section>
         <section class="blk ed-hide"><h4>참조자</h4><div class="chips" id="c-cc"></div></section>
-        <section class="blk ed-hide"><h4>공개 범위·공유</h4><div class="chips" id="c-share"></div></section>
-      </div>
+        ${S.boot.canShare ? '<section class="blk ed-hide"><h4>공개 범위·공유</h4><div class="chips" id="c-share"></div></section>' : ''}
+      </div></div>
       <div class="pa">${c.editing ? '<button class="btn" data-a="close-sheet">취소</button><button class="btn pri" data-a="c-edit-save">수정 저장</button>' : '<button class="btn" data-a="c-save">임시저장</button><button class="btn pri" data-a="c-submit">상신</button>'}</div>`);
     $('#sheet').classList.toggle('editing', !!c.editing);
     $('#c-title').oninput = e => { c.title = e.target.value; };
     $('#sheet').classList.toggle('shpform', c.formId === 'SHP');
+    $('#sheet').classList.toggle('wideform', c.formId !== 'SHP');
     $('#c-lines').onchange = e => {
       const v = e.target.value; if (!v) return;
       const l = v === '_default' ? { steps: f.defaultLine, cc: [] } : S.boot.lines.find(x => x.lineId === v);
@@ -578,6 +585,7 @@
     const hasType = (f.fields || []).some(fd => fd.key === 'expType');
     box.innerHTML = (hasType ? '' : '<div id="c-guide" class="full"></div>') + (f.fields || []).filter(fd => visible(fd, c.data))
       .map(fd => fieldInput(fd, c.data[fd.key]) + (fd.key === 'expType' ? '<div id="c-guide" class="full"></div>' : '')).join('');
+    $$('[data-chip]', box).forEach(b => { b.onclick = () => { c.data[b.dataset.chip] = b.dataset.v; drawFields(); }; });
     $$('[data-k]', box).forEach(el => {
       const ev = el.tagName === 'SELECT' ? 'change' : 'input';
       el.addEventListener(ev, () => {
@@ -633,14 +641,17 @@
     el.innerHTML = `<span>3.3% 계산</span><b>세전 ${won(r.g)} → 소득세 ${won(r.tax)} + 지방소득세 ${won(r.loc)} → 실지급 ${won(r.net)}</b>`;
   }
   function fieldInput(fd, v) {
-    const req = (fd.required ? ' req' : '') + (/^(textarea|table|docref)$/.test(fd.type) || fd.key === 'expType' ? ' full' : ''), k = esc(fd.key);
+    const req = (fd.required ? ' req' : '') + (/^(textarea|table)$/.test(fd.type) || (fd.type === 'docref' && S.cmp.formId !== 'EXP') || fd.key === 'expType' ? ' full' : ''), k = esc(fd.key);
     if (fd.type === 'combo') {
       const opts = comboOpts(fd), cur = v == null ? '' : String(v), other = !!(S.cmp.other && S.cmp.other[fd.key]) || (cur !== '' && !opts.includes(cur));
-      return `<div class="fl${req}"><span>${esc(fd.label)}</span><select data-k="${k}" data-combo="1"><option value="">선택</option>${opts.map(o => `<option ${o === cur && !other ? 'selected' : ''}>${esc(o)}</option>`).join('')}<option value="__other" ${other ? 'selected' : ''}>직접 입력…</option></select>
+      const tn = teamOptCount(fd), ot = `<option value="__other" ${other ? 'selected' : ''}>✎ 직접 입력</option>`, op = o => `<option ${o === cur && !other ? 'selected' : ''}>${esc(o)}</option>`;
+      const body = tn ? `<optgroup label="우리 부서 자주 쓰는 곳">${opts.slice(0, tn).map(op).join('')}</optgroup><optgroup label="전체">${opts.slice(tn).map(op).join('')}</optgroup>` : opts.map(op).join('');
+      return `<div class="fl${req}"><span>${esc(fd.label)}</span><select data-k="${k}" data-combo="1"><option value="">선택</option>${fd.otherFirst ? ot : ''}${body}${fd.otherFirst ? '' : ot}</select>
         ${other ? `<input class="combo-in" data-k="${k}" data-combo-in="1" value="${esc(cur)}" placeholder="직접 입력 (자주 쓰면 목록에 자동으로 올라가요)">` : ''}</div>`;
     }
+    if (fd.type === 'select' && fd.display === 'chips') return `<div class="fl${req} full"><span>${esc(fd.label)}</span><div class="chipsel" role="radiogroup">${(fd.options || []).map(o => `<button type="button" role="radio" aria-checked="${o === v}" class="${o === v ? 'on' : ''}" data-chip="${k}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div></div>`;
     if (fd.type === 'select') return `<label class="fl${req}"><span>${esc(fd.label)}</span><select data-k="${k}"><option value="">선택</option>${(fd.options || []).map(o => `<option ${o === v ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>`;
-    if (fd.type === 'textarea') return `<label class="fl${req}"><span>${esc(fd.label)}</span><textarea data-k="${k}" rows="4">${esc(v)}</textarea></label>`;
+    if (fd.type === 'textarea') return `<label class="fl${req}"><span>${esc(fd.label)}${fd.templateReq ? ` <small class="sub">(${fd.templateReq.map(esc).join(' · ')} 필수)</small>` : ''}</span><textarea data-k="${k}" rows="${fd.template ? 5 : 4}">${esc(v)}</textarea></label>`;
     if (fd.type === 'date') return `<label class="fl${req}"><span>${esc(fd.label)}</span><input type="date" data-k="${k}" value="${esc(v)}"></label>`;
     if (fd.type === 'money' || fd.type === 'number') return `<label class="fl${req}"><span>${esc(fd.label)}</span><input inputmode="numeric" data-k="${k}" ${fd.type === 'money' ? 'data-money="1"' : ''} value="${esc(v != null && v !== '' && !isNaN(Number(v)) ? Number(v).toLocaleString('ko-KR') : v)}"></label>`;
     if (fd.type === 'table') {
@@ -667,7 +678,7 @@
       return `<div class="fl${req}"><span>${esc(fd.label)}</span><div class="chips">${refs.map((r, i) => `<span class="pchip">${esc(r.docNo)} ${esc(r.title).slice(0, 24)}<button type="button" data-a="ref-del" data-k="${k}" data-i="${i}">${icon('x')}</button></span>`).join('')}
         <button type="button" class="pchip add" data-a="ref-add" data-k="${k}">+ 완료 문서 연결</button></div></div>`;
     }
-    const ph = (fd.phBy && fd.phBy[S.cmp.data.category]) || fd.ph || '';
+    const ph = (fd.phBy && fd.phBy[S.cmp.data.category]) || fd.ph || fd.placeholder || '';
     return `<label class="fl${req}"><span>${esc(fd.label)}</span><input data-k="${k}" value="${esc(v)}"${ph ? ` placeholder="${esc(ph)}"` : ''}></label>`;
   }
   const myTeamDrive = () => { const t = (S.boot.teams || []).find(x => x.teamId === S.boot.me.teamId); return t && t.driveUrl || ''; };
@@ -1474,7 +1485,7 @@
         if (go2 === null) return;
       }
       if (c.files.some(x => x.uploading)) return toast('파일을 올리는 중입니다', true);
-      if (!c.title.trim() && c.formId !== 'SHP') return toast('제목을 입력해 주세요', true);
+      if (!c.title.trim() && c.formId !== 'SHP' && c.formId !== 'EXP') return toast('제목을 입력해 주세요', true);
       if (!c.line.length && !f.financeCoop && c.formId !== 'SHP') return toast('결재선을 지정해 주세요', true);
       const g = await run(() => api('submit', cmpPayload()), b);
       if (!g) return;

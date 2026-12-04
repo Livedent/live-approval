@@ -23,7 +23,7 @@ var PUBLIC_ACTIONS = { me: 1, teams: 1, register: 1 };
 // 데이터를 바꾸는 동작은 잠금(LockService) 안에서 실행
 var WRITE_ACTIONS = {
   register: 1, save: 1, submit: 1, act: 1, bulkApprove: 1, withdraw: 1, addApprover: 1,
-  comment: 1, remove: 1, lineSave: 1, lineDelete: 1, adminUpdateUser: 1, adminBulk: 1, teamSave: 1, orgSave: 1, visReset: 1, attachFolderSave: 1, docEdit: 1, adminUpdateUsers: 1, sampleLoad: 1, sampleClear: 1, notifyMute: 1, shipFlowSet: 1, flowDocSet: 1, mailSet: 1, dbFlush: 1, shipFinanceClean: 1, shipLineSet: 1, notifyUserSet: 1, flowMatch: 1, shipFlowTest: 1, reqFlowTest: 1, legacyCheck: 1, legacyImport: 1, legacyClear: 1, drivesSync: 1, drivesFind: 1, drivesMigrate: 1, drivesDeleteOld: 1, shipCheck: 1, shipResync: 1, shipCleanClosed: 1, shareSet: 1, prefsSave: 1, guideSave: 1, reqSave: 1, reqAct: 1
+  comment: 1, remove: 1, lineSave: 1, lineDelete: 1, adminUpdateUser: 1, adminBulk: 1, teamSave: 1, orgSave: 1, visReset: 1, optionsImport: 1, attachFolderSave: 1, docEdit: 1, adminUpdateUsers: 1, sampleLoad: 1, sampleClear: 1, notifyMute: 1, shipFlowSet: 1, flowDocSet: 1, mailSet: 1, dbFlush: 1, shipFinanceClean: 1, shipLineSet: 1, notifyUserSet: 1, flowMatch: 1, shipFlowTest: 1, reqFlowTest: 1, legacyCheck: 1, legacyImport: 1, legacyClear: 1, drivesSync: 1, drivesFind: 1, drivesMigrate: 1, drivesDeleteOld: 1, shipCheck: 1, shipResync: 1, shipCleanClosed: 1, shareSet: 1, prefsSave: 1, guideSave: 1, reqSave: 1, reqAct: 1
 };
 
 var ROUTES = {
@@ -81,6 +81,7 @@ var ROUTES = {
   shipCleanClosed: function (d, c) { return Ship.cleanClosed(c); },
   shareSet: function (d, c) { return Engine.shareSet(d, c); },
   visReset: function (d, c) { return Engine.visReset(d, c); },
+  optionsImport: function (d, c) { return Engine.optionsImport(d, c); },
   dashboard: function (d, c) { return Dash.mine(d, c); },
   report: function (d, c) { return Dash.report(d, c); },
   prefsSave: function (d, c) { return Org.prefsSave(d, c); },
@@ -1581,7 +1582,7 @@ var Engine = (function () {
     var lines = Db.rows('MyLines').filter(function (l) { return l.owner === c.email || (truthy_(l.shared) && l.owner && !!pm[l.owner]); })
       .sort(function (a, b) { return a.order - b.order; }).map(function (l) { var o = Db.strip(l); o.mine = l.owner === c.email; o.ownerName = pm[l.owner] ? pm[l.owner].name : ''; return o; });
     return {
-      me: publicUser(c.user), forms: forms, people: people, lines: lines,
+      me: publicUser(c.user), canShare: !guest && !!Org.seesAll(c.user), forms: forms, people: people, lines: lines,
       finance: guest ? [] : financeUsers().map(function (u) { return u.email; }), guest: guest,
       config: { appName: Db.cfg('appName', '라이브 전자결재'), financeLabel: Db.cfg('financeLabel', '협조'), financePosition: Db.cfg('financePosition', 'beforeLast') },
       counts: counts(c),
@@ -1624,7 +1625,7 @@ var Engine = (function () {
       else Db.insert('Options', { list: list, value: v, uses: 1, builtin: '', active: 'Y', updatedAt: nowIso_() });
     };
     (form.fields || []).forEach(function (fd) {
-      if (fd.type === 'combo') bump(fd.list, data[fd.key]);
+      if (fd.type === 'combo') { bump(fd.list, data[fd.key]); if (fd.byTeam && c.user.teamId) bump(fd.list + '@' + c.user.teamId, data[fd.key]); }
       if (fd.type === 'table') (data[fd.key] || []).forEach(function (r) { (fd.columns || []).forEach(function (cl) { if (cl.list) bump(cl.list, r[cl.key]); }); });
       if (fd.type === 'recipients') (data[fd.key] || []).forEach(function (r) { (r.items || []).forEach(function (i) { bump('product', i.name); }); });
     });
@@ -1730,7 +1731,7 @@ var Engine = (function () {
         comment: d.status !== 'draft', copy: isAuthor || d.source === 'sample' || d.source === 'legacy',
         docEdit: d.source !== 'sample' && d.source !== 'legacy' && d.formId === 'SHP' && (isAuthor || has(c.user, 'admin')) && (d.status === 'progress' || d.status === 'done'),
         shipResync: d.source !== 'sample' && d.source !== 'legacy' && d.formId === 'SHP' && has(c.user, 'admin') && !!d.docNo && d.status !== 'draft' && d.status !== 'withdrawn',
-        share: d.status !== 'draft' && (isAuthor || has(c.user, 'admin') || has(c.user, 'ceo'))
+        share: d.status !== 'draft' && !!Org.seesAll(c.user)
       },
       related: relatedDocs(d, c),
       share: { visibility: d.visibility || Org.defaultVisibility(d.orgId, d.teamId), visLabel: Org.VIS[d.visibility || Org.defaultVisibility(d.orgId, d.teamId)], with: (d.shareWith || []).map(Org.shareLabel), org: Org.orgName(d.orgId), team: Org.teamName(d.teamId) }
@@ -1805,6 +1806,16 @@ var Engine = (function () {
       return o;
     }).filter(function (s) { return s.approvers.length; });
   }
+  /** 지출결의서 제목을 비우면: [구분] 지급처 · 결제분류 · 금액원 */
+  function autoTitle(f, data) {
+    if (f.formId !== 'EXP') return '';
+    var cat = String(data.category || ''), parts = [];
+    if (data.payee) parts.push(String(data.payee).trim());
+    if (data.acct) parts.push(String(data.acct).trim());
+    var a = num(data.amount); if (a !== '' && a > 0) parts.push(Number(a).toLocaleString('ko-KR') + '원');
+    if (!parts.length) return '';
+    return (cat && cat !== '일반' ? '[' + cat + '] ' : '') + parts.join(' · ');
+  }
   function upsert(d, c) {
     var f = form(d.formId), data = d.data || {};
     var prev = d.docId ? doc(d.docId) : null;
@@ -1813,13 +1824,15 @@ var Engine = (function () {
     var shp = f.formId === 'SHP';
     if (shp) Ship.normalize(data); // 받는 사람 ↔ 품목 줄 맞추기
     var base = {
-      formId: f.formId, formName: f.name, kind: f.kind, title: shp ? Ship.title(data) : String(d.title || '').trim().slice(0, 200), data: data,
+      formId: f.formId, formName: f.name, kind: f.kind, title: shp ? Ship.title(data) : (String(d.title || '').trim() || autoTitle(f, data)).slice(0, 200), data: data,
       files: Out.checkFiles(d.files || [], c, prev),
       cc: (d.cc || []).filter(function (e) { return people[e] && !(f.formId === 'SHP' && shipExcluded(e)); }), // 출고요청서는 재무팀 제외
       refs: (d.refs || []).slice(0, 10).map(function (r) { return { docId: r.docId, docNo: r.docNo, title: r.title }; }),
       line: shp ? cleanLine(shipLineOne(c), c) : cleanLine(d.line, c), amount: f.amountField ? num(data[f.amountField]) : '',
       category: String(data.category || ''), updatedAt: nowIso_()
     };
+    var canShare = !!Org.seesAll(c.user);
+    if (!canShare && !isGuest(c.user)) { d.visibility = ''; d.shareWith = []; } // 공개 범위는 최고관리자·대표·인사팀·재무팀만 바꿈
     if (d.visibility !== undefined || !prev) base.visibility = Org.VIS[d.visibility] ? d.visibility : (isGuest(c.user) ? 'private' : ''); // 빈칸 = 부서·사업장 기본을 따름(나중에 기본을 바꾸면 같이 바뀜)
     if (d.shareWith !== undefined || !prev) base.shareWith = Org.cleanShare(d.shareWith || [], c);
     if (prev) return Db.update('Docs', prev, base);
@@ -1843,6 +1856,12 @@ var Engine = (function () {
       var empty = v == null || String(v).trim() === '' ||
         (Array.isArray(v) && !v.some(function (r) { return r && Object.keys(r).some(function (k) { return String(r[k] || '').trim(); }); }));
       if (fd.required && empty) errs.push(fd.label);
+      if (!empty && fd.templateReq && typeof v === 'string') {
+        fd.templateReq.forEach(function (key) {
+          var line = v.split('\n').filter(function (l) { return l.indexOf(key) >= 0; })[0];
+          if (line != null && !String(line.split(':').slice(1).join(':')).trim()) errs.push(fd.label + ' - ' + key);
+        });
+      }
       if (!empty && (fd.type === 'money' || fd.type === 'number') && num(v) === '') errs.push(fd.label + '(숫자)');
     });
     if (f.formId === 'SHP') (data.recipients || []).forEach(function (r, i) { if (!(r.items || []).length) errs.push('받는 사람 ' + (i + 1) + '의 제품'); });
@@ -2214,7 +2233,7 @@ var Engine = (function () {
   function shareSet(d, c) {
     var x = doc(d.docId);
     if (x.status === 'draft') throw err_('invalid', '상신 후에 바꿀 수 있습니다. 임시저장 문서는 작성 화면에서 설정해 주세요');
-    if (x.author !== c.email && !has(c.user, 'admin') && !has(c.user, 'ceo')) throw err_('forbidden', '기안자만 공유 설정을 바꿀 수 있습니다');
+    if (!Org.seesAll(c.user)) throw err_('forbidden', '공개 범위는 최고관리자·인사팀·재무팀만 바꿀 수 있습니다');
     var vis = Org.VIS[d.visibility] ? d.visibility : (x.visibility || Org.defaultVisibility(x.orgId, x.teamId));
     var sw = Org.cleanShare(d.shareWith || [], c);
     Db.update('Docs', x, { visibility: vis, shareWith: sw, updatedAt: nowIso_() });
@@ -2222,6 +2241,22 @@ var Engine = (function () {
     return getDoc(x.docId, c);
   }
 
+  /** 최고관리자: 드롭다운 목록 일괄 넣기 {lists:{ 'payee@T1': [[값, 횟수], ...], acct: [...] }, replace: true면 그 목록의 기존 학습값 횟수를 덮음} */
+  function optionsImport(d, c) {
+    if (!has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다');
+    var lists = d.lists || {}, t = nowIso_(), add = [], upd = 0;
+    var have = {}; Db.rows('Options').forEach(function (o) { have[o.list + '\u0001' + o.value] = o; });
+    Object.keys(lists).forEach(function (list) {
+      (lists[list] || []).forEach(function (p) {
+        var v = String(p[0] || '').trim().slice(0, 40), u = Number(p[1] || 0); if (!v) return;
+        var o = have[list + '\u0001' + v];
+        if (o) { if (d.replace || Number(o.uses || 0) < u) { Db.update('Options', o, { uses: u, active: 'Y', builtin: 'Y', updatedAt: t }); upd++; } }
+        else { add.push({ list: list, value: v, uses: u, builtin: 'Y', active: 'Y', updatedAt: t }); have[list + '\u0001' + v] = 1; }
+      });
+    });
+    if (add.length) Db.insertMany('Options', add);
+    return { added: add.length, updated: upd };
+  }
   /** 최고관리자: 예전 기본값('사업장 전체')이 그대로 저장된 문서를 '기본 따름'(빈칸)으로 되돌린다. 예시 문서는 제외. dry=true면 세기만 */
   function visReset(d, c) {
     if (!has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다');
@@ -2408,7 +2443,7 @@ var Engine = (function () {
   return {
     publicUser: publicUser, register: register, registerGuest: registerGuest, isGuest: isGuest, guides: guides, guideSave: guideSave, requests: requests, reqGet: reqGet, reqSave: reqSave, reqAct: reqAct, optionLists: optionLists, boot: boot, list: list, getDoc: getDoc, save: save, submit: submit, act: act,
     bulkApprove: bulkApprove, shipFinanceClean: shipFinanceClean, isFinance: isFinance, shipExcluded: shipExcluded, shipLineSet: shipLineSet, docEdit: docEdit, sampleLoad: sampleLoad, sampleClear: sampleClear, legacyCheck: legacyCheck, legacyImport: legacyImport, legacyClear: legacyClear, withdraw: withdraw, addApprover: addApprover, comment: comment, remove: remove,
-    lineSave: lineSave, lineDelete: lineDelete, shareSet: shareSet, visReset: visReset, daily: daily,
+    lineSave: lineSave, lineDelete: lineDelete, shareSet: shareSet, visReset: visReset, optionsImport: optionsImport, daily: daily,
     _has: has
   };
 })();
@@ -2830,12 +2865,12 @@ function upgrade_() {
   if (typeof importRoster_ === 'function') importRoster_(); // Roster.gs (실제 인원 명단. 공개 저장소에는 올리지 않는다)
   // v0.4: 지출결의서에 '지출 유형' 항목 추가
   var exp = Db.one('Forms', 'formId', 'EXP');
-  if (exp && !(exp.fields || []).some(function (f) { return f.key === 'expType'; })) {
+  if (exp && Number(Db.cfg('formsVersion', 0)) < 10 && !(exp.fields || []).some(function (f) { return f.key === 'expType'; })) {
     Db.update('Forms', exp, { fields: [EXP_TYPE_FIELD].concat(exp.fields || []) });
   }
   if (exp) {
     var fs = exp.fields || [], amt = fs.filter(function (f) { return f.key === 'amount'; })[0];
-    if (amt && amt.label !== AMOUNT_LABEL) { amt.label = AMOUNT_LABEL; Db.update('Forms', exp, { fields: fs }); }
+    if (amt && amt.label !== AMOUNT_LABEL && Number(Db.cfg('formsVersion', 0)) < 10) { amt.label = AMOUNT_LABEL; Db.update('Forms', exp, { fields: fs }); }
   }
   // v0.5: 설정 값 추가 (없는 것만)
   SEED_CONFIG.forEach(function (cf) { if (!Db.one('Config', 'key', cf.key)) Db.insert('Config', cf); });
@@ -2871,6 +2906,12 @@ function upgrade_() {
     var shp7 = Db.one('Forms', 'formId', 'SHP'), sf7 = SEED_FORMS.filter(function (x) { return x.formId === 'SHP'; })[0];
     if (shp7 && sf7) Db.update('Forms', shp7, { fields: sf7.fields, guide: sf7.guide, amountField: '' });
     Db.setCfg('formsVersion', 9, '서식 항목 버전 (자동)');
+  }
+  // v0.9: 지출결의서 쉽게 (지출 유형 삭제·구분 버튼·지급 요청일·내용 템플릿) — 한 번만
+  if (Number(Db.cfg('formsVersion', 0)) < 10) {
+    var exp10 = Db.one('Forms', 'formId', 'EXP');
+    if (exp10) Db.update('Forms', exp10, { fields: EXP_FIELDS, guide: '재무 협조(심미연·김민주3)는 자동으로 붙어요. 발주 건은 사전승인 기안을 참조 문서로 연결해 주세요. 제목은 비우면 자동으로 만들어져요.' });
+    Db.setCfg('formsVersion', 10, '서식 항목 버전 (자동)');
   }
   // v0.7.10: 출고요청서 결재 = 최형철·이재명·최정우, 협조 = 이정호 (사용자 요청 2026-12-04) — 한 번만
   if (!Db.cfg('shipCoop', '')) {
@@ -2984,6 +3025,23 @@ var OLD_TEAM_MAP = { '개발팀': 'T1', '디자인팀': 'T2', '국내 영업팀'
 var EVIDENCE = ['전자세금계산서', '카드영수증', '증빙없음', '기타', '현금영수증', '간이영수증', '계산서', '종이세금계산서', '사업자지출증빙', '기부영수증', '종이계산서'];
 
 var AMOUNT_LABEL = '금액(원) - 업체: VAT 포함 총액 / 개인: 세전 금액';
+/** v0.9 지출결의서 (사용자 요청 2026-12-04): 지출 유형 삭제, 구분은 버튼으로 모두 보이게, 지급처는 부서별 자주 쓰는 순 + '직접 입력' 맨 위,
+ *  입금 은행은 직접 입력, '지급 예정일' → '지급 요청일', 내용은 필수 항목 템플릿 */
+var EXP_MEMO_TEMPLATE = '■ 사용 내용 (무엇을 · 왜): \n■ 사용일 · 기간: \n■ 수량 · 단가 (해당 시): \n■ 관련 링크 (관리시트 · 플로우 티켓): ';
+var EXP_FIELDS = [
+  { key: 'category', label: '구분', type: 'select', display: 'chips', options: ['일반', '사후보고', '당일', '월말결산', '부서운영비'], required: true, def: '일반' },
+  { key: 'acct', label: '결제분류', type: 'combo', list: 'acct', required: true },
+  { key: 'payee', label: '지급처 (업체명)', type: 'combo', list: 'payee', byTeam: true, otherFirst: true, required: true },
+  { key: 'amount', label: '금액(원) · VAT 포함 (개인은 세전)', type: 'money', required: true },
+  { key: 'payMethod', label: '결제방식', type: 'combo', list: 'payMethod', required: true, def: '계좌이체' },
+  { key: 'payDate', label: '지급 요청일', type: 'date', required: true },
+  { key: 'bank', label: '입금 은행', type: 'text', placeholder: '예: 국민은행', showIf: { field: 'payMethod', eq: '계좌이체' } },
+  { key: 'account', label: '계좌번호 / 예금주', type: 'text', placeholder: '예: 123-456-789 / 홍길동', showIf: { field: 'payMethod', eq: '계좌이체' } },
+  { key: 'evidence', label: '증빙방식', type: 'select', options: EVIDENCE, required: true },
+  { key: 'noEvidenceReason', label: '증빙없음 사유', type: 'text', required: true, showIf: { field: 'evidence', eq: '증빙없음' } },
+  { key: 'refs', label: '참조 문서 (발주 사전승인 기안 등)', type: 'docref' },
+  { key: 'body', label: '내용', type: 'textarea', required: true, template: EXP_MEMO_TEMPLATE, templateReq: ['사용 내용', '사용일'] }
+];
 var EXP_TYPE_FIELD = { key: 'expType', label: '지출 유형 (업체 = 사업자등록증 있음·세금계산서 / 개인 = 사업자 없음·원천징수 3.3%)', type: 'select',
   options: ['일반 비용', '공동구매 정산 - 업체', '공동구매 정산 - 개인', '인플루언서 - 업체', '인플루언서 - 개인'], required: true };
 
@@ -3007,21 +3065,7 @@ var SEED_FORMS = [
   {
     formId: 'EXP', name: '지출결의서', kind: '지출', active: 'Y', order: 1, financeCoop: 'Y', attach: 'required_unless:evidence=증빙없음', amountField: 'amount',
     guide: '재무 협조(심미연·김민주3)는 자동으로 붙고 뺄 수 없습니다. 발주 건은 사전승인 기안을 참조 문서로 연결해 주세요.',
-    fields: [
-      EXP_TYPE_FIELD,
-      { key: 'category', label: '구분', type: 'select', options: ['사후보고', '일반', '당일', '월말결산', '부서운영비'], required: true, def: '일반' },
-      { key: 'acct', label: '결제분류 (비용 항목)', type: 'combo', list: 'acct', required: true },
-      { key: 'payee', label: '지급처 (업체명)', type: 'combo', list: 'payee', required: true },
-      { key: 'amount', label: AMOUNT_LABEL, type: 'money', required: true },
-      { key: 'payMethod', label: '결제방식', type: 'combo', list: 'payMethod', required: true, def: '계좌이체' },
-      { key: 'bank', label: '입금 은행', type: 'combo', list: 'bank', showIf: { field: 'payMethod', eq: '계좌이체' } },
-      { key: 'account', label: '계좌번호 / 예금주', type: 'text', showIf: { field: 'payMethod', eq: '계좌이체' } },
-      { key: 'payDate', label: '지급 예정일', type: 'date', required: true },
-      { key: 'evidence', label: '증빙방식', type: 'select', options: EVIDENCE, required: true },
-      { key: 'noEvidenceReason', label: '증빙없음 사유', type: 'textarea', required: true, showIf: { field: 'evidence', eq: '증빙없음' } },
-      { key: 'refs', label: '참조 문서 (발주 사전승인 기안 등)', type: 'docref' },
-      { key: 'body', label: '내용 (메모)', type: 'textarea', required: true }
-    ],
+    fields: EXP_FIELDS,
     defaultLine: []
   },
   {

@@ -675,3 +675,22 @@ body.doc2-open .panel2 { display: flex; }
 .os-share label { justify-content: flex-start; text-align: left; } .os-tr .os-share input[type=checkbox] { width: auto; flex: none; margin: 0; }
 .os-share label small { margin-left: auto; } .os-def { white-space: nowrap; }
 .rcp-it select[data-ip=name] { flex: 1; min-width: 0; } .rcp-it select.bad { border-color: var(--bad); color: var(--bad); }
+
+/* v0.9 지출결의서: 한 화면 (PC 넓은 작성창 2단) */
+.chipsel { display: flex; flex-wrap: wrap; gap: 6px; }
+.chipsel button { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 7px 14px; font: inherit; font-size: 13px; cursor: pointer; color: var(--text); }
+.chipsel button.on { background: var(--pri); border-color: var(--pri); color: #fff; font-weight: 600; }
+@media (min-width: 1100px) {
+  #sheet.wideform { width: min(1240px, 94vw); max-width: none; }
+  #sheet.wideform .pb { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); column-gap: 22px; align-content: start; }
+  #sheet.wideform .pb > .guide { grid-column: 1 / -1; margin-bottom: 8px; padding: 8px 12px; font-size: 12.5px; }
+  #sheet.wideform .cmp-l { grid-column: 1; min-width: 0; }
+  #sheet.wideform .cmp-r { grid-column: 2; min-width: 0; border-left: 1px solid var(--line2); padding-left: 18px; }
+  #sheet.wideform .cmp-r .blk { margin-top: 0; padding-top: 0; border-top: 0; margin-bottom: 14px; }
+  #sheet.wideform #c-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 12px; }
+  #sheet.wideform #c-fields .full, #sheet.wideform #c-fields > #c-guide { grid-column: 1 / -1; }
+  #sheet.wideform .fl > span { margin-bottom: 3px; font-size: 12.5px; }
+  #sheet.wideform .fl input, #sheet.wideform .fl select { height: 38px; }
+  #sheet.wideform .fl textarea { min-height: 0; }
+  #sheet.wideform .cmp-l > .fl { margin-bottom: 8px; }
+}

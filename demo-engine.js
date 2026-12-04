@@ -1547,7 +1547,13 @@ var Engine = (function () {
     Db.insert('Users', u);
     return Db.one('Users', 'email', auth.email);
   }
-  function financeUsers() { return Db.rows('Users').filter(function (u) { return u.status === 'active' && has(u, 'finance') && !isGuest(u); }); }
+  function financeUsers() {
+    var all = Db.rows('Users').filter(function (u) { return u.status === 'active' && has(u, 'finance') && !isGuest(u); });
+    var only = String(Db.cfg('financeLine', '') || '').split(',').map(function (s) { return s.trim().toLowerCase(); }).filter(String);
+    if (!only.length) return all;
+    var pick = all.filter(function (u) { return only.indexOf(String(u.email).toLowerCase()) >= 0; });
+    return pick.length ? pick : all;
+  }
   function form(id) {
     var f = Db.one('Forms', 'formId', id);
     if (!f || !truthy_(f.active)) throw err_('no_form', '서식을 찾을 수 없습니다');
@@ -1583,6 +1589,24 @@ var Engine = (function () {
     if (fin && fin !== c.email && people[fin]) out.push({ label: '승인', mode: 'AND', approvers: [fin] });
     return out;
   }
+  /** 지출결의서 고정 결재선 (Config expFixedLine=on): 재무(협조, 맨 앞 자동) → 부서장(일반 직원일 때 고정) → 추가한 결재자들 → 최정우 대표(고정, 맨 끝) */
+  function expFixedOn() { return String(Db.cfg('expFixedLine', 'off')) === 'on'; }
+  function expFixed(c) {
+    var people = activePeople(c), t = Org.teamById(c.user.teamId);
+    var fin = String(Db.cfg('finalApprover', '') || '');
+    if (!fin) { var ceo = Db.rows('Users').filter(function (u) { return u.name === '최정우' && u.status === 'active'; })[0]; fin = ceo ? ceo.email : ''; }
+    var leader = t && t.leaderEmail;
+    if (!leader || leader === c.email || leader === fin || !people[leader]) leader = '';
+    return { finance: financeUsers().map(function (u) { return u.email; }), leader: leader, final: (fin && fin !== c.email && people[fin]) ? fin : '' };
+  }
+  function expLine(line, c) {
+    var fx = expFixed(c), skip = {}, out = [];
+    skip[c.email] = 1; fx.finance.forEach(function (e) { skip[e] = 1; }); if (fx.leader) skip[fx.leader] = 1; if (fx.final) skip[fx.final] = 1;
+    if (fx.leader) out.push({ label: '부서장', mode: 'AND', approvers: [fx.leader] });
+    (line || []).forEach(function (s) { (s.approvers || []).forEach(function (e) { if (!skip[e]) { skip[e] = 1; out.push({ label: '결재', mode: 'AND', approvers: [e] }); } }); });
+    if (fx.final) out.push({ label: '대표', mode: 'AND', approvers: [fx.final] });
+    return out;
+  }
   /** 결재선 카드에 붙일 역할 표시: 내 부서장 = '부서장', 최종 결재자 = '대표' */
   function lineRoles(c) {
     var t = Org.teamById(c.user.teamId), o = {}, fin = String(Db.cfg('finalApprover', '') || '');
@@ -1602,7 +1626,7 @@ var Engine = (function () {
     var lines = Db.rows('MyLines').filter(function (l) { return l.owner === c.email || (truthy_(l.shared) && l.owner && !!pm[l.owner]); })
       .sort(function (a, b) { return a.order - b.order; }).map(function (l) { var o = Db.strip(l); o.mine = l.owner === c.email; o.ownerName = pm[l.owner] ? pm[l.owner].name : ''; return o; });
     return {
-      defaultLines: guest ? {} : { EXP: expDefaultLine(c) }, lineRoles: guest ? {} : lineRoles(c),
+      defaultLines: guest ? {} : { EXP: expDefaultLine(c) }, lineRoles: guest ? {} : lineRoles(c), expFixed: (!guest && expFixedOn()) ? expFixed(c) : null,
       me: publicUser(c.user), canShare: !guest && !!Org.seesAll(c.user), forms: forms, people: people, lines: lines,
       finance: guest ? [] : financeUsers().map(function (u) { return u.email; }), guest: guest,
       config: { appName: Db.cfg('appName', '라이브 전자결재'), financeLabel: Db.cfg('financeLabel', '협조'), financePosition: Db.cfg('financePosition', 'beforeLast') },
@@ -1851,7 +1875,7 @@ var Engine = (function () {
       files: Out.checkFiles(d.files || [], c, prev),
       cc: (d.cc || []).filter(function (e) { return people[e] && !(f.formId === 'SHP' && shipExcluded(e)); }), // 출고요청서는 재무팀 제외
       refs: (d.refs || []).slice(0, 10).map(function (r) { return { docId: r.docId, docNo: r.docNo, title: r.title }; }),
-      line: shp ? cleanLine(shipLineOne(c), c) : cleanLine(d.line, c), amount: f.amountField ? num(data[f.amountField]) : '',
+      line: shp ? cleanLine(shipLineOne(c), c) : cleanLine(f.formId === 'EXP' && expFixedOn() && !isGuest(c.user) ? expLine(d.line, c) : d.line, c), amount: f.amountField ? num(data[f.amountField]) : '',
       category: String(data.category || ''), updatedAt: nowIso_()
     };
     var canShare = !!Org.seesAll(c.user);
@@ -2285,7 +2309,7 @@ var Engine = (function () {
   }
 
   /** 최고관리자: 몇 가지 설정값 바꾸기 (허용된 키만) */
-  var CFG_KEYS = { financePosition: /^(first|beforeLast|last)$/, finalApprover: /^[^@\s]+@[^@\s]+$/, costMode: /^(off|preview|on)$/, costFrom: /^\d{4}-\d{2}-\d{2}$/, appVersion: /^[\w.]{1,20}$/ };
+  var CFG_KEYS = { expFixedLine: /^(on|off)$/, financeLine: /^([^@\s,]+@[^@\s,]+)(,\s*[^@\s,]+@[^@\s,]+)*$|^$/, financePosition: /^(first|beforeLast|last)$/, finalApprover: /^[^@\s]+@[^@\s]+$/, costMode: /^(off|preview|on)$/, costFrom: /^\d{4}-\d{2}-\d{2}$/, appVersion: /^[\w.]{1,20}$/ };
   function cfgSet(d, c) {
     if (!has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다');
     var k = String(d.key || ''), v = String(d.value == null ? '' : d.value).trim();

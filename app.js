@@ -540,7 +540,7 @@
     if (!f) return toast('서식을 찾을 수 없습니다', true);
     const saved = S.boot.lines.find(l => l.formId === formId);
     const defs = {}; (f.fields || []).forEach(fd => { if (fd.def != null) defs[fd.key] = fd.def; if (fd.template) defs[fd.key] = fd.template; });
-    S.cmp = from || { docId: '', formId, title: '', data: defs, files: [], cc: [], visibility: '', shareWith: [], line: clone(((S.boot.defaultLines || {})[formId] || []).length ? S.boot.defaultLines[formId] : saved ? saved.steps : (f.defaultLine || [])) };
+    S.cmp = from || { docId: '', formId, title: '', data: defs, files: [], cc: [], visibility: '', shareWith: [], line: (formId === 'EXP' && S.boot.expFixed) ? [] : clone(((S.boot.defaultLines || {})[formId] || []).length ? S.boot.defaultLines[formId] : saved ? saved.steps : (f.defaultLine || [])) };
     S.cmp.other = {};
     if (formId === 'SHP' && S.cmp.data) { const rr = shpRecips(S.cmp.data); if (rr.length) S.cmp.data.recipients = clone(rr); }
     if (!from && saved) S.cmp.cc = clone(saved.cc || []);
@@ -559,8 +559,8 @@
           <button type="button" class="btn sm" data-a="link-add">${icon('clip')} 드라이브 링크 추가</button>${myTeamDrive() ? `<a class="btn sm" href="${esc(myTeamDrive())}" target="_blank" rel="noopener">우리 부서 폴더 열기</a>` : ''}</div>
           <p class="sub" style="margin:6px 0 0;font-size:12px">큰 파일은 부서 폴더에 올린 뒤 링크를 붙여 넣으세요. 링크는 드라이브 공유 설정대로 열려요(결재자에게 공유되어 있어야 함).</p></section>
         <section class="blk ed-hide shp-only"><h4>결재선 (자동 · 순서 없음)</h4><div class="autoline">${(S.boot.shipSteps || []).map(st => `<span class="al"><small>${esc(st.label)}</small><b>${st.approvers.map(e => esc(person(e).name)).join(', ')}</b></span>`).join('')}</div><p class="sub" style="margin:6px 0 0;font-size:12px">자동으로 지정돼요. 순서 없이 누구든 먼저 결재할 수 있고, 누구나 전결도 할 수 있어요. (전결이 없으면 협조 포함 전원 승인)</p></section>
-        <section class="blk ed-hide shp-hide"><h4>결재선${c.formId === 'EXP' ? ' <small class="sub">기본: 재무 협조 → 부서장 → 최정우 대표 · 누구나 바꿀 수 있어요</small>' : ''}</h4>
-          <div class="lr"><select id="c-lines"><option value="">내 결재선 불러오기</option>${S.boot.lines.map(l => `<option value="${esc(l.lineId)}">${esc(l.name)}${l.shared ? ' · 공용' + (l.mine ? '' : ' (' + esc(l.ownerName) + ')') : ''}</option>`).join('')}${((S.boot.defaultLines || {})[c.formId] || []).length || (f.defaultLine || []).length ? '<option value="_default">↺ 기본 결재선으로 되돌리기</option>' : ''}</select>
+        <section class="blk ed-hide shp-hide"><h4>결재선${c.formId === 'EXP' ? (S.boot.expFixed ? ' <small class="sub">왼쪽부터 차례로 결재 · 가운데에 결재자를 추가할 수 있어요</small>' : ' <small class="sub">기본: 재무 협조 → 부서장 → 최정우 대표 · 누구나 바꿀 수 있어요</small>') : ''}</h4>
+          <div class="lr"${c.formId === 'EXP' && S.boot.expFixed ? ' hidden' : ''}><select id="c-lines"><option value="">내 결재선 불러오기</option>${S.boot.lines.map(l => `<option value="${esc(l.lineId)}">${esc(l.name)}${l.shared ? ' · 공용' + (l.mine ? '' : ' (' + esc(l.ownerName) + ')') : ''}</option>`).join('')}${((S.boot.defaultLines || {})[c.formId] || []).length || (f.defaultLine || []).length ? '<option value="_default">↺ 기본 결재선으로 되돌리기</option>' : ''}</select>
             <button class="btn sm" data-a="line-save">이 결재선 저장</button></div>
           <div id="c-line"></div></section>
         <section class="blk ed-hide"><h4>참조자</h4><div class="chips" id="c-cc"></div></section>
@@ -701,7 +701,22 @@
       drawFiles();
     }
   }
+  const xFixed = () => S.cmp && S.cmp.formId === 'EXP' && S.boot.expFixed;
+  /** 지출결의서 결재선: 왼쪽 → 오른쪽. 재무(고정) → 부서장(고정) → 추가한 결재자 → [+ 결재자 추가] → 최정우 대표(고정) */
+  function drawLineFixed() {
+    const c = S.cmp, fx = S.boot.expFixed, fixedSet = new Set([...(fx.finance || []), fx.leader, fx.final].filter(Boolean));
+    c.line = (c.line || []).filter(s => (s.approvers || []).some(e => !fixedSet.has(e))).map(s => ({ label: '결재', mode: 'AND', approvers: s.approvers.filter(e => !fixedSet.has(e)).slice(0, 1) })).filter(s => s.approvers.length);
+    const node = (tag, names, opt) => `<div class="xl-n${opt && opt.fixed ? ' fixed' : ''}"><small>${opt && opt.fixed ? icon('lock') : ''}${esc(tag)}</small><b>${names}</b>${opt && opt.del != null ? `<button type="button" class="ic" data-a="xl-del" data-i="${opt.del}" aria-label="빼기">${icon('x')}</button>` : ''}</div>`;
+    const parts = [];
+    if ((fx.finance || []).length) parts.push(node('재무 협조', fx.finance.map(e => esc(person(e).name)).join(', '), { fixed: true }));
+    if (fx.leader) parts.push(node('부서장', esc(person(fx.leader).name), { fixed: true }));
+    c.line.forEach((s, i) => parts.push(node('결재 ' + (i + 1), esc(person(s.approvers[0]).name), { del: i })));
+    parts.push('<button type="button" class="xl-add" data-a="xl-add">+ 결재자 추가</button>');
+    if (fx.final) parts.push(node('최종 결재', esc(person(fx.final).name) + ' 대표', { fixed: true }));
+    $('#c-line').innerHTML = `<div class="xl">${parts.join('<span class="xl-ar">→</span>')}</div><p class="sub xl-tip">🔒 표시는 고정이에요. 결재자를 추가하지 않으면 고정된 사람만으로 올라가요.</p>`;
+  }
   function drawLine() {
+    if (xFixed()) return drawLineFixed();
     const c = S.cmp, f = formOf(c.formId), steps = c.line;
     const fin = f.financeCoop ? `<div class="stc lock"><div class="sth">${icon('lock')}<b>${esc(S.boot.config.financeLabel)}</b><small>재무 담당 자동 · 뺄 수 없음</small></div>
         <div class="chips">${S.boot.finance.map(e => `<span class="pchip">${esc(person(e).name)}</span>`).join('') || '<small>재무 담당자 미지정 (관리자 문의)</small>'}</div></div>` : '';
@@ -1408,6 +1423,8 @@
       if (r) { toast('"' + r.name + '" 폴더로 지정했습니다. 부서 폴더 ' + r.made + '개를 새로 만들었어요'); await orgBoot(); renderOrg('settings'); }
     },
     'f-del': b => { S.cmp.files.splice(+b.dataset.i, 1); drawFiles(); },
+    'xl-add': async () => { const fx = S.boot.expFixed || {}; const e = await pickPerson('결재자 추가', [...(fx.finance || []), fx.leader, fx.final, S.boot.me.email].filter(Boolean).concat(S.cmp.line.map(s => s.approvers[0]))); if (!e) return; S.cmp.line.push({ label: '결재', mode: 'AND', approvers: [e] }); drawLine(); },
+    'xl-del': b => { S.cmp.line.splice(+b.dataset.i, 1); drawLine(); },
     'st-add': async () => { const e = await pickPerson('결재자 선택', []); if (!e) return; S.cmp.line.push({ label: '승인', mode: 'AND', approvers: [e] }); drawLine(); },
     'st-del': b => { S.cmp.line.splice(+b.dataset.i, 1); drawLine(); },
     'st-up': b => { const i = +b.dataset.i, l = S.cmp.line; if (i > 0) { [l[i - 1], l[i]] = [l[i], l[i - 1]]; drawLine(); } },
@@ -1489,7 +1506,7 @@
       }
       if (c.files.some(x => x.uploading)) return toast('파일을 올리는 중입니다', true);
       if (!c.title.trim() && c.formId !== 'SHP' && c.formId !== 'EXP') return toast('제목을 입력해 주세요', true);
-      if (!c.line.length && !f.financeCoop && c.formId !== 'SHP') return toast('결재선을 지정해 주세요', true);
+      if (!c.line.length && !f.financeCoop && c.formId !== 'SHP' && !xFixed()) return toast('결재선을 지정해 주세요', true);
       const g = await run(() => api('submit', cmpPayload()), b);
       if (!g) return;
       closeSheet(); S.refCands = null;

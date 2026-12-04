@@ -1135,9 +1135,46 @@ var Ship = (function () {
       var s = sheet(), head = s.getRange(1, 1, 1, COLS).getValues()[0];
       var ok = String(head[0]).trim() === '물품명' && String(head[COL_NO - 1]).trim() === '전자결재 문서번호';
       log('', 'check', ok, ok ? '연결 정상' : '머리글이 예상과 다름');
-      return { ok: ok, info: ok ? '연결 정상' : '머리글이 예상과 다릅니다: ' + head.join(' | '), name: s.getParent().getName(), tab: s.getName(), rows: s.getLastRow(), url: 'https://docs.google.com/spreadsheets/d/' + id + '/edit#gid=' + s.getSheetId(), recent: recent() };
+      return { ok: ok, info: ok ? '연결 정상' : '머리글이 예상과 다릅니다: ' + head.join(' | '), name: s.getParent().getName(), tab: s.getName(), rows: s.getLastRow(), url: 'https://docs.google.com/spreadsheets/d/' + id + '/edit#gid=' + s.getSheetId(), products: products(true).length, recent: recent() };
     } catch (e) { log('', 'check', false, e && e.message); return { ok: false, info: '시트를 열 수 없습니다. 서버 계정에 편집 권한이 있는지 확인해 주세요: ' + (e && e.message), recent: recent() }; }
   }
+  /**
+   * 출고 제품 이름 목록 = 발송리스트 시트 '입력 가이드' 탭(Config shipGuideGid, 기본 548170129)의 B열.
+   * A열의 "1. 미백제" 같은 줄이 분류, B열이 물품명. D열 이후(수량 예시 등)는 읽지 않는다.
+   * 물류팀이 시트에서 이름을 고치면 10분 안에 출고요청서 목록에 반영(캐시).
+   */
+  var guideHook = null; // 자동 테스트용: function () { return [[A, B], ...] }
+  function products(fresh) {
+    if (!guideHook && !Db.cfg('shipSheetId', '')) return [];
+    var cache = null, key = 'shipProd2';
+    try { cache = CacheService.getScriptCache(); } catch (e) { cache = null; }
+    if (cache && !fresh && !guideHook) { var hit = cache.get(key); if (hit) { try { return JSON.parse(hit); } catch (e) { /* 다시 읽음 */ } } }
+    var rows = [];
+    try {
+      if (guideHook) rows = guideHook();
+      else {
+        var ss = SpreadsheetApp.openById(String(Db.cfg('shipSheetId', ''))), gid = Number(Db.cfg('shipGuideGid', 548170129)), g = null;
+        ss.getSheets().forEach(function (x) { if (x.getSheetId() === gid) g = x; });
+        if (!g) g = ss.getSheetByName('입력 가이드');
+        if (!g) return [];
+        var last = g.getLastRow(); if (last < 1) return [];
+        rows = g.getRange(1, 1, last, 2).getDisplayValues();
+      }
+    } catch (e) { console.error('ship products: ' + (e && e.message)); return []; }
+    var out = [], seen = {}, cat = '', started = false;
+    rows.forEach(function (r) {
+      var a = clean(r[0]), b = clean(r[1]);
+      if (/물품명/.test(a)) { started = true; return; }
+      if (!started) return;
+      if (a && /^\d+\s*\./.test(a)) cat = a.replace(/^\d+\s*\.\s*/, '');
+      if (!b || /반드시|아래의|사용해 주세요/.test(b)) return;
+      if (seen[b]) return; seen[b] = 1;
+      out.push({ cat: cat || '기타', name: b });
+    });
+    if (cache && out.length && !guideHook) { try { cache.put(key, JSON.stringify(out), 600); } catch (e) { /* 무시 */ } }
+    return out;
+  }
+  function productNames() { return products().map(function (p) { return p.name; }); }
   function recent() { return Db.rows('ShipLog').slice(-12).reverse().map(Db.strip); }
 
   /** 최고관리자: 반려·회수된 출고요청서의 시트 줄을 한 번에 지운다 */
@@ -1231,7 +1268,7 @@ var Ship = (function () {
     return ('[출고] ' + (data.category || '출고') + (why ? ' - ' + why : '') + (first ? ' · ' + first + (n > 1 ? ' 외 ' + (n - 1) + '명' : '') : '') + ' · 제품 ' + Object.keys(kinds).length + '종').slice(0, 200);
   }
 
-  return { normalize: normalize, title: title, flowText: flowText, flowDone: flowDone, flowTest: flowTest, setFlowHook: function (f) { flowHook = f; }, onEvent: onEvent, check: check, resync: resync, cleanClosed: cleanClosed, linesOf: linesOf, _hook: function (f) { sheetHook = f; } };
+  return { products: products, productNames: productNames, setGuideHook: function (f) { guideHook = f; }, normalize: normalize, title: title, flowText: flowText, flowDone: flowDone, flowTest: flowTest, setFlowHook: function (f) { flowHook = f; }, onEvent: onEvent, check: check, resync: resync, cleanClosed: cleanClosed, linesOf: linesOf, _hook: function (f) { sheetHook = f; } };
 })();
 
 // ===== Drives.gs =====
@@ -1549,7 +1586,7 @@ var Engine = (function () {
       config: { appName: Db.cfg('appName', '라이브 전자결재'), financeLabel: Db.cfg('financeLabel', '협조'), financePosition: Db.cfg('financePosition', 'beforeLast') },
       counts: counts(c),
       guides: guides(c),
-      options: optionLists(), frequent: frequentApprovers(c),
+      options: optionLists(), shipProducts: guest ? [] : (function () { try { return Ship.products(); } catch (e) { return []; } })(), frequent: frequentApprovers(c),
       requests: requestSummary(c),
       config2: { appVersion: Db.cfg('appVersion', '0.6.0') },
       reportable: !guest && !!Org.seesAll(c.user),
@@ -1809,6 +1846,17 @@ var Engine = (function () {
       if (!empty && (fd.type === 'money' || fd.type === 'number') && num(v) === '') errs.push(fd.label + '(숫자)');
     });
     if (f.formId === 'SHP') (data.recipients || []).forEach(function (r, i) { if (!(r.items || []).length) errs.push('받는 사람 ' + (i + 1) + '의 제품'); });
+    if (f.formId === 'SHP' && d.orgId !== 'GUEST') {
+      // 물품명은 발송리스트 '입력 가이드' B열 이름만 (원가 매칭용)
+      var pn = {}, plist = []; try { plist = Ship.productNames(); } catch (e) { plist = []; }
+      plist.forEach(function (n) { pn[n] = 1; });
+      if (plist.length) {
+        var bad = [];
+        (data.recipients || []).forEach(function (r) { (r.items || []).forEach(function (it) { var n = String(it && it.name || '').replace(/\s+/g, ' ').trim(); if (n && !pn[n] && bad.indexOf(n) < 0) bad.push(n); }); });
+        (data.items || []).forEach(function (it) { var n = String(it && it.name || '').replace(/\s+/g, ' ').trim(); if (n && !pn[n] && bad.indexOf(n) < 0) bad.push(n); });
+        if (bad.length) throw err_('invalid', '목록에 없는 제품 이름이 있어요: ' + bad.join(', ') + ' (발송리스트 "입력 가이드" B열 이름에서 골라 주세요)');
+      }
+    }
     if (f.formId === 'SHP') (data.items || []).forEach(function (r, i) {
       if (!r || !Object.keys(r).some(function (k) { return String(r[k] || '').trim(); })) return;
       var miss = [];

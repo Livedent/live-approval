@@ -674,3 +674,4 @@ body.doc2-open .panel2 { display: flex; }
 @media (max-width: 900px) { .os-tr { grid-template-columns: 1fr 1fr; } .os-th { display: none; } .os-auto { grid-template-columns: 1fr; } }
 .os-share label { justify-content: flex-start; text-align: left; } .os-tr .os-share input[type=checkbox] { width: auto; flex: none; margin: 0; }
 .os-share label small { margin-left: auto; } .os-def { white-space: nowrap; }
+.rcp-it select[data-ip=name] { flex: 1; min-width: 0; } .rcp-it select.bad { border-color: var(--bad); color: var(--bad); }

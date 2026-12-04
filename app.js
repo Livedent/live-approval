@@ -602,7 +602,7 @@
       if (el.dataset.money) el.addEventListener('blur', () => { const n = Number(String(el.value).replace(/[^\d.-]/g, '')); if (el.value && !isNaN(n)) el.value = n.toLocaleString('ko-KR'); });
     });
     $$('[data-rp]', box).forEach(el => { el.oninput = () => { S.cmp.data.recipients[+el.closest('.rcp').dataset.ri][el.dataset.rp] = el.value; }; });
-    $$('[data-ip]', box).forEach(el => { el.oninput = () => { S.cmp.data.recipients[+el.closest('.rcp').dataset.ri].items[+el.closest('.rcp-it').dataset.ii][el.dataset.ip] = el.value; }; });
+    $('[data-ip]', box).forEach(el => { el.oninput = el.onchange = () => { S.cmp.data.recipients[+el.closest('.rcp').dataset.ri].items[+el.closest('.rcp-it').dataset.ii][el.dataset.ip] = el.value; }; });
     drawGuide();
   }
   /** 작성 화면 위쪽 가이드: 선택한 지출 유형의 규칙, 체크리스트, 3.3% 계산기, 본문 양식 */
@@ -658,7 +658,7 @@
       return `<div class="fl full req"><span>${esc(fd.label)}</span><datalist id="dl-product">${(S.boot.options.product || []).map(o => `<option value="${esc(o)}">`).join('')}</datalist>
         ${rc.map((r, ri) => `<div class="rcp" data-ri="${ri}"><div class="rcp-h"><b>받는 사람 ${ri + 1}</b>${rc.length > 1 ? `<button type="button" class="ic" data-a="rcp-del" data-ri="${ri}" aria-label="받는 사람 삭제">${icon('x')}</button>` : ''}</div>
           <div class="rcp-line"><input data-rp="rname" placeholder="받는 사람" value="${esc(r.rname)}"><input data-rp="phone" inputmode="tel" placeholder="연락처 (010-0000-0000)" value="${esc(r.phone)}"><input data-rp="addr" placeholder="주소 (상세주소까지)" value="${esc(r.addr)}"></div>
-          <div class="rcp-items">${(r.items || []).map((it, ii) => `<div class="rcp-it" data-ii="${ii}"><input data-ip="name" list="dl-product" placeholder="제품 선택 ▾" value="${esc(it.name)}"><input data-ip="qty" class="q" inputmode="numeric" placeholder="수량" value="${esc(it.qty)}"><button type="button" class="ic" data-a="rcp-item-del" data-ri="${ri}" data-ii="${ii}" aria-label="제품 삭제">${icon('x')}</button></div>`).join('')}
+          <div class="rcp-items">${(r.items || []).map((it, ii) => `<div class="rcp-it" data-ii="${ii}">${shipProdPicker(it.name)}<input data-ip="qty" class="q" inputmode="numeric" placeholder="수량" value="${esc(it.qty)}"><button type="button" class="ic" data-a="rcp-item-del" data-ri="${ri}" data-ii="${ii}" aria-label="제품 삭제">${icon('x')}</button></div>`).join('')}
             <button type="button" class="btn sm" data-a="rcp-item-add" data-ri="${ri}">+ ${esc(r.rname || '이 사람')}에게 제품 추가</button></div></div>`).join('')}
         <button type="button" class="btn" data-a="rcp-add">+ 받는 사람 추가 (새로운 받는 곳)</button></div>`;
     }
@@ -1156,6 +1156,14 @@
     if (v === 'org') return `${esc(o.name)} ${all}명 모두 볼 수 있어요`;
     if (v === 'team') return `${esc(t.name)} ${mine}명 + 결재선·참조자만`;
     return '결재선에 들어간 사람과 참조자만';
+  }
+  // 출고 제품: 발송리스트 '입력 가이드' B열 이름만 고르게 (분류별 묶음). 목록이 없으면 예전처럼 직접 입력
+  function shipProdPicker(cur) {
+    const pl = (S.boot && S.boot.shipProducts) || [];
+    if (!pl.length) return `<input data-ip="name" list="dl-product" placeholder="제품 선택 ▾" value="${esc(cur)}">`;
+    const cats = []; pl.forEach(p => { let g = cats.find(x => x.cat === p.cat); if (!g) cats.push(g = { cat: p.cat, items: [] }); g.items.push(p.name); });
+    const known = pl.some(p => p.name === cur);
+    return `<select data-ip="name" class="${cur && !known ? 'bad' : ''}"><option value="">제품 선택</option>${cur && !known ? `<option value="${esc(cur)}" selected>${esc(cur)} (목록에 없음, 다시 골라 주세요)</option>` : ''}${cats.map(g => `<optgroup label="${esc(g.cat)}">${g.items.map(n => `<option value="${esc(n)}"${n === cur ? ' selected' : ''}>${esc(n)}</option>`).join('')}</optgroup>`).join('')}</select>`;
   }
   function drawOrgSettings() {
     const ch = S.org.chart, allTeams = S.boot.teams || [];

@@ -23,7 +23,7 @@ var PUBLIC_ACTIONS = { me: 1, teams: 1, register: 1 };
 // 데이터를 바꾸는 동작은 잠금(LockService) 안에서 실행
 var WRITE_ACTIONS = {
   register: 1, save: 1, submit: 1, act: 1, bulkApprove: 1, withdraw: 1, addApprover: 1,
-  comment: 1, remove: 1, lineSave: 1, lineDelete: 1, adminUpdateUser: 1, adminBulk: 1, teamSave: 1, orgSave: 1, attachFolderSave: 1, docEdit: 1, adminUpdateUsers: 1, sampleLoad: 1, sampleClear: 1, notifyMute: 1, shipFlowSet: 1, flowDocSet: 1, mailSet: 1, dbFlush: 1, shipFinanceClean: 1, shipLineSet: 1, notifyUserSet: 1, flowMatch: 1, shipFlowTest: 1, reqFlowTest: 1, legacyCheck: 1, legacyImport: 1, legacyClear: 1, drivesSync: 1, drivesFind: 1, drivesMigrate: 1, drivesDeleteOld: 1, shipCheck: 1, shipResync: 1, shipCleanClosed: 1, shareSet: 1, prefsSave: 1, guideSave: 1, reqSave: 1, reqAct: 1
+  comment: 1, remove: 1, lineSave: 1, lineDelete: 1, adminUpdateUser: 1, adminBulk: 1, teamSave: 1, orgSave: 1, visReset: 1, attachFolderSave: 1, docEdit: 1, adminUpdateUsers: 1, sampleLoad: 1, sampleClear: 1, notifyMute: 1, shipFlowSet: 1, flowDocSet: 1, mailSet: 1, dbFlush: 1, shipFinanceClean: 1, shipLineSet: 1, notifyUserSet: 1, flowMatch: 1, shipFlowTest: 1, reqFlowTest: 1, legacyCheck: 1, legacyImport: 1, legacyClear: 1, drivesSync: 1, drivesFind: 1, drivesMigrate: 1, drivesDeleteOld: 1, shipCheck: 1, shipResync: 1, shipCleanClosed: 1, shareSet: 1, prefsSave: 1, guideSave: 1, reqSave: 1, reqAct: 1
 };
 
 var ROUTES = {
@@ -80,6 +80,7 @@ var ROUTES = {
   shipResync: function (d, c) { return Ship.resync(d, c); },
   shipCleanClosed: function (d, c) { return Ship.cleanClosed(c); },
   shareSet: function (d, c) { return Engine.shareSet(d, c); },
+  visReset: function (d, c) { return Engine.visReset(d, c); },
   dashboard: function (d, c) { return Dash.mine(d, c); },
   report: function (d, c) { return Dash.report(d, c); },
   prefsSave: function (d, c) { return Org.prefsSave(d, c); },
@@ -1782,7 +1783,7 @@ var Engine = (function () {
       line: shp ? cleanLine(shipLineOne(c), c) : cleanLine(d.line, c), amount: f.amountField ? num(data[f.amountField]) : '',
       category: String(data.category || ''), updatedAt: nowIso_()
     };
-    if (d.visibility !== undefined || !prev) base.visibility = Org.VIS[d.visibility] ? d.visibility : Org.defaultVisibility(prev ? prev.orgId : (isGuest(c.user) ? 'GUEST' : c.user.orgId), prev ? prev.teamId : c.user.teamId);
+    if (d.visibility !== undefined || !prev) base.visibility = Org.VIS[d.visibility] ? d.visibility : (isGuest(c.user) ? 'private' : ''); // 빈칸 = 부서·사업장 기본을 따름(나중에 기본을 바꾸면 같이 바뀜)
     if (d.shareWith !== undefined || !prev) base.shareWith = Org.cleanShare(d.shareWith || [], c);
     if (prev) return Db.update('Docs', prev, base);
     var nd = {
@@ -2062,7 +2063,7 @@ var Engine = (function () {
       Db.insert('Docs', { docId: id, docNo: no + ' (복사)', formId: f.formId, formName: f.name, kind: f.kind, company: tm.company || '라오', team: tm.team, title: ('(복사) ' + title).slice(0, 200),
         author: 'legacy', authorName: String(s.authorName || '').slice(0, 30), amount: f.amountField ? num(data[f.amountField]) : '', category: String(data.category || ''), status: 'done', curSeq: '', data: data,
         files: (s.files || []).slice(0, 20).map(function (x) { return { kind: 'link', url: String(x.url || '').slice(0, 300), name: String(x.name || '').slice(0, 120) }; }), cc: [], refs: [], line: [], pdfFileId: '',
-        createdAt: at, submittedAt: at, doneAt: at, updatedAt: at, source: 'legacy', legacyNo: no, legacyId: idx, orgId: 'LAO', teamId: tm.teamId, visibility: 'org', shareWith: [] });
+        createdAt: at, submittedAt: at, doneAt: at, updatedAt: at, source: 'legacy', legacyNo: no, legacyId: idx, orgId: 'LAO', teamId: tm.teamId, visibility: '', shareWith: [] });
       Db.insertMany('Steps', (s.steps || []).slice(0, 10).map(function (r, i) {
         return { docId: id, seq: i + 1, label: String(r.label || '승인').slice(0, 10), mode: 'AND', approver: 'legacy', approverName: String(r.name || '').slice(0, 30), status: 'approved', locked: '', actedAt: at, comment: '', pendingAt: '' };
       }));
@@ -2171,6 +2172,20 @@ var Engine = (function () {
     Db.update('Docs', x, { visibility: vis, shareWith: sw, updatedAt: nowIso_() });
     log(x.docId, c.email, '공유 설정', Org.VIS[vis] + (sw.length ? ' + ' + sw.map(function (k) { return Org.shareLabel(k).name; }).join(', ') : ''));
     return getDoc(x.docId, c);
+  }
+
+  /** 최고관리자: 예전 기본값('사업장 전체')이 그대로 저장된 문서를 '기본 따름'(빈칸)으로 되돌린다. 예시 문서는 제외. dry=true면 세기만 */
+  function visReset(d, c) {
+    if (!has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다');
+    var from = String(d.from || 'org'), n = 0, list = [];
+    Db.rows('Docs').forEach(function (x) {
+      if (x.source === 'sample' || x.status === 'deleted' || x.orgId === 'GUEST' || x.visibility !== from) return;
+      var sw0 = x.shareWith; if (typeof sw0 === 'string') { try { sw0 = JSON.parse(sw0 || '[]'); } catch (e) { sw0 = []; } }
+      if (sw0 && sw0.length) return; // 따로 공유 대상을 지정한 문서는 그대로
+      n++; list.push(x.docNo);
+      if (!d.dry) { Db.update('Docs', x, { visibility: '', updatedAt: nowIso_() }); log(x.docId, c.email, '공유 설정', '공개 범위를 부서 기본으로 (일괄 조정)'); }
+    });
+    return { count: n, docs: list, dry: !!d.dry };
   }
 
   // ---------- 규칙·매뉴얼 ----------
@@ -2345,7 +2360,7 @@ var Engine = (function () {
   return {
     publicUser: publicUser, register: register, registerGuest: registerGuest, isGuest: isGuest, guides: guides, guideSave: guideSave, requests: requests, reqGet: reqGet, reqSave: reqSave, reqAct: reqAct, optionLists: optionLists, boot: boot, list: list, getDoc: getDoc, save: save, submit: submit, act: act,
     bulkApprove: bulkApprove, shipFinanceClean: shipFinanceClean, isFinance: isFinance, shipExcluded: shipExcluded, shipLineSet: shipLineSet, docEdit: docEdit, sampleLoad: sampleLoad, sampleClear: sampleClear, legacyCheck: legacyCheck, legacyImport: legacyImport, legacyClear: legacyClear, withdraw: withdraw, addApprover: addApprover, comment: comment, remove: remove,
-    lineSave: lineSave, lineDelete: lineDelete, shareSet: shareSet, daily: daily,
+    lineSave: lineSave, lineDelete: lineDelete, shareSet: shareSet, visReset: visReset, daily: daily,
     _has: has
   };
 })();

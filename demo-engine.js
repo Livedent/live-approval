@@ -1677,7 +1677,7 @@ var Engine = (function () {
       else Db.insert('Options', { list: list, value: v, uses: 1, builtin: '', active: 'Y', updatedAt: nowIso_() });
     };
     (form.fields || []).forEach(function (fd) {
-      if (fd.type === 'combo') { bump(fd.list, data[fd.key]); if (fd.byTeam && c.user.teamId) bump(fd.list + '@' + c.user.teamId, data[fd.key]); }
+      if (fd.type === 'combo' || fd.type === 'wdacct') { bump(fd.list, data[fd.key]); if (fd.byTeam && c.user.teamId) bump(fd.list + '@' + c.user.teamId, data[fd.key]); }
       if (fd.type === 'payees') (data[fd.key] || []).forEach(function (r) { bump(fd.list, r.payee); if (fd.byTeam && c.user.teamId) bump(fd.list + '@' + c.user.teamId, r.payee); });
       if (fd.type === 'table') (data[fd.key] || []).forEach(function (r) { (fd.columns || []).forEach(function (cl) { if (cl.list) bump(cl.list, r[cl.key]); }); });
       if (fd.type === 'recipients') (data[fd.key] || []).forEach(function (r) { (r.items || []).forEach(function (i) { bump('product', i.name); }); });
@@ -1910,6 +1910,8 @@ var Engine = (function () {
       rows = [{ payee: String(data.payee || '').trim(), method: lm0.method, card: lm0.card, account: String(data.account || '').trim(), holder: String(data.holder || '').trim(), ovs: {}, detail: [String(data.account || '').trim(), String(data.holder || '').trim()].filter(Boolean).join(' · '), cur: fx ? String(data.fxCur || 'USD') : '원화', amount: String(fx ? (data.fxAmount || '') : (data.amount || '')).replace(/[^\d.-]/g, ''), evidence: String(data.evidence || ''), reason: String(data.noEvidenceReason || ''), files: [] }];
     }
     data.payees = rows;
+    if (!rows.some(function (r) { return r.method === '계좌이체' || r.method === '해외이체'; })) data.wdAcct = ''; // 카드만 있으면 출금계좌 없음
+    else data.wdAcct = String(data.wdAcct || '').trim().slice(0, 80);
     if (!rows.length) return data;
     var krw = 0, fxSum = 0, fxCur = '', ev = '', reasons = [], pms = [];
     rows.forEach(function (r) {
@@ -1990,6 +1992,7 @@ var Engine = (function () {
         if (r.evidence === '증빙없음' && !r.reason) miss.push('증빙없음 사유');
         if (miss.length) errs.push('지급처 ' + (i + 1) + '줄(' + miss.join('·') + ')');
       });
+      if ((f.fields || []).some(function (x) { return x.key === 'wdAcct'; }) && Db.rows('Options').some(function (o) { return o.list === 'wdAcct' && String(o.active) !== 'N'; }) && (data[fd.key] || []).some(function (r) { return r.method === '계좌이체' || r.method === '해외이체'; }) && !String(data.wdAcct || '').trim()) errs.push('출금계좌');
     });
     if (f.formId === 'SHP' && d.orgId !== 'GUEST') {
       // 물품명은 발송리스트 '입력 가이드' B열 이름만 (원가 매칭용)
@@ -3236,6 +3239,12 @@ function upgrade_() {
     if (exp15) Db.update('Forms', exp15, { fields: EXP_FIELDS });
     Db.setCfg('formsVersion', 15, '서식 항목 버전 (자동)');
   }
+  // v0.10.1: 출금계좌(부서별 우선순위) — 한 번만
+  if (Number(Db.cfg('formsVersion', 0)) < 16) {
+    var exp16 = Db.one('Forms', 'formId', 'EXP');
+    if (exp16) Db.update('Forms', exp16, { fields: EXP_FIELDS });
+    Db.setCfg('formsVersion', 16, '서식 항목 버전 (자동)');
+  }
   // v0.7.10: 출고요청서 결재 = 최형철·이재명·최정우, 협조 = 이정호 (사용자 요청 2026-12-04) — 한 번만
   if (!Db.cfg('shipCoop', '')) {
     var pick = function (names) { var out = []; names.forEach(function (n) { var u = Db.rows('Users').filter(function (x) { return x.name === n && x.status === 'active'; })[0]; if (u) out.push(u.email); }); return out; };
@@ -3355,6 +3364,8 @@ var EXP_FIELDS = [
   { key: 'category', label: '구분', type: 'select', display: 'chips', inline: true, options: ['일반', '사후보고', '당일', '월말결산', '부서운영비'], required: true, def: '일반' },
   { key: 'acct', label: '결제분류', type: 'combo', list: 'acct', required: true },
   { key: 'payDate', label: '지급 요청일', type: 'date', required: true },
+  // v0.10.1: 출금계좌 = 마이라이브 '출금계좌 보기' 목록, 부서별 많이 쓰는 순 (계좌이체·해외이체 줄이 있을 때만 필요)
+  { key: 'wdAcct', label: '출금계좌', type: 'wdacct', list: 'wdAcct', byTeam: true },
   // v0.9.9: 지급처 여러 곳 (같은 성격의 비용은 한 장에). 한 줄 = 지급처 · 계좌번호 · 예금주 · 통화 · 금액 · 증빙 · 첨부
   { key: 'payees', label: '지급처', type: 'payees', required: true, list: 'payee', byTeam: true, evidence: EVIDENCE, currencies: ['원화', 'USD', 'CNY', 'JPY', 'EUR'],
     methods: ['계좌이체', '해외이체', '법인카드', '개인카드(환급)'],

@@ -745,14 +745,14 @@ body.doc2-open .panel2 { display: flex; }
   #sheet.expform .a-fields { grid-area: fields; } #sheet.expform .a-files { grid-area: files; } #sheet.expform .a-share { grid-area: share; }
   #sheet.expform .a-line, #sheet.expform .a-coop, #sheet.expform .a-cc, #sheet.expform .a-files, #sheet.expform .a-share { background: #f6f7f9; border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px !important; margin: 0 !important; }
   #sheet.expform .a-line h4, #sheet.expform .a-coop h4, #sheet.expform .a-cc h4, #sheet.expform .a-files h4, #sheet.expform .a-share h4 { margin: 0 0 6px; font-size: 13px; }
-  #sheet.expform #c-fields { grid-template-columns: minmax(0, 1.5fr) repeat(2, minmax(0, 1fr)); }
+  #sheet.expform #c-fields { grid-template-columns: minmax(0, 1.35fr) minmax(0, .9fr) minmax(0, .75fr) minmax(0, 1.1fr); }
   #sheet.expform .a-files .sub { display: none; }
 }
 .py-t { display: grid; gap: 6px; }
 .py-r { display: grid; gap: 6px 8px; align-items: end; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: #fafbfc; }
-.py-r.m-bank { grid-template-columns: 1.4fr .95fr 1.4fr 1fr .6fr 1fr 1.05fr .7fr 28px; }
-.py-r.m-card { grid-template-columns: 1.4fr .95fr 1.5fr .7fr 1fr 1.05fr .7fr 28px; }
-.py-r.m-plain { grid-template-columns: 1.4fr .95fr .7fr 1fr 1.05fr .7fr 28px; }
+.py-r.m-bank { grid-template-columns: 1.4fr .95fr 1.4fr 1fr .6fr 1fr 1.05fr 120px 28px; }
+.py-r.m-card { grid-template-columns: 1.4fr .95fr 1.5fr .7fr 1fr 1.05fr 120px 28px; }
+.py-r.m-plain { grid-template-columns: 1.4fr .95fr .7fr 1fr 1.05fr 120px 28px; }
 .py-c { display: block; min-width: 0; }
 .py-c small { display: block; height: 14px; line-height: 14px; font-size: 11px; color: var(--sub); font-weight: 600; margin: 0 0 2px 2px; white-space: nowrap; }
 .py-ovs .pc-x, .py-ovs .o-from { grid-column: span 2; }
@@ -779,3 +779,21 @@ body.doc2-open .panel2 { display: flex; }
 .pyv td, .pyv th { font-size: 12.5px; }
 .pyv td:nth-child(2), .pyv td:nth-child(4), .pyv th { white-space: nowrap; }
 .pyv td:nth-child(3) { min-width: 180px; }
+
+/* v0.10.1 지급처 줄 첨부: 파일 · 드라이브 링크 · 사진 아이콘 3개 */
+.py-att { display: flex; gap: 4px; height: 38px; }
+.pa-b { flex: 1; display: flex; align-items: center; justify-content: center; border-radius: 8px; border: 1px solid var(--line); background: #fff; cursor: pointer; padding: 0; color: #334; }
+.pa-b .ico { width: 18px; height: 18px; }
+.pa-b:hover { transform: translateY(-1px); box-shadow: 0 2px 6px rgba(0,0,0,.08); }
+.pa-file { color: #2f5bea; background: #eef3ff; border-color: #c9d6fb; }
+.pa-link { color: #138a52; background: #ecfaf2; border-color: #bfe8d1; }
+.pa-cam { color: #c2620a; background: #fff4e8; border-color: #f6d5b0; }
+.py-n { display: inline-block; min-width: 16px; padding: 0 4px; border-radius: 8px; background: var(--ok, #1a9b5b); color: #fff; font-size: 10.5px; text-align: center; }
+.py-files { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+.py-fc { display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px 3px 8px; border-radius: 999px; background: #eef3ff; font-size: 12px; }
+.py-fc.lk { background: #ecfaf2; }
+.py-fc .ico { width: 13px; height: 13px; }
+.py-fc .ic { width: 20px; height: 20px; padding: 0; }
+.py-fc a { color: inherit; }
+.py-other { margin-top: 6px; display: grid; gap: 4px; }
+.wd-f select { width: 100%; }

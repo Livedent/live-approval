@@ -966,13 +966,16 @@
     (adm && tab === 'chart' ? drawPeople : ({ chart: drawOrgChart, settings: drawOrgSettings, notify: drawNotify })[tab])();
   }
   /** 사업장(위) → 팀(아래, 가지처럼 수평 연결) 조직도. memberFn으로 구성원 한 줄을 그린다 */
+  /** 팀 안에서 직급 높은 사람이 위로: 대표·원장 > 실장·소장 > 부장 > 팀장 > 차장 > 부팀장 > 과장 > 반장 > 대리 > 주임 > 사원, 같으면 부서장 먼저, 퇴사자는 맨 아래 */
+  const TITLE_RANK = { '대표': 100, '원장': 100, '실장': 90, '소장': 90, '부장': 80, '팀장': 75, '차장': 70, '부팀장': 65, '과장': 60, '반장': 55, '대리': 40, '주임': 30, '사원': 20 };
+  const sortMembers = list => list.slice().sort((a, b) => ((a.status === 'left') - (b.status === 'left')) || ((TITLE_RANK[b.title] || 0) - (TITLE_RANK[a.title] || 0)) || ((b.isLeader ? 1 : 0) - (a.isLeader ? 1 : 0)) || String(a.name || '').localeCompare(String(b.name || ''), 'ko'));
   function orgTreeHtml(o, memberFn, byTeam, filtered) {
     const teams = o.teams.filter(t => !filtered || (byTeam[t.teamId] || []).length);
     if (!teams.length) return '';
     const total = teams.reduce((n, t) => n + (byTeam[t.teamId] || []).filter(m => m.status !== 'left').length, 0);
     return `<section class="otree-box"><div class="oscroll"><div class="otree">
       <div class="otn root"><b>${esc(o.name)}</b><small>${esc(o.fullName)} · 문서 기본 공개: ${esc(VISS[o.defaultVisibility] || '')}</small>${o.managed && o.managed.length ? `<small>관리 대상: ${o.managed.map(esc).join(' · ')}</small>` : ''}<em>${total}명</em></div>
-      <ul>${teams.map(t => { const ms = byTeam[t.teamId] || []; return `<li><div class="otn team"><div class="th"><b>${esc(t.name)}</b><small>${ms.filter(m => m.status !== 'left').length}명</small></div>${ms.map(memberFn).join('') || '<small class="none">구성원 없음</small>'}</div></li>`; }).join('')}</ul></div></div></section>`;
+      <ul>${teams.map(t => { const ms = sortMembers(byTeam[t.teamId] || []); return `<li><div class="otn team"><div class="th"><b>${esc(t.name)}</b><small>${ms.filter(m => m.status !== 'left').length}명</small></div>${ms.map(memberFn).join('') || '<small class="none">구성원 없음</small>'}</div></li>`; }).join('')}</ul></div></div></section>`;
   }
   function drawOrgChart() {
     const ch = S.org.chart;

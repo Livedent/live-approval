@@ -610,7 +610,7 @@
       if (el.dataset.money) el.addEventListener('blur', () => { const n = Number(String(el.value).replace(/[^\d.-]/g, '')); if (el.value && !isNaN(n)) el.value = n.toLocaleString('ko-KR'); });
     });
     $$('[data-rp]', box).forEach(el => { el.oninput = () => { S.cmp.data.recipients[+el.closest('.rcp').dataset.ri][el.dataset.rp] = el.value; }; });
-    $('[data-ip]', box).forEach(el => { el.oninput = el.onchange = () => { S.cmp.data.recipients[+el.closest('.rcp').dataset.ri].items[+el.closest('.rcp-it').dataset.ii][el.dataset.ip] = el.value; }; });
+    $$('[data-ip]', box).forEach(el => { el.oninput = el.onchange = () => { S.cmp.data.recipients[+el.closest('.rcp').dataset.ri].items[+el.closest('.rcp-it').dataset.ii][el.dataset.ip] = el.value; }; });
     drawGuide();
   }
   /** 작성 화면 위쪽 가이드: 선택한 지출 유형의 규칙, 체크리스트, 3.3% 계산기, 본문 양식 */

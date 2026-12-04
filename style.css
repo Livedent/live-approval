@@ -694,3 +694,4 @@ body.doc2-open .panel2 { display: flex; }
   #sheet.wideform .fl textarea { min-height: 0; }
   #sheet.wideform .cmp-l > .fl { margin-bottom: 8px; }
 }
+@media (min-width: 1100px) { #sheet.wideform .cmp-r .blk > div[style*="display:flex"] { flex-wrap: wrap; } #sheet.wideform .pb { overflow-x: hidden; } }

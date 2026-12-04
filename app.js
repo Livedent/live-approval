@@ -41,7 +41,7 @@
   };
   const icon = (n, cls) => `<svg class="ico ${cls || ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${P[n]}"/></svg>`;
 
-  const S = { org: { tab: 'chart', f: { q: '', org: '', team: '', st: '' }, chart: null, users: [], ns: null }, shr: null, dash: null, fo: '', ft: '', rq: { items: [], f: { tab: 'open', type: '', st: '', q: '' }, loaded: false, canManage: false }, req: null, token: loadToken(), boot: null, box: 'todo', list: [], total: 0, sel: new Set(), q: '', formId: '', doc: null, cmp: null, view: '', refCands: null };
+  const S = { org: { tab: 'chart', f: { q: '', org: '', team: '', st: '' }, chart: null, users: [], ns: null }, shr: null, dash: null, fo: '', ft: '', rq: { items: [], f: { tab: 'board', type: '', st: '', q: '' }, loaded: false, canManage: false }, req: null, token: loadToken(), boot: null, box: 'todo', list: [], total: 0, sel: new Set(), q: '', formId: '', doc: null, cmp: null, view: '', refCands: null };
   const isMe = r => S.boot && S.boot.me.roles.includes(r);
   // ---------- 규칙·매뉴얼 도구 ----------
   const DAY = 86400000;
@@ -771,11 +771,27 @@
     const cnt = st => all.filter(r => r.status === st).length;
     const sum = $('#rq-sum'); if (!sum) return;
     sum.innerHTML = RQ_OPEN.concat(['반영완료']).map(st => `<div class="sc"><b>${cnt(st)}</b><span>${st}</span></div>`).join('');
-    $('#rq-tabs').innerHTML = [['open', '진행 중'], ['done', '업데이트 내역'], ['all', '전체']].map(([k, n]) => `<button class="${f.tab === k ? 'on' : ''}" data-a="rq-tab" data-t="${k}">${n}</button>`).join('');
+    $('#rq-tabs').innerHTML = [['board', '접수 · 완료'], ['done', '업데이트 내역'], ['all', '전체']].map(([k, n]) => `<button class="${f.tab === k ? 'on' : ''}" data-a="rq-tab" data-t="${k}">${n}</button>`).join('');
     const q = f.q.toLowerCase();
     let list = all.filter(r => (!f.type || r.type === f.type) && (!f.st || r.status === f.st) && (!q || (r.title + r.no).toLowerCase().includes(q)));
-    if (f.tab === 'open' && !f.st) list = list.filter(r => RQ_OPEN.includes(r.status));
+    if ((f.tab === 'open' || f.tab === 'board') && false && !f.st) list = list.filter(r => RQ_OPEN.includes(r.status));
     const box = $('#rq-list');
+    const rqRow = r => `<div class="rq${S.req && S.req.req.reqId === r.reqId ? ' on' : ''}" data-req="${esc(r.reqId)}">
+        <div class="rq-h"><b>${esc(r.no)}</b><span class="chip">${esc(r.type)}</span><span class="chip">${esc(r.area)}</span>${r.priority === '높음' ? '<span class="chip hi">높음</span>' : ''}<span class="grow"></span>${rsBadge(r.status)}</div>
+        <div class="rq-t">${esc(r.title)}</div>
+        ${r.status === '반영완료' && r.response ? `<div class="rq-res">${esc(r.response)}</div>` : ''}
+        <small>${esc(r.requesterName)} · ${day(r.createdAt)} 접수${r.status === '반영완료' && r.resolvedAt ? ' · ' + day(r.resolvedAt) + ' 완료' : ''}${r.assignee ? ' · 담당 ' + esc(r.assignee) : ''}${r.release ? ' · ' + esc(r.release) : ''}</small></div>`;
+    if (f.tab === 'board') {
+      // 접수된 것(진행 중) | 완료된 것 을 나란히 바로 보여 준다
+      const open = list.filter(r => RQ_OPEN.includes(r.status)).sort((a, b) => String(b.createdAt) > String(a.createdAt) ? 1 : -1);
+      const done = list.filter(r => r.status === '반영완료').sort((a, b) => String(b.resolvedAt) > String(a.resolvedAt) ? 1 : -1);
+      const closed = list.filter(r => r.status === '보류' || r.status === '반려' || r.status === '취하');
+      box.innerHTML = `<div class="rq-two">
+          <section><h3 class="rq-col">접수된 요청 <em>${open.length}</em><small>접수 · 검토중 · 반영예정</small></h3>${open.length ? open.map(rqRow).join('') : '<div class="empty sm">진행 중인 요청이 없어요</div>'}</section>
+          <section><h3 class="rq-col done">완료된 요청 <em>${done.length}</em><small>반영완료 · 최신순</small></h3>${done.length ? done.map(rqRow).join('') : '<div class="empty sm">아직 완료된 요청이 없어요</div>'}</section>
+        </div>${closed.length ? `<details class="rq-closed"><summary>보류 · 반려 · 취하 ${closed.length}건</summary>${closed.map(rqRow).join('')}</details>` : ''}`;
+      return;
+    }
     if (f.tab === 'done') {
       const done = list.filter(r => r.status === '반영완료').sort((a, b) => String(b.resolvedAt) > String(a.resolvedAt) ? 1 : -1);
       const groups = {}; done.forEach(r => { (groups[r.release || '버전 미지정'] = groups[r.release || '버전 미지정'] || []).push(r); });
@@ -1131,36 +1147,88 @@
     });
     drawSaveBar();
   }
+  // 부서·공유 설정: 딱 두 가지(부서장, 문서를 누가 보나)만 표로. 바꾸면 파랗게, 맨 아래 '전체 저장' 한 번.
+  const VIS_PLAIN = { org: '사업장 사람 모두', team: '우리 부서 사람만', 'private': '결재선·참조자만' };
+  function visResult(o, t, vis) {
+    const all = o.teams.reduce((n, x) => n + x.members.filter(m => m.status === 'active').length, 0);
+    const mine = t.members.filter(m => m.status === 'active').length;
+    const v = vis || o.defaultVisibility;
+    if (v === 'org') return `${esc(o.name)} ${all}명 모두 볼 수 있어요`;
+    if (v === 'team') return `${esc(t.name)} ${mine}명 + 결재선·참조자만`;
+    return '결재선에 들어간 사람과 참조자만';
+  }
   function drawOrgSettings() {
-    const ch = S.org.chart;
-    $('#orgbody').innerHTML = `<section class="oc"><h3>첨부 공유 드라이브 <small>부서마다 공유 드라이브 1개 · 부서 인원은 뷰어, 최고관리자만 편집</small></h3>
-      ${S.org.ds && !S.org.ds.api ? '<div class="hint warn">Apps Script 서비스에서 <b>Drive API</b>를 추가해야 공유 드라이브를 만들 수 있어요. (편집기 왼쪽 서비스 + > Drive API > 추가)</div>' : ''}
-      <p class="sub">이름은 "[지결] 부서명 첨부"이고 내 공유 드라이브 맨 위(최상위)에 만들어져요. 그 부서 사람은 자동으로 <b>뷰어</b>, 대표·재무는 모든 부서의 뷰어, 편집은 최고관리자만 합니다. 직원이 앱에서 올린 첨부파일은 본인 부서 드라이브에 저장돼요. 인원 승인·부서 이동·퇴사 때와 매일 아침 권한이 자동으로 맞춰집니다.</p>
-      <div class="oset"><button class="btn sm pri" data-a="drives-sync">공유 드라이브 만들기·권한 동기화</button><span class="sub">${S.org.ds && S.org.ds.syncedAt ? '마지막 동기화 ' + day(S.org.ds.syncedAt) : '아직 한 번도 동기화하지 않았어요'}</span></div>
-      <div id="ds-res">${S.org.dres ? S.org.dres : ''}</div>
-      <div class="dlist">${ch.orgs.map(o => o.teams.map(t => '<div><b>' + esc(o.name) + ' · ' + esc(t.name) + '</b>' + (t.driveUrl ? '<a href="' + esc(t.driveUrl) + '" target="_blank" rel="noopener">드라이브 열기</a>' : '<small>아직 없음</small>') + '</div>').join('')).join('')}</div>
-      <details class="shd" style="margin-top:10px"><summary>고급: 공유 드라이브 대신 폴더 하나를 쓰려면</summary><div>
-        <div class="oset"><label class="fl" style="flex:1"><span>폴더 링크</span><input id="af-url" value="${esc(ch.attachFolder || '')}" placeholder="https://drive.google.com/drive/folders/..."></label><button class="btn sm" data-a="attach-folder">폴더 지정</button></div>
-        <p class="sub">공유 드라이브가 없는 부서의 첨부만 이 폴더(부서별 하위 폴더)에 저장돼요.</p></div></details></section>
-    <section class="oc"><h3>출고요청 → 발송리스트 시트 <small>출고요청서가 시트에 자동으로 입력돼요</small></h3>
-      <p class="sub">상신하면 시트 맨 위에 "예정"으로 들어가고, 최종 승인되면 "승인", 반려되거나 회수하면 줄이 지워져요. 시트 내용을 고치려면 시트가 아니라 출고요청서 문서의 "내용 수정"을 쓰세요(같은 문서번호 줄이 함께 고쳐지고 송장번호는 그대로 남아요).</p>
-      <div class="oset"><button class="btn sm" data-a="ship-check">연결 확인</button></div>
-      <div id="ship-res">${S.org.ship ? S.org.ship : ''}</div></section>
-      <p class="hint">사업장마다 문서 기본 공개 범위를 정하고, 부서마다 따로 바꾸거나 다른 부서에 문서를 열어 줄 수 있어요. 대표·재무·최고관리자는 설정과 관계없이 모든 문서를 봅니다.</p>
-      ${ch.orgs.map(o => `<section class="oc" data-org="${esc(o.orgId)}"><h3>${esc(o.name)} <small>${esc(o.fullName)}</small></h3>
-        <div class="oset"><label class="fl"><span>문서 기본 공개</span><select data-of="defaultVisibility">${['org', 'team'].map(k => `<option value="${k}" ${o.defaultVisibility === k ? 'selected' : ''}>${esc(VISS[k])}</option>`).join('')}</select></label>
-          <label class="fl"><span>알림 채널</span><select data-of="channel">${[['flow', '플로우 개인 메시지'], ['gchat', '구글챗 공간'], ['mail', '메일만']].map(([k, l]) => `<option value="${k}" ${o.channel === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-          <label class="fl"><span>문서번호 앞자리</span><input data-of="prefix" value="${esc(o.prefix)}" maxlength="10"></label>
-          <button class="btn sm pri" data-a="org-save">사업장 저장</button></div>
-        <div class="tset">${o.teams.map(t => `<div class="trow" data-t="${esc(t.teamId)}" data-o="${esc(o.orgId)}">
-          <input data-tf="name" value="${esc(t.name)}" aria-label="부서 이름">
-          <select data-tf="leader"><option value="">부서장 없음</option>${t.members.filter(m => m.status === 'active').map(m => `<option value="${esc(m.email)}" ${m.email === t.leaderEmail ? 'selected' : ''}>${esc(m.name)} ${esc(m.title || '')}</option>`).join('')}</select>
-          <select data-tf="visibility"><option value="">사업장 기본</option>${Object.keys(VISS).map(k => `<option value="${k}" ${t.visibility === k ? 'selected' : ''}>${esc(VISS[k])}</option>`).join('')}</select>
-          <details class="shd"><summary>문서 열어 줄 부서 ${t.shareTeams.length}개</summary><div>${S.boot.teams.filter(x => x.teamId !== t.teamId).map(x => `<label><input type="checkbox" data-ts="${esc(x.teamId)}" ${t.shareTeams.includes(x.teamId) ? 'checked' : ''}>${esc(x.name)}<small> ${esc((S.boot.orgs.find(z => z.orgId === x.orgId) || {}).name || '')}</small></label>`).join('')}</div></details>
-          <button class="btn sm" data-a="team-save">저장</button>
-          <input data-tf="driveUrl" value="${esc(t.driveUrl || '')}" placeholder="부서 드라이브 폴더 링크 (https://drive.google.com/...)" style="grid-column:1/-1" aria-label="부서 드라이브 폴더 링크">
-        </div>`).join('')}</div>
-        <button class="btn sm" data-a="team-add" data-o="${esc(o.orgId)}">+ 부서 추가</button></section>`).join('')}`;
+    const ch = S.org.chart, allTeams = S.boot.teams || [];
+    const orgName = id => (S.boot.orgs.find(z => z.orgId === id) || {}).name || '';
+    $('#orgbody').innerHTML = `<div class="os-intro"><b>부서마다 두 가지만 정하면 돼요.</b> ① 부서장(결재선에 자동으로 들어가는 사람) ② 그 부서가 올린 문서를 누가 볼 수 있는지.
+        <span>대표 · 재무 · 최고관리자는 설정과 상관없이 모든 문서를 볼 수 있어요. 바꾼 칸은 파랗게 표시되고, 맨 아래 <b>전체 저장</b>을 눌러야 저장돼요.</span></div>
+      ${ch.orgs.map(o => `<section class="oc os-org" data-org="${esc(o.orgId)}">
+        <div class="os-head"><h3>${esc(o.name)} <small>${esc(o.fullName)}</small></h3>
+          <label class="os-def">이 사업장 문서는 기본으로
+            <select data-of="defaultVisibility" data-orig="${esc(o.defaultVisibility)}">${['org', 'team'].map(k => `<option value="${k}" ${o.defaultVisibility === k ? 'selected' : ''}>${k === 'org' ? '사업장 사람 모두가 봐요' : '각 부서 사람만 봐요'}</option>`).join('')}</select></label></div>
+        <div class="os-tbl">
+          <div class="os-tr os-th"><span>부서</span><span>부서장</span><span>이 부서 문서를 볼 수 있는 사람</span><span>추가로 볼 수 있는 부서</span><span>첨부 폴더</span></div>
+          ${o.teams.map(t => `<div class="os-tr" data-t="${esc(t.teamId)}" data-o="${esc(o.orgId)}">
+            <span><input data-tf="name" data-orig="${esc(t.name)}" value="${esc(t.name)}" aria-label="부서 이름"><small>${t.members.filter(m => m.status === 'active').length}명</small></span>
+            <span><select data-tf="leader" data-orig="${esc(t.leaderEmail || '')}"><option value="">(없음)</option>${t.members.filter(m => m.status === 'active').map(m => `<option value="${esc(m.email)}" ${m.email === t.leaderEmail ? 'selected' : ''}>${esc(m.name)} ${esc(m.title || '')}</option>`).join('')}</select></span>
+            <span><select data-tf="visibility" data-orig="${esc(t.visibility || '')}"><option value="" ${!t.visibility ? 'selected' : ''}>사업장 기본대로 (${esc(VIS_PLAIN[o.defaultVisibility])})</option>${Object.keys(VIS_PLAIN).map(k => `<option value="${k}" ${t.visibility === k ? 'selected' : ''}>${esc(VIS_PLAIN[k])}</option>`).join('')}</select><small class="os-res">→ ${visResult(o, t, t.visibility)}</small></span>
+            <span><details class="os-share"><summary>${t.shareTeams.length ? t.shareTeams.map(id => esc((allTeams.find(x => x.teamId === id) || {}).name || id)).join(', ') : '<i>없음</i>'} <em>바꾸기</em></summary><div>${allTeams.filter(x => x.teamId !== t.teamId).map(x => `<label><input type="checkbox" data-ts="${esc(x.teamId)}" ${t.shareTeams.includes(x.teamId) ? 'checked' : ''}>${esc(x.name)}<small> ${esc(orgName(x.orgId))}</small></label>`).join('')}</div></details><small class="os-res">${(t.visibility || o.defaultVisibility) === 'org' ? '사업장 모두가 이미 볼 수 있어 필요 없어요' : '고른 부서 사람도 이 부서 문서를 봐요'}</small></span>
+            <span>${t.driveUrl ? `<a class="btn sm" href="${esc(t.driveUrl)}" target="_blank" rel="noopener">열기</a>` : '<small>자동 생성 예정</small>'}</span>
+          </div>`).join('')}
+        </div>
+        <button class="btn sm" data-a="team-add" data-o="${esc(o.orgId)}">+ 부서 추가</button>
+      </section>`).join('')}
+      <details class="oc os-more"><summary>사업장 기타 설정 <small>알림 방법 · 문서번호 앞자리</small></summary>
+        ${ch.orgs.map(o => `<div class="os-org2" data-org="${esc(o.orgId)}"><b>${esc(o.name)}</b>
+          <label>알림은 <select data-of="channel" data-orig="${esc(o.channel)}">${[['flow', '플로우 개인 메시지'], ['gchat', '구글챗 공간'], ['mail', '메일만']].map(([k, l]) => `<option value="${k}" ${o.channel === k ? 'selected' : ''}>${l}</option>`).join('')}</select> 로 보내요</label>
+          <label>문서번호 앞자리 <input data-of="prefix" data-orig="${esc(o.prefix)}" value="${esc(o.prefix)}" maxlength="10" style="width:90px"> <small>예: ${esc(o.prefix)}-20261204-출고-001</small></label></div>`).join('')}
+      </details>
+      <details class="oc os-more"><summary>자동 연결 상태 <small>손댈 필요 없어요 · 문제가 있을 때만</small></summary>
+        <div class="os-auto"><div><b>첨부 폴더</b><p class="sub">부서별 첨부파일은 공유 드라이브 "● 보안(하위 폴더 인원들만 접근가능)" 안의 "[지결] 부서명 첨부" 폴더에 저장돼요. 그 부서 사람은 보기만, 최고관리자만 편집. 인원 승인·부서 이동·퇴사 때와 매일 아침 권한이 자동으로 맞춰져요.</p>
+          <button class="btn sm" data-a="drives-sync">폴더 권한 지금 다시 맞추기</button> <small class="sub">${S.org.ds && S.org.ds.syncedAt ? '마지막 ' + day(S.org.ds.syncedAt) : ''}</small><div id="ds-res">${S.org.dres || ''}</div></div>
+          <div><b>출고요청 → 발송리스트 시트</b><p class="sub">상신하면 시트 맨 위에 "예정", 최종 승인되면 "승인", 반려·회수하면 줄이 지워져요.</p>
+          <button class="btn sm" data-a="ship-check">연결 확인</button><div id="ship-res">${S.org.ship || ''}</div></div></div>
+      </details>
+      <div class="os-bar" id="os-bar"><span id="os-cnt">바뀐 내용 없음</span><span class="grow"></span><button class="btn" data-a="os-reset">되돌리기</button><button class="btn pri" data-a="os-save" disabled>전체 저장</button></div>`;
+    const box = $('#orgbody');
+    box.oninput = box.onchange = e => { if (e.target.matches('[data-tf],[data-of],[data-ts]')) osMark(); };
+    osMark();
+  }
+  function osDirtyRows() {
+    const rows = [];
+    $$('#orgbody .os-tr[data-t]').forEach(r => {
+      const ch = $$('[data-tf]', r).some(x => x.value !== x.dataset.orig);
+      const t = S.org.chart.orgs.flatMap(o => o.teams).find(x => x.teamId === r.dataset.t);
+      const sh = $$('[data-ts]:checked', r).map(x => x.dataset.ts).sort().join(',') !== (t ? t.shareTeams.slice().sort().join(',') : '');
+      $$('[data-tf]', r).forEach(x => x.classList.toggle('chg', x.value !== x.dataset.orig));
+      $('.os-share summary', r) && $('.os-share summary', r).classList.toggle('chg', sh);
+      r.classList.toggle('dirty', ch || sh);
+      if (ch || sh) rows.push(r);
+    });
+    return rows;
+  }
+  function osDirtyOrgs() {
+    const ids = new Set();
+    $$('#orgbody [data-of]').forEach(x => { const d = x.value !== x.dataset.orig; x.classList.toggle('chg', d); if (d) ids.add(x.closest('[data-org]').dataset.org); });
+    return [...ids];
+  }
+  function osMark() {
+    const n = osDirtyRows().length + osDirtyOrgs().length;
+    const c = $('#os-cnt'), b = $('[data-a=os-save]');
+    if (c) c.innerHTML = n ? `<b>${n}곳</b> 바뀌었어요. 저장해야 적용돼요` : '바뀐 내용 없음';
+    if (b) b.disabled = !n;
+    $('#os-bar') && $('#os-bar').classList.toggle('on', !!n);
+    // 결과 문장 바로 갱신
+    $$('#orgbody .os-tr[data-t]').forEach(r => {
+      const o = S.org.chart.orgs.find(x => x.orgId === r.dataset.o), t = o && o.teams.find(x => x.teamId === r.dataset.t); if (!t) return;
+      const def = $(`[data-org="${o.orgId}"] [data-of=defaultVisibility]`);
+      const oo = Object.assign({}, o, { defaultVisibility: def ? def.value : o.defaultVisibility });
+      const v = $('[data-tf=visibility]', r).value, res = $$('.os-res', r);
+      if (res[0]) res[0].innerHTML = '→ ' + visResult(oo, t, v);
+      if (res[1]) res[1].textContent = (v || oo.defaultVisibility) === 'org' ? '사업장 모두가 이미 볼 수 있어 필요 없어요' : '고른 부서 사람도 이 부서 문서를 봐요';
+      const sm = $('.os-share summary', r); if (sm) { const nm = $$('[data-ts]:checked', r).map(c => c.parentNode.childNodes[1].textContent); sm.innerHTML = (nm.length ? nm.map(esc).join(', ') : '<i>없음</i>') + ' <em>바꾸기</em>'; }
+      const opt = $('[data-tf=visibility] option[value=""]', r); if (opt) opt.textContent = '사업장 기본대로 (' + VIS_PLAIN[oo.defaultVisibility] + ')';
+    });
   }
   function drawNotify() {
     const me = S.boot.me, n = me.notify || {}, o = S.boot.orgs.find(x => x.orgId === me.orgId) || {}, ns = S.org.ns;
@@ -1477,6 +1545,20 @@
       const row = b.closest('[data-t]');
       const d = { teamId: row.dataset.t, orgId: row.dataset.o, name: $('[data-tf=name]', row).value, leaderEmail: $('[data-tf=leader]', row).value, visibility: $('[data-tf=visibility]', row).value, shareTeams: $$('[data-ts]:checked', row).map(x => x.dataset.ts), driveUrl: $('[data-tf=driveUrl]', row).value.trim() };
       if (await run(() => api('teamSave', d), b)) { toast('저장했습니다'); await orgBoot(); renderOrg('settings'); }
+    },
+    'os-reset': () => { drawOrgSettings(); toast('되돌렸습니다'); },
+    'os-save': async b => {
+      const rows = osDirtyRows(), orgs = osDirtyOrgs();
+      if (!rows.length && !orgs.length) return;
+      b.disabled = true;
+      let n = 0; const fail = [];
+      for (const id of orgs) { const d = { orgId: id }; $$('[data-org="' + id + '"] [data-of]').forEach(x => { d[x.dataset.of] = x.value; }); try { await api('orgSave', d); n++; } catch (e) { fail.push(e.message); } }
+      for (const r of rows) {
+        const d = { teamId: r.dataset.t, orgId: r.dataset.o, name: $('[data-tf=name]', r).value.trim(), leaderEmail: $('[data-tf=leader]', r).value, visibility: $('[data-tf=visibility]', r).value, shareTeams: $$('[data-ts]:checked', r).map(x => x.dataset.ts) };
+        try { await api('teamSave', d); n++; } catch (e) { fail.push(d.name + ': ' + e.message); }
+      }
+      toast(fail.length ? n + '곳 저장, ' + fail.length + '곳 실패: ' + fail[0] : n + '곳 저장했습니다', !!fail.length);
+      await orgBoot(); renderOrg('settings');
     },
     'team-add': async b => {
       const f = await formDialog('부서 추가', '<label class="fl req"><span>부서 이름</span><input name="name" required maxlength="40"></label>', '추가'); if (!f) return;

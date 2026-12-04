@@ -633,3 +633,44 @@ body.doc2-open .panel2 { display: flex; }
 .dl-ok { background: #dcfce7; color: #15803d; font-weight: 600; border-radius: 6px; padding: 1px 7px; font-size: 11px; }
 .dl-done { color: #15803d; }
 @media (max-width: 1100px) { .dl-two { grid-template-columns: 1fr; } }
+
+/* 개선 요청: 접수 | 완료 나란히 */
+.rq-two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; }
+.rq-col { display: flex; align-items: center; gap: 8px; font-size: 15px; margin: 4px 0 8px; }
+.rq-col em { font-style: normal; font-size: 12px; background: var(--pri-w); color: var(--pri); border-radius: 10px; padding: 1px 8px; }
+.rq-col.done em { background: #dcfce7; color: #15803d; }
+.rq-col small { color: var(--sub); font-weight: 400; font-size: 12px; }
+.rq-res { font-size: 12px; color: #166534; background: #f0fdf4; border-radius: 8px; padding: 6px 8px; margin: 6px 0; }
+.rq-closed { margin-top: 14px; } .rq-closed summary { cursor: pointer; color: var(--sub); font-size: 13px; margin-bottom: 8px; }
+@media (max-width: 1000px) { .rq-two { grid-template-columns: 1fr; } }
+/* 부서·공유 설정 쉬운 표 */
+.os-intro { background: #eef2ff; border: 1px solid #c7d2fe; border-radius: 12px; padding: 12px 14px; font-size: 14px; line-height: 1.6; margin-bottom: 12px; }
+.os-intro span { display: block; color: var(--sub); font-size: 13px; }
+.os-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.os-head h3 { margin: 0; }
+.os-def { font-size: 13px; color: var(--sub); display: flex; align-items: center; gap: 8px; }
+.os-def select { font-weight: 600; }
+.os-tbl { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; margin-bottom: 10px; }
+.os-tr { display: grid; grid-template-columns: 1.1fr 1fr 1.7fr 1.5fr 80px; gap: 10px; align-items: start; padding: 10px 12px; border-top: 1px solid var(--line2, #f0f2f5); background: #fff; }
+.os-tr:first-child { border-top: 0; }
+.os-th { background: #f8fafc; font-size: 12px; color: var(--sub); font-weight: 600; align-items: center; }
+.os-tr > span { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.os-tr input, .os-tr select { width: 100%; }
+.os-tr small { font-size: 11px; color: var(--sub); }
+.os-tr .os-res { color: #3730a3; }
+.os-tr.dirty { background: #eff6ff; }
+.os-tr .chg, .os-org2 .chg, .os-def .chg { border-color: var(--pri) !important; background: #eff6ff; color: var(--pri); }
+.os-share summary { cursor: pointer; font-size: 13px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; list-style: none; }
+.os-share summary i { color: var(--sub); font-style: normal; } .os-share summary em { font-style: normal; color: var(--pri); font-size: 12px; margin-left: 4px; }
+.os-share summary.chg { border-color: var(--pri); background: #eff6ff; }
+.os-share > div { display: grid; gap: 4px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; margin-top: 4px; max-height: 220px; overflow: auto; background: #fff; }
+.os-share label { font-size: 13px; display: flex; gap: 6px; align-items: center; }
+.os-more { margin-top: 10px; } .os-more > summary { cursor: pointer; font-weight: 600; } .os-more > summary small { font-weight: 400; color: var(--sub); margin-left: 6px; }
+.os-org2 { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line2, #f0f2f5); font-size: 13px; }
+.os-auto { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 8px; }
+.os-bar { position: sticky; bottom: 0; display: flex; align-items: center; gap: 8px; padding: 10px 14px; margin-top: 12px; background: #fff; border: 1px solid var(--line); border-radius: 12px; font-size: 13px; color: var(--sub); }
+.os-bar.on { border-color: var(--pri); box-shadow: 0 0 0 2px var(--pri-w); color: var(--ink, #111); }
+.os-bar .grow { flex: 1; }
+@media (max-width: 900px) { .os-tr { grid-template-columns: 1fr 1fr; } .os-th { display: none; } .os-auto { grid-template-columns: 1fr; } }
+.os-share label { justify-content: flex-start; text-align: left; } .os-tr .os-share input[type=checkbox] { width: auto; flex: none; margin: 0; }
+.os-share label small { margin-left: auto; } .os-def { white-space: nowrap; }

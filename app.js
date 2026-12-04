@@ -30,7 +30,7 @@
   const P = {
     check: 'M5 12l5 5L20 7', clock: 'M12 7v5l3 2M12 21a9 9 0 110-18 9 9 0 010 18z', done: 'M4 6h16M4 12h16M4 18h10', menu: 'M4 7h16M4 12h16M4 17h16',
     plus: 'M12 5v14M5 12h14', x: 'M6 6l12 12M18 6L6 18', search: 'M11 18a7 7 0 110-14 7 7 0 010 14zM20 20l-4-4', lock: 'M7 11V8a5 5 0 0110 0v3M6 11h12v9H6z',
-    clip: 'M8 12l6-6a3 3 0 014 4l-8 8a5 5 0 01-7-7l7-7', link: 'M10 14a4 4 0 005.66 0l3-3a4 4 0 00-5.66-5.66l-1 1M14 10a4 4 0 00-5.66 0l-3 3a4 4 0 005.66 5.66l1-1', cam: 'M4 8h3l2-3h6l2 3h3v11H4zM12 16.5a3.5 3.5 0 100-7 3.5 3.5 0 000 7z', down: 'M12 4v12M7 11l5 5 5-5M5 20h14', up: 'M12 19V7M7 12l5-5 5 5', dn: 'M12 5v12M7 12l5 5 5-5',
+    clip: 'M8 12l6-6a3 3 0 014 4l-8 8a5 5 0 01-7-7l7-7', link: 'M10 14a4 4 0 005.66 0l3-3a4 4 0 00-5.66-5.66l-1 1M14 10a4 4 0 00-5.66 0l-3 3a4 4 0 005.66 5.66l1-1', cam: 'M4 8h3l2-3h6l2 3h3v11H4zM12 16.5a3.5 3.5 0 100-7 3.5 3.5 0 000 7z', cal: 'M4 6h16v14H4zM4 10h16M8 3v5M16 3v5', star: 'M12 3l2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z', save: 'M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6', down: 'M12 4v12M7 11l5 5 5-5M5 20h14', up: 'M12 19V7M7 12l5-5 5 5', dn: 'M12 5v12M7 12l5 5 5-5',
     inbox: 'M4 13l2-8h12l2 8M4 13v6h16v-6M4 13h5l1 2h4l1-2h5', file: 'M7 3h7l5 5v13H7zM14 3v5h5',
     book: 'M4 5a2 2 0 012-2h13v16H6a2 2 0 00-2 2zM4 5v16M8 7h7M8 11h7',
     msg: 'M4 5h16v11H9l-5 4zM8 9h8M8 12h5',
@@ -399,7 +399,7 @@
     if (fd.type === 'money') return '<b>' + won(v) + '</b>';
     if (fd.type === 'payees') {
       fixPayeeRows({ payees: v, payMethod: '' });
-      const detail = r => r.method === '해외이체' ? OVS_FIELDS.concat([['from', '출금계좌']]).filter(o => (r.ovs || {})[o[0]]).map(o => `<div><small class="sub">${esc(o[1])}</small> ${esc(r.ovs[o[0]])}</div>`).join('') : r.method === '법인카드' ? esc(r.card) : r.method === '계좌이체' ? esc([r.account, r.holder].filter(Boolean).join(' · ')) : '';
+      const detail = r => r.method === '해외이체' ? OVS_FIELDS.concat([['from', '출금계좌']]).filter(o => (r.ovs || {})[o[0]]).map(o => `<div><small class="sub">${esc(o[1])}</small> ${esc(r.ovs[o[0]])}</div>`).join('') : (r.method === '카드결제' || r.method === '법인카드') ? esc(r.card) : /^계좌이체/.test(r.method) ? esc([r.account, r.holder].filter(Boolean).join(' · ')) : '';
       const cell = (r, k) => k === 'amount' ? ((r.cur || '원화') === '원화' ? won(r.amount) : esc(r.cur + ' ' + Number(r.amount || 0).toLocaleString('en-US'))) : k === 'evidence' ? esc(r.evidence) + (r.reason ? `<br><small class="sub">${esc(r.reason)}</small>` : '') : k === 'files' ? esc((r.files || []).join(', ')) : k === 'detail' ? detail(r) : esc(r[k]);
       const ks = [['payee', '지급처'], ['method', '결제방식'], ['detail', '계좌·카드 정보'], ['amount', '금액'], ['evidence', '증빙'], ['files', '첨부']];
       return `<table class="mini pyv"><tr>${ks.map(k => `<th>${k[1]}</th>`).join('')}</tr>${v.map(r => `<tr>${ks.map(k => `<td>${cell(r, k[0])}</td>`).join('')}</tr>`).join('')}</table>`;
@@ -497,19 +497,19 @@
       const d = $('#dlg');
       d.onclick = null;
       d.innerHTML = `<form method="dialog" class="dlg"><h3>${esc(title)}</h3>${o.text ? `<p class="sub">${esc(o.text)}</p>` : ''}
-        ${o.input === false ? '' : `<textarea rows="3" placeholder="${esc(o.placeholder || '')}">${esc(o.value || '')}</textarea>`}
+        ${o.input === false ? '' : o.line ? `<input class="ask-in" maxlength="40" placeholder="${esc(o.placeholder || '')}" value="${esc(o.value || '')}" autofocus>` : `<textarea rows="3" placeholder="${esc(o.placeholder || '')}">${esc(o.value || '')}</textarea>`}
         ${o.check ? `<label class="ckl"><input type="checkbox" id="ask-ck"> ${esc(o.check)}</label>` : ''}
         <div class="row-btn"><button value="" class="btn" formnovalidate>취소</button><button value="ok" class="btn ${o.bad ? 'bad' : 'pri'}">${esc(o.ok || '확인')}</button></div></form>`;
       d.onclose = () => {
         if (d.returnValue !== 'ok') return res(null);
-        const v = o.input === false ? '' : $('textarea', d).value.trim();
+        const v = o.input === false ? '' : ($('textarea', d) || $('.ask-in', d)).value.trim();
         if (o.required && !v) { toast('내용을 입력해 주세요', true); return res(null); }
         ask.checked = !!($('#ask-ck', d) && $('#ask-ck', d).checked);
         res(v);
       };
       d.returnValue = '';
       d.showModal();
-      if (o.input !== false) $('textarea', d).focus();
+      if (o.input !== false) ($('textarea', d) || $('.ask-in', d)).focus();
     });
   }
   function pickPerson(title, exclude) {
@@ -566,19 +566,42 @@
   }
   const formOf = id => S.boot.forms.find(f => f.formId === id);
   /** 드롭다운 선택지: 서버 목록(많이 쓴 순) 우선, 없으면 서식에 적힌 options */
-  const PAY_METHODS = ['계좌이체', '해외이체', '법인카드', '개인카드(환급)'];
+  const PAY_METHODS = ['계좌이체(국내)', '해외이체', '카드결제'];
+  const OLD_METHODS = { '계좌이체': '계좌이체(국내)', '개인카드(환급)': '계좌이체(국내)', '법인카드': '카드결제' };
+  const cardPrefix = c => { c = String(c || '').trim(); if (!c || /^(법인|개인) · /.test(c)) return c; return (/^(강남|인천|라이브)/.test(c) ? '개인 · ' : '법인 · ') + c; };
   const OVS_FIELDS = [['name', '수취인(예금주)', 'Account holder name', 1], ['bank', '수취 은행명', 'Bank name', 1], ['acct', '계좌번호 / IBAN', 'Account no. / IBAN', 1], ['swift', 'SWIFT Code', 'SWIFT / BIC', 1], ['addr', '은행 주소', 'Bank address'], ['aba', 'ABA / Routing (미국)', '미국 은행일 때'], ['inter', '중개은행 · SWIFT', 'Intermediary bank (있을 때)'], ['note', '송금 참고사항', '예: 인보이스 번호 307447']];
-  const newPayee = () => ({ payee: '', method: '계좌이체', card: '', account: '', holder: '', cur: '원화', amount: '', evidence: '', reason: '', ovs: {} });
-  const cardOpts = () => comboOpts({ list: 'payMethod', byOrg: true }).filter(o => /^법인카드/.test(o)).map(o => o.replace(/^법인카드\s*-\s*/, ''));
+  const newPayee = () => ({ payee: '', method: '계좌이체(국내)', card: '', account: '', holder: '', cur: '원화', amount: '', evidence: '', reason: '', ovs: {} });
+  /** 지급처 입력 도우미: 우리 부서 자주 쓰는 곳을 맨 위에 (부서별 사용 횟수 순), 그다음 전체 */
+  function paySug(el) {
+    const fd = (formOf(S.cmp.formId).fields || []).find(f => f.type === 'payees') || {};
+    const mine = S.boot.options[(fd.list || 'payee') + '@' + ((S.boot.me || {}).teamId || '')] || [], all = S.boot.options[fd.list || 'payee'] || [];
+    const q = el.value.trim().toLowerCase(), hit = x => !q || x.toLowerCase().includes(q);
+    const a = mine.filter(hit).slice(0, 12), b = all.filter(x => !mine.includes(x) && hit(x)).slice(0, 20);
+    let p = el.parentNode.querySelector('.sug');
+    if (!a.length && !b.length) { if (p) p.remove(); return; }
+    if (!p) { p = document.createElement('div'); p.className = 'sug'; el.parentNode.appendChild(p); }
+    const it = (x, i, mineRow) => `<button type="button" class="sug-i${mineRow ? ' mine' : ''}" data-v="${esc(x)}">${mineRow && i < 3 ? icon('star') : ''}<span>${esc(x)}</span></button>`;
+    p.innerHTML = (a.length ? `<div class="sug-h">우리 부서 자주 쓰는 곳</div>${a.map((x, i) => it(x, i, true)).join('')}` : '') + (b.length ? `<div class="sug-h">전체</div>${b.map((x, i) => it(x, i, false)).join('')}` : '');
+    p.onmousedown = e => { const t = e.target.closest('[data-v]'); if (!t) return; e.preventDefault(); el.value = t.dataset.v; el.dispatchEvent(new Event('input', { bubbles: true })); p.remove(); };
+  }
+  function paySugKey(el, e) {
+    const p = el.parentNode.querySelector('.sug'); if (!p) return;
+    const items = [...p.querySelectorAll('.sug-i')]; let k = items.findIndex(x => x.classList.contains('on'));
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (k >= 0) items[k].classList.remove('on'); k = e.key === 'ArrowDown' ? Math.min(items.length - 1, k + 1) : Math.max(0, k - 1); items[k].classList.add('on'); items[k].scrollIntoView({ block: 'nearest' }); }
+    else if (e.key === 'Enter' && k >= 0) { e.preventDefault(); el.value = items[k].dataset.v; el.dispatchEvent(new Event('input', { bubbles: true })); p.remove(); }
+    else if (e.key === 'Escape') p.remove();
+  }
   /** 예전 문서(결제방식이 문서 위에 하나만 있던 때)의 줄에 결제방식 채우기 */
   function fixPayeeRows(data) {
     if (!data || !Array.isArray(data.payees)) return;
     const pm = String(data.payMethod || '');
     data.payees.forEach(r => {
+      if (OLD_METHODS[r.method]) r.method = OLD_METHODS[r.method];
       if (!PAY_METHODS.includes(r.method)) {
-        r.method = /개인카드/.test(pm) ? '개인카드(환급)' : /카드/.test(pm) ? '법인카드' : (/해외|송금|T\/T/.test(pm) || (r.cur && r.cur !== '원화')) ? '해외이체' : '계좌이체';
-        if (r.method === '법인카드' && !r.card) r.card = ((pm.match(/법인카드\s*-\s*(.+)$/) || [])[1] || '').trim();
+        r.method = /개인카드/.test(pm) ? '계좌이체(국내)' : /카드/.test(pm) ? '카드결제' : (/해외|송금|T\/T/.test(pm) || (r.cur && r.cur !== '원화')) ? '해외이체' : '계좌이체(국내)';
+        if (r.method === '카드결제' && !r.card) r.card = ((pm.match(/(?:법인카드|카드결제)\s*-\s*(.+)$/) || [])[1] || '').trim();
       }
+      if (r.method === '카드결제') r.card = cardPrefix(r.card);
       if (!r.ovs || typeof r.ovs !== 'object') r.ovs = {};
     });
   }
@@ -650,7 +673,7 @@
     const c = S.cmp, f = formOf(c.formId), box = $('#c-fields');
     const hasType = (f.fields || []).some(fd => fd.key === 'expType');
     const guideLast = c.formId === 'EXP';
-    const hasXfer = (c.data.payees || []).some(r => !r.method || r.method === '계좌이체' || r.method === '해외이체');
+    const hasXfer = (c.data.payees || []).some(r => !r.method || r.method === '계좌이체(국내)' || r.method === '계좌이체' || r.method === '해외이체');
     box.innerHTML = (hasType || guideLast ? '' : '<div id="c-guide" class="full"></div>') + (f.fields || []).filter(fd => visible(fd, c.data) && (fd.type !== 'wdacct' || hasXfer))
       .map(fd => fieldInput(fd, c.data[fd.key]) + (fd.key === 'expType' ? '<div id="c-guide" class="full"></div>' : '')).join('') + (guideLast ? '<div id="c-guide" class="full"></div>' : '');
     $$('[data-chip]', box).forEach(b => { b.onclick = () => { c.data[b.dataset.chip] = b.dataset.v; drawFields(); }; });
@@ -658,11 +681,13 @@
       const row = () => c.data.payees[+el.closest('[data-pi]').dataset.pi];
       el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', () => {
         const r = row(); r[el.dataset.pk] = el.dataset.pk === 'amount' ? el.value.replace(/[^\d.]/g, '') : el.value;
-        if (el.dataset.pk === 'method') { if (r.method === '계좌이체') r.cur = '원화'; else if (r.method === '해외이체' && (!r.cur || r.cur === '원화')) r.cur = 'USD'; if (r.method !== '법인카드') r.card = ''; }
+        if (el.dataset.pk === 'method') { if (r.method === '계좌이체(국내)') r.cur = '원화'; else if (r.method === '해외이체' && (!r.cur || r.cur === '원화')) r.cur = 'USD'; if (r.method !== '카드결제') r.card = ''; }
         if (el.tagName === 'SELECT') drawFields();
       });
       if (el.dataset.pk === 'amount') el.addEventListener('blur', () => drawFields());
     });
+    $$('.date-w input[type=date]', box).forEach(el => { el.addEventListener('click', () => { try { el.showPicker(); } catch (e) { /* 무시 */ } }); });
+    $$('[data-sug=payee]', box).forEach(el => { el.addEventListener('focus', () => paySug(el)); el.addEventListener('input', () => paySug(el)); el.addEventListener('blur', () => setTimeout(() => { const p = el.parentNode.querySelector('.sug'); if (p) p.remove(); }, 160)); el.addEventListener('keydown', e => paySugKey(el, e)); });
     $$('[data-ok]', box).forEach(el => { el.addEventListener('input', () => { const r = c.data.payees[+el.closest('[data-pi]').dataset.pi]; (r.ovs = r.ovs || {})[el.dataset.ok] = el.value; }); });
     $$('[data-pf]', box).forEach(el => { el.onchange = e => { addFiles(Array.from(e.target.files), +el.dataset.pf); e.target.value = ''; }; });
     $$('[data-k]', box).forEach(el => {
@@ -733,7 +758,7 @@
     if (fd.type === 'select' && fd.display === 'chips') return `<div class="fl${req}${fd.inline ? '' : ' full'}"><span>${esc(fd.label)}</span><div class="chipsel" role="radiogroup">${(fd.options || []).map(o => `<button type="button" role="radio" aria-checked="${o === v}" class="${o === v ? 'on' : ''}" data-chip="${k}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div></div>`;
     if (fd.type === 'select') return `<label class="fl${req}"><span>${esc(fd.label)}</span><select data-k="${k}"><option value="">선택</option>${(fd.options || []).map(o => `<option ${o === v ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>`;
     if (fd.type === 'textarea') return `<label class="fl${req}"><span>${esc(fd.label)}${fd.templateReq ? ` <small class="sub">(${fd.templateReq.map(esc).join(' · ')} 필수)</small>` : ''}</span><textarea data-k="${k}" rows="${fd.template ? 5 : 4}">${esc(v)}</textarea></label>`;
-    if (fd.type === 'date') return `<label class="fl${req}"><span>${esc(fd.label)}</span><input type="date" data-k="${k}" value="${esc(v)}"></label>`;
+    if (fd.type === 'date') return `<label class="fl${req}"><span>${esc(fd.label)}</span><div class="date-w"><button type="button" class="date-ic" data-a="date-pick" aria-label="달력 열기" tabindex="-1">${icon('cal')}</button><input type="date" data-k="${k}" value="${esc(v)}" max="9999-12-31"></div></label>`;
     if (fd.type === 'money' || fd.type === 'number') return `<label class="fl${req}"><span>${esc(fd.label)}</span><input inputmode="numeric" data-k="${k}" ${fd.type === 'money' ? 'data-money="1"' : ''}${fd.placeholder ? ` placeholder="${esc(fd.placeholder)}"` : ''} value="${esc(v != null && v !== '' && !isNaN(Number(v)) ? Number(v).toLocaleString('ko-KR') : v)}"></label>`;
     if (fd.type === 'table') {
       const cols = fd.columns || [];
@@ -754,23 +779,24 @@
     if (fd.type === 'payees') {
       if (!Array.isArray(S.cmp.data[fd.key]) || !S.cmp.data[fd.key].length) S.cmp.data[fd.key] = [newPayee()];
       fixPayeeRows(S.cmp.data);
-      const rows = S.cmp.data[fd.key], opts = comboOpts(fd), curs = fd.currencies || ['원화'], evs = fd.evidence || [], methods = fd.methods || PAY_METHODS, cards = cardOpts();
+      const rows = S.cmp.data[fd.key], opts = comboOpts(fd), curs = fd.currencies || ['원화'], evs = fd.evidence || [], methods = (fd.methods || PAY_METHODS).filter(m => PAY_METHODS.includes(m)), groups = fd.cardGroups || {};
+      const orgLive = (S.boot.me || {}).orgId === 'LIVE', gkeys = Object.keys(groups).sort((a, b) => orgLive ? (/개인/.test(a) ? -1 : 1) : 0);
       const fcount = i => S.cmp.files.filter(x => x.row === i).length;
       const tot = {}; rows.forEach(r => { const n = Number(String(r.amount || '').replace(/[^\d.-]/g, '')) || 0; if (n) tot[r.cur || '원화'] = (tot[r.cur || '원화'] || 0) + n; });
       const totTxt = Object.keys(tot).map(k => k === '원화' ? won(tot[k]) : k + ' ' + tot[k].toLocaleString('en-US')).join(' · ');
       const fileChips = pred => { const fl = S.cmp.files.map((x, fi) => [x, fi]).filter(p => pred(p[0])); return fl.length ? `<div class="py-files">${fl.map(([x, fi]) => `<span class="py-fc${x.kind === 'link' ? ' lk' : ''}">${icon(x.kind === 'link' ? 'link' : 'clip')}${x.kind === 'link' ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.name)}</a>` : esc(x.name)}${x.uploading ? ' <small>올리는 중…</small>' : `<button type="button" class="ic" data-a="f-del" data-i="${fi}" aria-label="삭제">${icon('x')}</button>`}</span>`).join('')}</div>` : ''; };
       const lab = (cls, t, inner, star) => `<label class="py-c ${cls}"><small>${t}${star ? ' <i>*</i>' : ''}</small>${inner}</label>`;
       const rowHtml = (r, i) => {
-        const m = methods.includes(r.method) ? r.method : '계좌이체', fx = m === '해외이체', bank = m === '계좌이체', corp = m === '법인카드';
+        const m = methods.includes(r.method) ? r.method : '계좌이체(국내)', fx = m === '해외이체', bank = m === '계좌이체(국내)', corp = m === '카드결제';
         const cl = fx ? curs.filter(c => c !== '원화') : curs, cur = bank ? '원화' : (cl.includes(r.cur) ? r.cur : cl[0]);
         r.method = m; r.cur = cur; if (!corp) r.card = '';
         if (fx) r.ovs = r.ovs || {};
-        const cardList = r.card && !cards.includes(r.card) ? cards.concat([r.card]) : cards;
+        const allCards = gkeys.flatMap(g => groups[g].map(c => (/^개인/.test(g) ? '개인 · ' : '법인 · ') + c));
         return `<div class="py-r ${bank ? 'm-bank' : corp ? 'm-card' : 'm-plain'}" data-pi="${i}">
-          ${lab('pc-payee', '지급처', `<input data-pk="payee" list="dl-py" placeholder="지급처 ▾ (직접 입력 가능)" value="${esc(r.payee)}">`, 1)}
+          ${lab('pc-payee', '지급처', `<input data-pk="payee" data-sug="payee" autocomplete="off" placeholder="지급처 ▾ (직접 입력 가능)" value="${esc(r.payee)}">`, 1)}
           ${lab('pc-method', '결제방식', `<select data-pk="method">${methods.map(x => `<option ${x === m ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`)}
           ${bank ? lab('pc-acct', '계좌번호 (은행 포함)', `<input data-pk="account" placeholder="예: 국민 123-456-789012" value="${esc(r.account)}">`) + lab('pc-holder', '예금주', `<input data-pk="holder" placeholder="예금주" value="${esc(r.holder)}">`) : ''}
-          ${corp ? lab('pc-card', '카드', `<select data-pk="card"><option value="">카드 선택</option>${cardList.map(x => `<option ${x === r.card ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`, 1) : ''}
+          ${corp ? lab('pc-card', '카드', `<select data-pk="card"><option value="">카드 선택 (법인 · 개인사업장)</option>${r.card && !allCards.includes(r.card) ? `<option selected>${esc(r.card)}</option>` : ''}${gkeys.map(g => `<optgroup label="${esc(g)}">${groups[g].map(c => { const v = (/^개인/.test(g) ? '개인 · ' : '법인 · ') + c; return `<option value="${esc(v)}" ${v === r.card ? 'selected' : ''}>${esc(c)}</option>`; }).join('')}</optgroup>`).join('')}</select>`, 1) : ''}
           ${lab('pc-cur', '통화', bank ? '<div class="py-fixed">원화</div>' : `<select data-pk="cur">${cl.map(c => `<option ${c === cur ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>`)}
           ${lab('pc-amt', '금액', `<input data-pk="amount" inputmode="decimal" placeholder="${cur === '원화' ? '원 (VAT 포함)' : (cur + ' 금액')}" value="${esc(r.amount != null && r.amount !== '' && !isNaN(Number(r.amount)) ? Number(r.amount).toLocaleString(cur === '원화' ? 'ko-KR' : 'en-US') : r.amount)}">`, 1)}
           ${lab('pc-ev', '증빙', `<select data-pk="evidence"><option value="">증빙 선택</option>${evs.map(e => `<option ${e === r.evidence ? 'selected' : ''}>${esc(e)}</option>`).join('')}</select>`, 1)}
@@ -785,7 +811,7 @@
         </div>`;
       };
       return `<div class="fl${req} full py"><span>${esc(fd.label)}</span>
-        <datalist id="dl-py">${opts.map(o => `<option value="${esc(o)}">`).join('')}</datalist>
+
         <div class="py-t">${rows.map(rowHtml).join('')}</div>
         ${S.cmp.files.some(x => x.row == null || x.row >= rows.length) ? `<div class="py-other"><small class="sub">기타 첨부 (지급처 지정 없음)</small>${fileChips(x => x.row == null || x.row >= rows.length)}</div>` : ''}
         <div class="py-foot"><button type="button" class="btn sm" data-a="py-add">+ 지급처 추가</button><small class="sub py-note">같은 성격의 비용은 한 장에 여러 곳을 올릴 수 있어요</small><span class="grow"></span>${totTxt ? `<b>합계 ${esc(totTxt)}</b>` : ''}</div></div>`;
@@ -838,7 +864,16 @@
     c.line.forEach((s, i) => parts.push(node('결재' + (c.line.length > 1 ? ' ' + (i + 1) : ''), esc(person(s.approvers[0]).name), { del: i }, s.approvers[0])));
     parts.push('<button type="button" class="xl-add" data-a="xl-add" title="결재자 추가">+ 결재자</button>');
     if (fx.final) parts.push(node('대표', esc(person(fx.final).name), { fixed: true }, fx.final));
-    $('#c-line').innerHTML = `<div class="xl">${parts.join('<span class="xl-ar">→</span>')}</div><p class="sub xl-tip">🔒 표시는 고정이에요. 결재자를 추가하지 않으면 고정된 사람만으로 올라가요.</p>`;
+    const myLines = (S.boot.lines || []).filter(l => l.mine && (!l.formId || l.formId === 'EXP'));
+    $('#c-line').innerHTML = `<div class="xl-tools"><select id="xl-lines"><option value="">★ 내 결재선 불러오기${myLines.length ? ' (' + myLines.length + ')' : ''}</option>${myLines.map(l => `<option value="${esc(l.lineId)}">${esc(l.name)}</option>`).join('')}</select><button type="button" class="btn sm" data-a="xl-save">${icon('save')} 지금 결재선 저장</button></div>
+      <div class="xl">${parts.join('<span class="xl-ar">→</span>')}</div><p class="sub xl-tip">🔒 표시는 고정이에요. 결재자를 추가하지 않으면 고정된 사람만으로 올라가요.</p>`;
+    $('#xl-lines').onchange = e => {
+      const l = (S.boot.lines || []).find(x => x.lineId === e.target.value); if (!l) return;
+      c.line = (l.steps || []).filter(st => st.label !== '협조').flatMap(st => st.approvers.map(a => ({ label: '결재', mode: 'AND', approvers: [a] })));
+      c.coop = [...new Set((l.steps || []).filter(st => st.label === '협조').flatMap(st => st.approvers))];
+      if (l.cc && l.cc.length) c.cc = clone(l.cc);
+      drawLine(); drawCc(); toast('"' + l.name + '" 결재선을 불러왔어요');
+    };
     drawCoop();
   }
   /** 협조: 결재선 사람과 겹치지 않게, 대표 결재 바로 앞 한 단계에서 전원 동시 승인 */
@@ -1560,6 +1595,15 @@
     'f-del': b => { S.cmp.files.splice(+b.dataset.i, 1); drawFiles(); },
     'py-add': () => { S.cmp.data.payees.push(newPayee()); drawFields(); const e = $$('[data-pk=payee]'); if (e.length) e[e.length - 1].focus(); },
     'py-del': b => { const i = +b.dataset.i, rows = S.cmp.data.payees; if (rows.length < 2) return; rows.splice(i, 1); S.cmp.files.forEach(x => { if (x.row === i) x.row = undefined; else if (x.row > i) x.row--; }); drawFields(); drawFiles(); },
+    'xl-save': async () => {
+      const c = S.cmp, steps = (c.line || []).map(st => ({ label: '결재', mode: 'AND', approvers: st.approvers })).concat((c.coop || []).length ? [{ label: '협조', mode: 'AND', approvers: c.coop }] : []);
+      if (!steps.length && !(c.cc || []).length) return toast('추가한 결재자·협조자·참조자가 없어요. 먼저 넣은 뒤 저장해 주세요', true);
+      const name = await ask('내 결재선 이름', { line: true, required: true, placeholder: '예: 마케팅 광고비, 해외 송금', ok: '저장', text: '지금 넣은 결재자 · 협조자 · 참조자를 저장해요. (재무 · 부서장 · 대표는 자동이라 저장하지 않아요)' });
+      if (!name) return;
+      const l = await run(() => api('lineSave', { name, formId: 'EXP', steps, cc: c.cc || [] }));
+      if (l) { l.mine = true; S.boot.lines.push(l); toast('"' + name + '" 결재선을 저장했어요'); drawLine(); }
+    },
+    'date-pick': b => { const i = b.parentNode.querySelector('input[type=date]'); if (i) { try { i.showPicker(); } catch (e) { i.focus(); } } },
     'co-add': async () => { const fx = S.boot.expFixed || {}; const e = await pickPerson('협조자 추가', [...(fx.finance || []), fx.leader, fx.final, S.boot.me.email].filter(Boolean).concat(S.cmp.line.map(s => s.approvers[0]), S.cmp.coop || [])); if (!e) return; (S.cmp.coop = S.cmp.coop || []).push(e); drawCoop(); },
     'co-del': b => { S.cmp.coop = (S.cmp.coop || []).filter(x => x !== b.dataset.e); drawCoop(); },
     'xl-add': async () => { const fx = S.boot.expFixed || {}; const e = await pickPerson('결재자 추가', [...(fx.finance || []), fx.leader, fx.final, S.boot.me.email].filter(Boolean).concat(S.cmp.line.map(s => s.approvers[0]), S.cmp.coop || [])); if (!e) return; S.cmp.line.push({ label: '결재', mode: 'AND', approvers: [e] }); drawLine(); },
@@ -1575,7 +1619,7 @@
     'cc-del': b => { S.cmp.cc = S.cmp.cc.filter(x => x !== b.dataset.e); drawCc(); },
     'line-save': async () => {
       if (!S.cmp.line.length) return toast('결재자를 먼저 넣어 주세요', true);
-      const name = await ask('결재선 이름', { required: true, placeholder: '예: 출고 기본, 마케팅 지출', ok: '저장', check: '다른 사람·사업장도 쓸 수 있게 공유 (공용 결재선)' });
+      const name = await ask('결재선 이름', { line: true, required: true, placeholder: '예: 출고 기본, 마케팅 지출', ok: '저장', check: '다른 사람·사업장도 쓸 수 있게 공유 (공용 결재선)' });
       if (!name) return;
       const l = await run(() => api('lineSave', { name, formId: S.cmp.formId, steps: S.cmp.line, cc: S.cmp.cc, shared: ask.checked }));
       if (l) l.mine = true;

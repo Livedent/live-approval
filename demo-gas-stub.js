@@ -109,7 +109,8 @@
       var k = new Date(d.getTime() + 9 * 3600000);
       var y = k.getUTCFullYear(), m = pad(k.getUTCMonth() + 1), dd = pad(k.getUTCDate());
       if (f === 'u') return String(k.getUTCDay() || 7);
-      return f.replace('yyyy', y).replace('MM', m).replace('dd', dd);
+      var T = { yyyy: y, MM: m, dd: dd, HH: pad(k.getUTCHours()), H: String(k.getUTCHours()), mm: pad(k.getUTCMinutes()), M: String(k.getUTCMonth() + 1), d: String(k.getUTCDate()) };
+      return f.replace(/yyyy|MM|dd|HH|H|mm|M|d/g, function (t) { return T[t]; });
     },
     newBlob: function (data, mime, name) { return new Blob_(typeof data === 'string' ? strBytes(data) : data, mime, name); },
     base64Decode: b64dec,
@@ -130,7 +131,7 @@
   G.MAIL_OUTBOX = [];
   G.MailApp = { sendEmail: function (o) { G.MAIL_OUTBOX.push({ to: o.to, subject: o.subject }); } };
   G.Session = { getEffectiveUser: function () { return { getEmail: function () { return G.STUB_OWNER || 'admin@liveorals.com'; } }; } };
-  var trig = { timeBased: function () { return trig; }, everyDays: function () { return trig; }, atHour: function () { return trig; }, inTimezone: function () { return trig; }, create: function () { return trig; } };
+  var trig = { timeBased: function () { return trig; }, everyDays: function () { return trig; }, everyMinutes: function () { return trig; }, everyHours: function () { return trig; }, atHour: function () { return trig; }, inTimezone: function () { return trig; }, create: function () { return trig; } };
   G.ScriptApp = { getProjectTriggers: function () { return []; }, deleteTrigger: function () {}, newTrigger: function () { return trig; } };
   G.ContentService = {
     MimeType: { JSON: 'json' },

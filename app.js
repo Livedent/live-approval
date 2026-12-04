@@ -406,6 +406,7 @@
     if (c.shipResync) acts.push(`<button class="btn" data-a="ship-resync">발송리스트에 다시 쓰기</button>`);
     if (c.addApprover) acts.push(`<button class="btn" data-a="add-approver">결재자 추가</button>`);
     if (c.copy && d.status !== 'draft') acts.push(`<button class="btn pri" data-a="copy">${d.source === 'sample' ? '이 예시로 새 문서 작성' : '복제해서 작성'}</button>`);
+    if (c.undo) acts.push(`<button class="btn" data-a="undo">승인 취소</button>`);
     if (c.reject) acts.push(`<button class="btn bad" data-a="reject">반려</button>`);
     if (c.decide) acts.push(`<button class="btn" data-a="decide">전결</button>`);
     if (c.approve) acts.push(`<button class="btn pri" data-a="approve">${icon('check')} 승인</button>`);
@@ -1122,9 +1123,10 @@
       fetchList();
     },
     approve: async b => { const v = await ask('승인할까요?', { placeholder: '의견 (선택)', ok: '승인' }); if (v === null) return; afterAct(await run(() => api('act', { docId: S.doc.doc.docId, op: 'approve', comment: v }), b), '승인했습니다'); },
+    undo: async b => { const v = await ask('내 승인을 취소할까요?', { text: '최종 승인 전이라 되돌릴 수 있어요. 내 결재가 다시 "결재 안 함"으로 바뀌고, 다음 차례로 넘어갔던 결재는 나에게 돌아옵니다.', placeholder: '사유 (선택)', ok: '승인 취소', bad: true }); if (v === null) return; afterAct(await run(() => api('act', { docId: S.doc.doc.docId, op: 'undo', comment: v }), b), '승인을 취소했습니다'); },
     reject: async b => { const v = await ask('반려 사유', { required: true, placeholder: '기안자가 고칠 수 있게 구체적으로 적어 주세요', ok: '반려', bad: true }); if (v === null) return; afterAct(await run(() => api('act', { docId: S.doc.doc.docId, op: 'reject', comment: v }), b), '반려했습니다'); },
     decide: async b => { const v = await ask('전결할까요?', { text: '남은 결재 단계는 생략됩니다. 재무 협조는 그대로 진행됩니다.', placeholder: '의견 (선택)', ok: '전결' }); if (v === null) return; afterAct(await run(() => api('act', { docId: S.doc.doc.docId, op: 'decide', comment: v }), b), '전결했습니다'); },
-    withdraw: async b => { const v = await ask('회수할까요?', { input: false, ok: '회수', bad: true, text: '회수한 문서는 "복제해서 작성"으로 다시 올릴 수 있습니다.' }); if (v === null) return; afterAct(await run(() => api('withdraw', { docId: S.doc.doc.docId }), b), '회수했습니다'); },
+    withdraw: async b => { const v = await ask('회수할까요?', { input: false, ok: '회수', bad: true, text: '최종 승인 전이면 이미 승인한 사람이 있어도 회수할 수 있어요. 회수한 문서는 "복제해서 작성"으로 다시 올릴 수 있습니다.' }); if (v === null) return; afterAct(await run(() => api('withdraw', { docId: S.doc.doc.docId }), b), '회수했습니다'); },
     'add-approver': async () => {
       const e = await pickPerson('추가할 결재자', S.doc.steps.map(s => s.approver));
       if (!e) return;

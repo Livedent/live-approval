@@ -23,7 +23,7 @@ var PUBLIC_ACTIONS = { me: 1, teams: 1, register: 1 };
 // 데이터를 바꾸는 동작은 잠금(LockService) 안에서 실행
 var WRITE_ACTIONS = {
   register: 1, save: 1, submit: 1, act: 1, bulkApprove: 1, withdraw: 1, addApprover: 1,
-  comment: 1, remove: 1, lineSave: 1, lineDelete: 1, adminUpdateUser: 1, adminBulk: 1, teamSave: 1, orgSave: 1, attachFolderSave: 1, docEdit: 1, adminUpdateUsers: 1, sampleLoad: 1, sampleClear: 1, notifyMute: 1, legacyCheck: 1, legacyImport: 1, legacyClear: 1, drivesSync: 1, shipCheck: 1, shipResync: 1, shareSet: 1, prefsSave: 1, guideSave: 1, reqSave: 1, reqAct: 1
+  comment: 1, remove: 1, lineSave: 1, lineDelete: 1, adminUpdateUser: 1, adminBulk: 1, teamSave: 1, orgSave: 1, attachFolderSave: 1, docEdit: 1, adminUpdateUsers: 1, sampleLoad: 1, sampleClear: 1, notifyMute: 1, shipFlowSet: 1, flowDocSet: 1, notifyUserSet: 1, flowMatch: 1, shipFlowTest: 1, reqFlowTest: 1, legacyCheck: 1, legacyImport: 1, legacyClear: 1, drivesSync: 1, shipCheck: 1, shipResync: 1, shareSet: 1, prefsSave: 1, guideSave: 1, reqSave: 1, reqAct: 1
 };
 
 var ROUTES = {
@@ -56,6 +56,13 @@ var ROUTES = {
   adminUpdateUsers: function (d, c) { return Org.saveUsers(d, c); },
   sampleLoad: function (d, c) { return Engine.sampleLoad(d, c); },
   sampleClear: function (d, c) { return Engine.sampleClear(d, c); },
+  flowMatch: function (d, c) { return Notify.flowMatch(c); },
+  notifyUserSet: function (d, c) { return Notify.userSet(d, c); },
+  flowDocSet: function (d, c) { if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다'); if (d.on !== undefined) Db.setCfg('flowDocOn', d.on ? '1' : '', '결재 알림(요청·반려·완료 등)을 플로우 알림봇 개인 메시지로도 보냄: 1=켜짐'); return { on: String(Db.cfg('flowDocOn', '')) === '1', reqOn: String(Db.cfg('reqFlowOn', '1')) !== '0', key: !!prop_('FLOW_API_KEY'), bot: !!prop_('FLOW_BOT_ID') }; },
+  shipFlowSet: function (d, c) { if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다'); if (d.on !== undefined) Db.setCfg('shipFlowOn', d.on ? '1' : '', '출고요청 승인 시 플로우 물류 소통방 알림: 1=켜짐'); if (d.mention !== undefined) Db.setCfg('shipFlowMention', String(d.mention || ''), '플로우 알림에 멘션할 이름(쉼표)'); return { on: String(Db.cfg('shipFlowOn', '')) === '1', mention: String(Db.cfg('shipFlowMention', '이정호,최형철')), hook: !!prop_('FLOW_SHIP_HOOK'), token: !!prop_('FLOW_SHIP_TOKEN') }; },
+  shipFlowTest: function (d, c) { if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다'); var x = Db.one('Docs', 'docId', d.docId); if (!x || x.formId !== 'SHP') throw err_('invalid', '출고요청서가 아닙니다'); return Ship.flowTest(x) || { info: '보내지 않음 (ShipLog 확인)' }; },
+  reqFlowTest: function (d, c) { if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다'); var r = Db.one('Requests', 'reqId', d.reqId); if (!r) throw err_('invalid', '요청을 찾을 수 없습니다'); var to = d.to || r.status; if (d.toSelf) r = Object.assign({}, r, { requester: c.email, requesterName: c.user.name }); return d.preview ? { text: Notify.reqText(r, to, r.response, r.release, c.user.name) } : Notify.reqResult(r, to, r.response, r.release, c, { force: true }); },
+  shipFlowPreview: function (d, c) { if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다'); var x = Db.one('Docs', 'docId', d.docId); if (!x || x.formId !== 'SHP') throw err_('invalid', '출고요청서가 아닙니다'); return { text: Ship.flowText(x) }; },
   notifyMute: function (d, c) { if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다'); Db.setCfg('notifyMute', d.on ? '1' : '', '알림(메일·메신저) 일시 중지: 1=중지 (시험할 때만)'); return { mute: !!d.on }; },
   legacyCheck: function (d, c) { return Engine.legacyCheck(d, c); },
   legacyImport: function (d, c) { return Engine.legacyImport(d, c); },
@@ -159,6 +166,8 @@ var SCHEMA = {
   Teams: ['company', 'team', 'parent', 'leaderEmail', 'order', 'teamId', 'orgId', 'code', 'shareTeams', 'visibility', 'active', 'driveUrl', 'driveId'],
   ShipLog: ['at', 'docNo', 'event', 'ok', 'info'],
   NotifyLog: ['at', 'to', 'channel', 'event', 'ok', 'info'],
+  // 정해진 시각에 모아 보내는 사람(Users.notify.digest = [12, 16] 등)의 알림 대기열
+  NotifyQueue: ['at', 'to', 'event', 'title', 'text', 'url', 'sentAt'],
   Forms: ['formId', 'name', 'kind', 'active', 'order', 'financeCoop', 'attach', 'amountField', 'guide', 'fields', 'defaultLine'],
   MyLines: ['lineId', 'owner', 'name', 'formId', 'steps', 'cc', 'order', 'updatedAt', 'shared'],
   Docs: ['docId', 'docNo', 'formId', 'formName', 'kind', 'company', 'team', 'title', 'author', 'authorName', 'amount', 'category',
@@ -570,7 +579,7 @@ var Notify = (function () {
   function flowSend(u, title, text, url) {
     var key = prop_('FLOW_API_KEY'), bot = prop_('FLOW_BOT_ID');
     if (!key || !bot) return { ok: false, info: '플로우 미연결' };
-    var body = { receiverId: u.flowId || u.email, title: trim(title, 60), contents: trim(text, 1000) };
+    var body = { receiverId: u.flowId || u.email, title: trim(title, 50), contents: trim(text, 8000) };
     if (url) body.url = url;
     var res = UrlFetchApp.fetch('https://api.flow.team/v1/bots/' + encodeURIComponent(bot) + '/notifications', {
       method: 'post', contentType: 'application/json', headers: { 'x-flow-api-key': key }, payload: JSON.stringify(body), muteHttpExceptions: true
@@ -601,12 +610,136 @@ var Notify = (function () {
     var body = function () { return '<p>' + esc_(text).replace(/\n/g, '<br>') + '</p>' + (url ? '<p><a href="' + esc_(url) + '">열기</a></p>' : ''); };
     if (!u || u.status !== 'active') { Out.mail(email, title, body()); return; }
     var p = prefs(u), ch = channelOf(u), skip = !!opts.skipPrefs;
+    if (ch === 'gchat' && !prop_('GCHAT_WEBHOOK_' + u.orgId) && u.flowId) ch = 'flow'; // 구글챗이 아직 연결 안 됐고 플로우 계정이 있으면 플로우로
+    if (digestOf(u).length) { // 정해진 시각에 모아서 플로우로만 (예: 최정우 대표 12시·16시)
+      if (!skip && p.mail) { Out.mail(email, title, body()); log(email, 'mail', ev, true, ''); }
+      Db.insert('NotifyQueue', { at: nowIso_(), to: email, event: ev, title: trim(title, 120), text: trim(text, 1500), url: url || '', sentAt: '' });
+      log(email, 'queue', ev, true, '모아 보내기 대기 (' + digestOf(u).join('시·') + '시)');
+      return;
+    }
     if (skip || p.mail) { Out.mail(email, title, body()); log(email, 'mail', ev, true, ''); }
     var r = null;
     try {
-      if (ch === 'flow' && (skip || p.flow)) { r = flowSend(u, title, text, url); log(email, 'flow', ev, r.ok, r.info); }
+      if (ch === 'flow' && (skip || p.flow) && String(Db.cfg('flowDocOn', '')) === '1') { /* 결재 알림의 플로우 발송은 Config flowDocOn=1 일 때만 */ r = flowSend(u, title, text, url); log(email, 'flow', ev, r.ok, r.info); }
       else if (ch === 'gchat' && (skip || p.gchat)) { r = gchatSend(u, title, text, url); log(email, 'gchat', ev, r.ok, r.info); }
     } catch (e) { log(email, ch, ev, false, e && e.message); }
+  }
+
+  /**
+   * 개선 요청 결과를 요청한 사람에게 플로우 알림봇으로 바로 알린다 (사업장 채널과 상관없이).
+   * 대상 상태: 반영완료 · 반려 · 보류. 끄기: Config reqFlowOn = '0'. 처리한 사람이 요청자 본인이면 보내지 않는다(opts.force 제외).
+   */
+  var REQ_WORD = { '반영완료': '반영이 완료됐습니다', '반려': '반려됐습니다', '보류': '보류됐습니다' };
+  function reqText(r, to, note, release, by) {
+    var lines = [];
+    lines.push((r.requesterName || '') + '님, 올려 주신 개선 요청이 ' + (REQ_WORD[to] || to + ' 상태가 됐습니다') + '.');
+    lines.push('');
+    lines.push('요청: ' + (r.no || '') + ' ' + (r.title || ''));
+    lines.push('결과: ' + to + (release && to === '반영완료' ? ' (버전 ' + release + ')' : ''));
+    if (note) lines.push((to === '반영완료' ? '반영 내용: ' : '사유: ') + note);
+    if (by) lines.push('처리: ' + by);
+    lines.push('');
+    lines.push('더 필요한 점이 있으면 요청 화면에 댓글로 남겨 주세요.');
+    return lines.join('\n');
+  }
+  var reqHook = null; // 자동 테스트용
+  function reqResult(r, to, note, release, c, opts) {
+    opts = opts || {};
+    if (!REQ_WORD[to] || r.space !== 'company') return { ok: false, info: '대상 아님' };
+    if (!opts.force && c && c.email === r.requester) return { ok: false, info: '본인 처리' };
+    if (String(Db.cfg('reqFlowOn', '1')) === '0') return { ok: false, info: '꺼짐' };
+    if (String(Db.cfg('notifyMute', '')) === '1') { log(r.requester, 'mute', '개선 요청 결과', true, '알림 일시 중지 중'); return { ok: false, info: '알림 일시 중지' }; }
+    var title = (opts.force ? '[시험] ' : '') + '[개선 요청 ' + (r.no || '') + '] ' + to;
+    var text = reqText(r, to, note, release, c && c.user ? c.user.name : '');
+    var url = (prop_('APP_URL') || '') + '#/req/' + r.reqId;
+    var u = Db.one('Users', 'email', r.requester) || { email: r.requester };
+    var res;
+    try { res = reqHook ? (reqHook(u.email, title, text, url), { ok: true, info: '테스트 훅' }) : flowSend(u, title, text, url); }
+    catch (e) { res = { ok: false, info: e && e.message }; }
+    log(r.requester, 'flow', '개선 요청 결과', res.ok, res.info);
+    return res;
+  }
+
+  function digestOf(u) { var n = (u && u.notify) || {}; return Array.isArray(n.digest) ? n.digest.map(Number).filter(function (h) { return h >= 0 && h < 24; }) : []; }
+  /**
+   * 10분마다 실행(digestJob). 모아 보내기 시각(시)이 되면 그 사람에게 플로우 알림봇으로 한 번에 보낸다.
+   * 내용 = 지금 그 사람이 결재할 문서 목록 + 지난번 이후 쌓인 다른 알림(반려·완료·댓글 등). 보낼 게 없으면 보내지 않는다. 주말은 쉰다.
+   */
+  function digestRun(now) {
+    now = now || new Date();
+    var dow = Number(Utilities.formatDate(now, 'Asia/Seoul', 'u')), hour = Number(Utilities.formatDate(now, 'Asia/Seoul', 'H')), day = Utilities.formatDate(now, 'Asia/Seoul', 'yyyy-MM-dd');
+    if (dow > 5 && String(Db.cfg('digestWeekend', '')) !== '1') return [];
+    var out = [], appUrl = prop_('APP_URL') || '';
+    Db.rows('Users').forEach(function (u) {
+      var hours = digestOf(u);
+      if (u.status !== 'active' || hours.indexOf(hour) < 0) return;
+      var key = 'digestSent|' + u.email, slot = day + ' ' + hour;
+      if (String(Db.cfg(key, '')) === slot) return;
+      Db.setCfg(key, slot, '모아 보내기 마지막 발송 (자동)');
+      var docs = {}; Db.rows('Docs').forEach(function (x) { if (x.status === 'progress') docs[x.docId] = x; });
+      var todo = Db.rows('Steps').filter(function (r) { return r.approver === u.email && r.status === 'pending' && docs[r.docId]; })
+        .map(function (r) { return docs[r.docId]; }).filter(function (x, i, a) { return a.indexOf(x) === i; });
+      var queued = Db.rows('NotifyQueue').filter(function (q) { return q.to === u.email && !q.sentAt; });
+      var others = queued.filter(function (q) { return q.event !== '결재 요청' && q.event !== '리마인드'; });
+      var lines = [];
+      if (todo.length) {
+        lines.push('결재하실 문서 ' + todo.length + '건');
+        todo.slice(0, 30).forEach(function (x, i) { lines.push((i + 1) + '. ' + (x.docNo || '') + ' ' + x.title + ' (기안 ' + x.authorName + (x.submittedAt ? ', ' + Utilities.formatDate(new Date(x.submittedAt), 'Asia/Seoul', 'M/d HH:mm') : '') + ')'); });
+        if (todo.length > 30) lines.push('외 ' + (todo.length - 30) + '건');
+      }
+      if (others.length) {
+        if (lines.length) lines.push('');
+        lines.push('그 밖의 알림 ' + others.length + '건');
+        others.slice(0, 20).forEach(function (q) { lines.push('· ' + q.title); });
+      }
+      var t = nowIso_();
+      queued.forEach(function (q) { Db.update('NotifyQueue', q, { sentAt: t }); });
+      if (!lines.length) { log(u.email, 'flow', '모아 보내기', true, hour + '시: 보낼 내용 없음'); return; }
+      if (String(Db.cfg('notifyMute', '')) === '1') { log(u.email, 'mute', '모아 보내기', true, '알림 일시 중지 중'); return; }
+      var title = '[전자결재] ' + hour + '시 알림' + (todo.length ? ' · 결재 대기 ' + todo.length + '건' : '');
+      var r = flowSend(u, title, lines.join('\n'), appUrl + '#/box/todo');
+      log(u.email, 'flow', '모아 보내기', r.ok, hour + '시 ' + r.info);
+      out.push({ to: u.email, ok: r.ok, todo: todo.length, others: others.length });
+    });
+    return out;
+  }
+  /** 최고관리자: 사람별 알림 방식 (메일 끄기, 모아 보내기 시각) */
+  function userSet(d, c) {
+    if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다');
+    var u = Db.one('Users', 'email', d.email);
+    if (!u) throw err_('invalid', '사용자를 찾을 수 없습니다');
+    var n = u.notify || {};
+    ['mail', 'flow', 'gchat'].forEach(function (k) { if (k in d) n[k] = !!d[k]; });
+    if ('digest' in d) n.digest = (d.digest || []).map(Number).filter(function (h) { return h >= 0 && h < 24; });
+    Db.update('Users', u, { notify: n, updatedAt: nowIso_() });
+    return { email: u.email, name: u.name, notify: n, flowId: u.flowId || '' };
+  }
+
+  /** 최고관리자: 플로우 구성원 목록과 전자결재 인원을 이메일(없으면 같은 이름 1명)로 맞춰 Users.flowId 에 적는다 */
+  function flowMatch(c) {
+    if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다');
+    var key = prop_('FLOW_API_KEY');
+    if (!key) throw err_('invalid', '플로우 API 키가 없습니다');
+    var list = [], cursor = 0, guard = 0;
+    while (cursor >= 0 && guard++ < 20) {
+      var res = UrlFetchApp.fetch('https://api.flow.team/v2/employees?cursor=' + cursor, { headers: { 'x-flow-api-key': key }, muteHttpExceptions: true });
+      if (res.getResponseCode() !== 200) throw err_('invalid', '플로우 구성원 조회 실패: HTTP ' + res.getResponseCode());
+      var j = JSON.parse(res.getContentText()), body = j.response && j.response.data ? j.response.data : j;
+      (body.employees || []).forEach(function (e) { if (e.isActive !== false) list.push(e); });
+      cursor = body.hasNext ? Number(body.nextCursor) : -1;
+    }
+    var byMail = {}, byName = {};
+    list.forEach(function (e) { [e.email, e.userId].forEach(function (m) { if (m) byMail[String(m).toLowerCase()] = e; }); var n = String(e.name || '').trim(); (byName[n] = byName[n] || []).push(e); });
+    var out = { flowCount: list.length, byEmail: 0, byName: [], missing: [], changed: 0 };
+    Db.rows('Users').forEach(function (u) {
+      if (u.status !== 'active' || Org.isGuest(u)) return;
+      var e = byMail[String(u.email).toLowerCase()], how = 'mail';
+      if (!e) { var cands = byName[String(u.name || '').trim()] || []; if (cands.length === 1) { e = cands[0]; how = 'name'; } }
+      if (!e) { out.missing.push(u.name); return; }
+      if (how === 'mail') out.byEmail++; else out.byName.push(u.name);
+      if (String(u.flowId || '') !== String(e.userId)) { Db.update('Users', u, { flowId: e.userId }); out.changed++; }
+    });
+    return out;
   }
 
   /** 연결 상태 (최고관리자 화면) */
@@ -632,7 +765,7 @@ var Notify = (function () {
     log(u.email, ch === 'mail' ? 'mail' : ch, '테스트', r.ok, r.info);
     return out;
   }
-  return { send: send, status: status, test: test, prefs: prefs };
+  return { send: send, status: status, test: test, prefs: prefs, reqResult: reqResult, flowMatch: flowMatch, digestRun: digestRun, userSet: userSet, reqText: reqText, setReqHook: function (f) { reqHook = f; } };
 })();
 
 // ===== Dash.gs =====
@@ -849,6 +982,7 @@ var Ship = (function () {
 
   /** 결재 엔진이 부르는 곳. ev = submit | done | reject | withdraw | edit(문서 상태에 맞춰 J 유지) */
   function onEvent(d, ev) {
+    if (ev === 'done' && d && d.formId === 'SHP' && d.orgId !== 'GUEST') flowDone(d); // 시트 연결과 상관없이 플로우 알림
     if (!enabled(d)) return;
     try {
       var n;
@@ -887,6 +1021,49 @@ var Ship = (function () {
     return { rows: n };
   }
 
+  /**
+   * 최종 승인되면 플로우 물류 소통방에 웹훅으로 알린다 (상신자 · 내용 요약 · 멘션).
+   * 연결 값(스크립트 속성, 비밀): FLOW_SHIP_HOOK = 웹훅 URL(api.flow.team/webhook/<id>/service), FLOW_SHIP_TOKEN = 웹훅 토큰
+   * 켜기/끄기: Config shipFlowOn = '1' / 멘션할 이름: Config shipFlowMention (기본 '이정호,최형철')
+   * 실패해도 결재는 멈추지 않고 ShipLog에 남긴다.
+   */
+  var flowHook = null; // 자동 테스트용
+  function flowText(d) {
+    var data = normalize(JSON.parse(JSON.stringify(d.data || {}))), rc = data.recipients || [];
+    var url = (prop_('APP_URL') || '') + '#/doc/' + d.docId;
+    var who = Db.one('Users', 'email', d.author);
+    var names = String(Db.cfg('shipFlowMention', '이정호,최형철')).split(',').map(function (s) { return s.trim(); }).filter(String);
+    var lines = [];
+    lines.push((names.length ? names.map(function (n) { return '@' + n; }).join(' ') + ' ' : '') + '출고요청이 최종 승인됐습니다. 출고 부탁드립니다.');
+    lines.push('[출고요청 승인] ' + (d.docNo || ''));
+    lines.push('상신자: ' + (d.authorName || (who && who.name) || d.author) + (d.team ? ' (' + d.team + ')' : ''));
+    lines.push('출고 목적: ' + (data.category || '-') + (String(data.reason || '').trim() ? ' / ' + clean(data.reason) : ''));
+    lines.push('받는 곳 ' + rc.length + '곳');
+    rc.slice(0, 10).forEach(function (r) { lines.push('- ' + (r.rname || '-') + ': ' + r.items.map(function (i) { return i.name + ' ×' + i.qty; }).join(', ')); });
+    if (rc.length > 10) lines.push('- 외 ' + (rc.length - 10) + '곳');
+    lines.push('발송: ' + (data.method || '-') + ' / 출고 희망일 ' + (data.shipDate || '-'));
+    if (String(data.note || '').trim()) lines.push('배송 요청: ' + clean(data.note));
+    lines.push('발송리스트 시트에 "승인"으로 반영됐습니다.');
+    if (url.indexOf('http') === 0) lines.push('문서 보기: ' + url);
+    return lines.join('\n');
+  }
+  /** 최고관리자 시험 발송: 스위치와 상관없이 지금 한 번 보낸다 (본문 맨 앞에 [시험]) */
+  function flowTest(d) { return flowDone(d, true); }
+  function flowDone(d, test) {
+    if (!test && String(Db.cfg('shipFlowOn', '')) !== '1') return;
+    if (String(Db.cfg('notifyMute', '')) === '1') { log(d.docNo, 'flow', true, '알림 일시 중지 중이라 건너뜀'); return; }
+    try {
+      var text = (test ? '[시험 발송 - 실제 출고 아님]\n' : '') + flowText(d), title = '[출고요청 승인] ' + (d.docNo || '');
+      if (flowHook) { flowHook(title, text); log(d.docNo, 'flow', true, '테스트 훅'); return; }
+      var hook = prop_('FLOW_SHIP_HOOK'), token = prop_('FLOW_SHIP_TOKEN');
+      if (!hook || !token) { log(d.docNo, 'flow', false, '플로우 웹훅 미연결 (FLOW_SHIP_HOOK / FLOW_SHIP_TOKEN)'); return; }
+      var res = UrlFetchApp.fetch(hook, { method: 'post', contentType: 'application/json; charset=UTF-8', headers: { 'x-flow-webhook-token': token }, payload: JSON.stringify({ title: title, text: text }), muteHttpExceptions: true });
+      var code = res.getResponseCode();
+      log(d.docNo, 'flow', code >= 200 && code < 300, 'HTTP ' + code + (code >= 300 ? ' ' + String(res.getContentText()).slice(0, 120) : ''));
+      return { code: code, body: String(res.getContentText()).slice(0, 300) };
+    } catch (e) { log(d.docNo, 'flow', false, e && e.message); }
+  }
+
   /** 받는 사람 목록(recipients)과 품목 줄(items)을 서로 맞춘다. recipients가 있으면 items를 만들고, items만 있는 예전 문서는 recipients를 만든다 */
   function normalize(data) {
     function s(v) { return String(v == null ? '' : v).trim(); }
@@ -917,7 +1094,7 @@ var Ship = (function () {
     return ('[출고] ' + (data.category || '출고') + (why ? ' - ' + why : '') + (first ? ' · ' + first + (n > 1 ? ' 외 ' + (n - 1) + '명' : '') : '') + ' · 제품 ' + Object.keys(kinds).length + '종').slice(0, 200);
   }
 
-  return { normalize: normalize, title: title, onEvent: onEvent, check: check, resync: resync, linesOf: linesOf, _hook: function (f) { sheetHook = f; } };
+  return { normalize: normalize, title: title, flowText: flowText, flowDone: flowDone, flowTest: flowTest, setFlowHook: function (f) { flowHook = f; }, onEvent: onEvent, check: check, resync: resync, linesOf: linesOf, _hook: function (f) { sheetHook = f; } };
 })();
 
 // ===== Drives.gs =====
@@ -1239,6 +1416,7 @@ var Engine = (function () {
     var myTurn = d.status === 'progress' && st.some(function (r) { return r.seq === cur && r.approver === c.email && r.status === 'pending'; });
     var started = st.some(function (r) { return (r.status === 'approved' && r.approver !== d.author) || r.status === 'rejected'; });
     var isAuthor = d.author === c.email;
+    var myDone = d.status === 'progress' && st.some(function (r) { return r.approver === c.email && r.status === 'approved' && !autoStep(r); });
     return {
       doc: Db.strip(d),
       form: { formId: f.formId, name: f.name, kind: f.kind, fields: f.fields || [], attach: f.attach, financeCoop: truthy_(f.financeCoop) },
@@ -1246,8 +1424,8 @@ var Engine = (function () {
       history: Db.find('History', 'docId', id).map(Db.strip),
       comments: Db.find('Comments', 'docId', id).map(Db.strip),
       can: {
-        approve: myTurn, reject: myTurn, decide: myTurn && (has(c.user, 'decide') || d.formId === 'SHP'),
-        withdraw: isAuthor && d.status === 'progress' && !started,
+        approve: myTurn, reject: myTurn || myDone, undo: myDone, decide: myTurn && (has(c.user, 'decide') || d.formId === 'SHP'),
+        withdraw: isAuthor && d.status === 'progress', // 최종 승인 전이면 결재가 시작됐어도 회수 가능
         edit: isAuthor && d.status === 'draft', remove: isAuthor && d.status === 'draft',
         addApprover: d.status === 'progress' && (isAuthor || has(c.user, 'admin')),
         comment: d.status !== 'draft', copy: isAuthor || d.source === 'sample' || d.source === 'legacy',
@@ -1410,6 +1588,8 @@ var Engine = (function () {
   }
 
   // ---------- 진행 ----------
+  /** 사람이 직접 누른 승인이 아닌 것 (기안자 본인 자동, 자동 승인, 전결) */
+  function autoStep(r) { var m = String(r.comment || ''); return m === '기안자 본인(자동)' || /^자동 승인/.test(m) || /^\[전결\]/.test(m); }
   function stepDone(rows) {
     var ok = function (r) { return r.status === 'approved' || r.status === 'skipped'; };
     if (rows[0].mode === 'OR') return rows.some(function (r) { return r.status === 'approved'; }) || rows.every(ok);
@@ -1454,8 +1634,25 @@ var Engine = (function () {
     if (x.status !== 'progress') throw err_('closed', '이미 처리된 문서입니다');
     var st = steps(x.docId), cur = Number(x.curSeq);
     var mine = st.filter(function (r) { return r.seq === cur && r.approver === c.email && r.status === 'pending'; });
-    if (!mine.length) throw err_('not_your_turn', '지금 결재할 차례가 아닙니다');
+    var myDone = st.filter(function (r) { return r.approver === c.email && r.status === 'approved' && !autoStep(r); });
     var t = nowIso_(), cm = String(d.comment || '').trim().slice(0, 1000);
+    // 최종 승인 전이면 내가 한 승인을 되돌릴 수 있다 (내 단계는 다시 '결재 안 함', 뒤 단계로 넘어간 차례도 나에게로 돌아옴)
+    if (d.op === 'undo') {
+      if (!myDone.length) throw err_('forbidden', '되돌릴 내 승인이 없습니다 (자동·전결 승인은 되돌릴 수 없습니다)');
+      var r0 = myDone[0], back = Number(r0.seq) < cur;
+      myDone.forEach(function (r) { Db.update('Steps', r, { status: 'pending', actedAt: '', comment: '', pendingAt: t }); });
+      st.forEach(function (r) {
+        if (r.approver === c.email) return;
+        if (r.seq === r0.seq && r.status === 'skipped' && !truthy_(r.locked)) Db.update('Steps', r, { status: 'pending', pendingAt: t }); // OR 단계에서 함께 닫혔던 사람
+        else if (back && r.seq > r0.seq && r.status === 'pending') Db.update('Steps', r, { status: 'wait', pendingAt: '' });
+      });
+      Db.update('Docs', x, { curSeq: back ? r0.seq : cur, updatedAt: t });
+      log(x.docId, c.email, '승인 취소', cm);
+      if (x.author !== c.email) Out.notify(x.author, x, '승인 취소');
+      return getDoc(x.docId, c);
+    }
+    if (d.op === 'reject' && !mine.length && myDone.length) mine = myDone; // 이미 승인했어도 최종 승인 전이면 반려 가능
+    if (!mine.length) throw err_('not_your_turn', '지금 결재할 차례가 아닙니다');
     if (d.op === 'reject') {
       if (!cm) throw err_('invalid', '반려 사유를 입력해 주세요');
       mine.forEach(function (r) { Db.update('Steps', r, { status: 'rejected', actedAt: t, comment: cm }); });
@@ -1595,12 +1792,12 @@ var Engine = (function () {
     if (x.author !== c.email) throw err_('forbidden', '기안자만 회수할 수 있습니다');
     if (x.status !== 'progress') throw err_('closed', '진행중 문서만 회수할 수 있습니다');
     var st = steps(x.docId);
-    if (st.some(function (r) { return (r.status === 'approved' && r.approver !== x.author) || r.status === 'rejected'; }))
-      throw err_('forbidden', '이미 결재가 시작되어 회수할 수 없습니다');
+    var acted = st.filter(function (r) { return r.status === 'approved' && r.approver !== x.author && r.approver !== 'sample'; });
     st.forEach(function (r) { if (OPEN[r.status]) Db.update('Steps', r, { status: 'canceled' }); });
     Db.update('Docs', x, { status: 'withdrawn', updatedAt: nowIso_(), curSeq: '' });
-    log(x.docId, c.email, '회수', '');
+    log(x.docId, c.email, '회수', acted.length ? '승인한 ' + acted.map(function (r) { return r.approverName; }).join(', ') + ' 이후 회수' : '');
     Ship.onEvent(x, 'withdraw');
+    acted.forEach(function (r) { Out.notify(r.approver, x, '기안자 회수'); });
     return getDoc(x.docId, c);
   }
 
@@ -1800,10 +1997,12 @@ var Engine = (function () {
     if (to !== '반영완료') patch.resolvedAt = '';
     if (to !== r.status) { patch.status = to; reqLog(r.reqId, c, '상태 변경', r.status, to, note + (patch.release ? ' (' + patch.release + ')' : '')); }
     else reqLog(r.reqId, c, '메모', '', '', note || '담당자 변경');
+    var prevStatus = r.status;
     Db.update('Requests', r, patch);
-    if (to !== r.status || patch.assignee) {
+    if (to !== prevStatus || patch.assignee) {
       var rq = Db.one('Users', 'email', r.requester);
-      if (rq && rq.email !== c.email && to !== r.status) Out.mail(rq.email, '개선 요청 ' + r.no + ' → ' + to, '<p>' + esc_(r.title) + '</p><p>상태: <b>' + esc_(to) + '</b>' + (patch.release ? ' (' + esc_(patch.release) + ')' : '') + '</p>' + (note ? '<p>' + esc_(note) + '</p>' : '') + '<p><a href="' + (prop_('APP_URL') || '') + '#/req/' + r.reqId + '">열기</a></p>');
+      if (to !== prevStatus) { try { Notify.reqResult(r, to, note, patch.release, c); } catch (e) { console.error('reqResult', e); } } // 결과(반영완료·반려·보류)는 플로우로 요청자에게
+      if (rq && rq.email !== c.email && to !== prevStatus) Out.mail(rq.email, '개선 요청 ' + r.no + ' → ' + to, '<p>' + esc_(r.title) + '</p><p>상태: <b>' + esc_(to) + '</b>' + (patch.release ? ' (' + esc_(patch.release) + ')' : '') + '</p>' + (note ? '<p>' + esc_(note) + '</p>' : '') + '<p><a href="' + (prop_('APP_URL') || '') + '#/req/' + r.reqId + '">열기</a></p>');
     }
     return reqGet({ reqId: r.reqId }, c);
   }
@@ -1814,6 +2013,7 @@ var Engine = (function () {
     var t = nowIso_(), rel = Db.cfg('appVersion', '0.5.0');
     reqLog(r.reqId, c, '상태 변경', r.status, '반영완료', '규칙·매뉴얼 수정으로 반영: ' + note + ' (' + rel + ')');
     Db.update('Requests', r, { status: '반영완료', release: rel, response: note, guideId: guideId, resolvedAt: t, updatedAt: t });
+    try { Notify.reqResult(r, '반영완료', note, rel, c); } catch (e) { console.error('reqResult', e); }
   }
 
   // ---------- 매일 트리거: 리마인드, 자동 승인 ----------
@@ -2230,6 +2430,9 @@ function setup() {
   // 5) 매일 09:00 트리거 (리마인드, 자동 승인)
   ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'dailyJob') ScriptApp.deleteTrigger(t); });
   ScriptApp.newTrigger('dailyJob').timeBased().everyDays(1).atHour(9).inTimezone('Asia/Seoul').create();
+  // 6) 10분마다: 모아 보내기(예: 최정우 대표 12시·16시 플로우 알림)
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'digestJob') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('digestJob').timeBased().everyMinutes(10).create();
 
   Logger.log('DB 시트: ' + ss.getUrl());
   Logger.log('폴더: ' + root.getUrl());
@@ -2336,6 +2539,13 @@ function upgrade_() {
     }));
     Db.insertMany('GuideLog', SEED_GUIDES.map(function (g) { return { guideId: g.guideId, version: 1, at: nowIso_(), by: 'system', byName: '시스템', note: '초안 등록', prev: {} }; }));
   }
+}
+
+/** 10분마다: 정해진 시각 모아 보내기 (setup이 트리거를 만든다) */
+function digestJob() {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) return;
+  try { Notify.digestRun(); } finally { lock.releaseLock(); }
 }
 
 function dailyJob() {

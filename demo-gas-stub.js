@@ -127,8 +127,9 @@
     return { getProperty: function (k) { return props[k] || null; }, setProperty: function (k, v) { props[k] = String(v); } };
   } };
   var cache = {};
-  G.CacheService = { getScriptCache: function () { return { get: function (k) { return cache[k] || null; }, put: function (k, v) { cache[k] = v; } }; } };
-  G.LockService = { getScriptLock: function () { return { waitLock: function () {}, releaseLock: function () {} }; } };
+  G.CacheService = { getScriptCache: function () { return { get: function (k) { return cache[k] || null; }, put: function (k, v) { cache[k] = v; }, getAll: function (ks) { var o = {}; ks.forEach(function (k) { if (cache[k] != null) o[k] = cache[k]; }); return o; }, putAll: function (o) { Object.keys(o).forEach(function (k) { cache[k] = o[k]; }); }, remove: function (k) { delete cache[k]; } }; } };
+  G.STUB_CACHE = cache;
+  G.LockService = { getScriptLock: function () { return { waitLock: function () {}, tryLock: function () { return true; }, releaseLock: function () {} }; } };
   G.MAIL_OUTBOX = [];
   G.MailApp = { sendEmail: function (o) { G.MAIL_OUTBOX.push({ to: o.to, subject: o.subject }); } };
   G.Session = { getEffectiveUser: function () { return { getEmail: function () { return G.STUB_OWNER || 'admin@liveorals.com'; } }; } };

@@ -120,8 +120,8 @@
         const t = await silentLogin();
         if (t) { setToken(t); return apiRun(action, data, true); }
       }
-      if (/^auth_/.test(j.error)) { setToken(''); renderLogin(j.message); }
-      throw new Error(j.message || j.error);
+      if (/^auth_/.test(j.error)) { setToken(''); clearSnap(); renderLogin(j.message); }
+      const er = new Error(j.message || j.error); er.code = j.error; throw er;
     }
     return j.data;
   }
@@ -214,18 +214,30 @@
       <p><button class="link" data-a="logout">다른 계정으로 로그인</button></p></div></div>`;
   }
 
+  // ---------- 빠른 시작: 지난번 화면을 먼저 보여 주고, 서버 응답(boot+대시보드 한 번)으로 바로 바꾼다 ----------
+  const SNAP = 'la_snap1';
+  function tokenEmail() { try { return JSON.parse(atob(String(S.token).split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).email || ''; } catch (e) { return DEMO ? 'demo' : ''; } }
+  function loadSnap() { if (DEMO) return null; try { const o = JSON.parse(localStorage.getItem(SNAP) || 'null'); return o && o.email === tokenEmail() && o.boot ? o : null; } catch (e) { return null; } }
+  function saveSnap() { if (DEMO || !S.boot) return; try { localStorage.setItem(SNAP, JSON.stringify({ email: tokenEmail(), at: Date.now(), boot: S.boot, dash: S.dash || null })); } catch (e) { /* 용량 초과 등은 무시 */ } }
+  function clearSnap() { try { localStorage.removeItem(SNAP); } catch (e) { /* 무시 */ } }
+  function firstHash() { if (!/^#\/(doc|req|rules|report|org)\b/.test(location.hash) && location.hash !== '#/dashboard') history.replaceState(null, '', '#/dashboard'); }
   async function start() {
-    busy('로그인 중…');
-    const me = await run(() => api('me'));
-    if (!me) return;
-    if (!me.user) return renderRegister(me);
-    if (me.user.status !== 'active') return renderPending(me.user);
-    S.boot = await run(() => api('boot'));
-    if (!S.boot) return;
-    renderShell();
-    // 첫 화면은 항상 대시보드 (문서·요청·규칙 링크로 들어온 경우만 그 화면으로)
-    if (!/^#\/(doc|req|rules)\//.test(location.hash) && location.hash !== '#/dashboard') history.replaceState(null, '', '#/dashboard');
-    route();
+    const snap = loadSnap();
+    if (snap) { S.boot = snap.boot; S.dash = snap.dash; S.fromSnap = true; renderShell(); firstHash(); route(); }
+    else busy('로그인 중…');
+    let b = null;
+    try { b = await (snap ? apiRun : api)('boot', { withDash: true }); }
+    catch (e) {
+      if (e.code === 'not_active') { clearSnap(); const me = await run(() => api('me')); if (!me) return; if (!me.user) return renderRegister(me); return renderPending(me.user); }
+      if (!snap) toast(e.message, true);
+      return;
+    }
+    S.boot = b; S.fromSnap = false;
+    if (b.dash) { S.dash = b.dash; S.dashPre = b.dash; delete b.dash; }
+    saveSnap();
+    const view = S.view;
+    renderShell(); if (!snap) firstHash();
+    if (!snap || view === 'dashboard' || !view) route(); else { renderBoxes(); markNav(); }
   }
 
   // ---------- 틀 ----------
@@ -919,11 +931,14 @@
   // ---------- 대시보드: 내 할 일만 (회사 통계는 결재 현황 리포트) ----------
   async function renderDashboard() {
     S.view = 'dashboard'; markNav(); closePanel();
-    $('#main').innerHTML = '<div class="empty"><div class="spin" style="margin:auto"></div></div>';
-    const d = await run(() => api('dashboard'));
-    if (!d) return;
-    S.dash = d; S.dsel = new Set();
-    drawDash();
+    if (S.dashPre) { S.dash = S.dashPre; S.dashPre = null; S.dsel = new Set(); drawDash(); return; } // 방금 boot 와 같이 받은 것
+    if (S.dash) { S.dsel = new Set(); drawDash(); } // 지난번 화면을 먼저 보여 주고
+    else $('#main').innerHTML = '<div class="empty"><div class="spin" style="margin:auto"></div></div>';
+    if (S.fromSnap) return; // 시작할 때는 boot 응답이 곧 새 값을 준다
+    let d = null;
+    try { d = S.dash ? await apiRun('dashboard') : await api('dashboard'); } catch (e) { if (!S.dash) toast(e.message, true); return; }
+    if (!d || S.view !== 'dashboard') return;
+    S.dash = d; S.dsel = new Set(); drawDash(); saveSnap();
   }
   const isShp = x => x.formId === 'SHP';
   function drawDash() {
@@ -985,7 +1000,7 @@
         ${body}
       </section>`;
   }
-  async function dashAfter(msg) { toast(msg); const d = await run(() => api('dashboard')); if (d) { S.dash = d; S.dsel = new Set(); drawDash(); const c = await api('list', { box: 'todo', limit: 1 }).catch(() => null); if (c && c.counts) { S.boot.counts = c.counts; renderBoxes(); } } }
+  async function dashAfter(msg) { toast(msg); const d = await run(() => api('dashboard')); if (d) { S.dash = d; S.dsel = new Set(); drawDash(); saveSnap(); const c = await api('list', { box: 'todo', limit: 1 }).catch(() => null); if (c && c.counts) { S.boot.counts = c.counts; renderBoxes(); } } }
 
   // ---------- 결재 현황 리포트 (대표·재무·최고관리자) ----------
   async function renderReport() {
@@ -1168,7 +1183,7 @@
     'demo-as': b => { setToken(b.dataset.e); start(); },
     'demo-reset': () => { window.DemoReset(); location.reload(); },
     reload: () => start(),
-    logout: () => { if (!DEMO && window.google && google.accounts) google.accounts.id.disableAutoSelect(); setToken(''); S.boot = null; location.hash = ''; renderLogin(); },
+    logout: () => { if (!DEMO && window.google && google.accounts) google.accounts.id.disableAutoSelect(); setToken(''); clearSnap(); S.boot = null; S.dash = null; location.hash = ''; renderLogin(); },
     menu: () => document.body.classList.toggle('drawer'),
     scrim: () => { if (document.body.classList.contains('drawer')) closeDrawer(); },
     'focus-q': () => { const q = $('#q'); if (q) q.focus(); },

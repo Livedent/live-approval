@@ -23,14 +23,15 @@ var PUBLIC_ACTIONS = { me: 1, teams: 1, register: 1 };
 // 데이터를 바꾸는 동작은 잠금(LockService) 안에서 실행
 var WRITE_ACTIONS = {
   register: 1, save: 1, submit: 1, act: 1, bulkApprove: 1, withdraw: 1, addApprover: 1,
-  comment: 1, remove: 1, lineSave: 1, lineDelete: 1, adminUpdateUser: 1, adminBulk: 1, teamSave: 1, orgSave: 1, attachFolderSave: 1, docEdit: 1, adminUpdateUsers: 1, sampleLoad: 1, sampleClear: 1, notifyMute: 1, shipFlowSet: 1, flowDocSet: 1, mailSet: 1, shipFinanceClean: 1, shipLineSet: 1, notifyUserSet: 1, flowMatch: 1, shipFlowTest: 1, reqFlowTest: 1, legacyCheck: 1, legacyImport: 1, legacyClear: 1, drivesSync: 1, drivesFind: 1, drivesMigrate: 1, drivesDeleteOld: 1, shipCheck: 1, shipResync: 1, shipCleanClosed: 1, shareSet: 1, prefsSave: 1, guideSave: 1, reqSave: 1, reqAct: 1
+  comment: 1, remove: 1, lineSave: 1, lineDelete: 1, adminUpdateUser: 1, adminBulk: 1, teamSave: 1, orgSave: 1, attachFolderSave: 1, docEdit: 1, adminUpdateUsers: 1, sampleLoad: 1, sampleClear: 1, notifyMute: 1, shipFlowSet: 1, flowDocSet: 1, mailSet: 1, dbFlush: 1, shipFinanceClean: 1, shipLineSet: 1, notifyUserSet: 1, flowMatch: 1, shipFlowTest: 1, reqFlowTest: 1, legacyCheck: 1, legacyImport: 1, legacyClear: 1, drivesSync: 1, drivesFind: 1, drivesMigrate: 1, drivesDeleteOld: 1, shipCheck: 1, shipResync: 1, shipCleanClosed: 1, shareSet: 1, prefsSave: 1, guideSave: 1, reqSave: 1, reqAct: 1
 };
 
 var ROUTES = {
   me: function (d, c) { return { email: c.email, name: c.name, user: c.user ? Engine.publicUser(c.user) : null }; },
   teams: function () { return Org.publicTeams(); },
   register: function (d, c) { return Org.register(d, c); },
-  boot: function (d, c) { return Engine.boot(c); },
+  boot: function (d, c) { var b = Engine.boot(c); if (d.withDash && !b.guest) b.dash = Dash.mine(d, c); return b; },
+  dbFlush: function (d, c) { if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다'); Db.flush(); return { ok: true }; },
   list: function (d, c) { return Engine.list(d, c); },
   get: function (d, c) { return Engine.getDoc(d.docId, c); },
   save: function (d, c) { return Engine.save(d, c); },
@@ -97,12 +98,14 @@ function doGet() {
   return json_({ ok: true, app: 'live-approval', version: VERSION });
 }
 
+var PROF_ = [];
 function doPost(e) {
+  var T0 = Date.now(); PROF_ = [];
   var req;
   try { req = JSON.parse(e.postData.contents); } catch (x) { return json_({ ok: false, error: 'bad_request' }); }
   var lock = null;
   try {
-    var auth = verifyToken_(req.token);
+    var auth = verifyToken_(req.token); PROF_.push('auth ' + (Date.now() - T0) + 'ms');
     var fn = ROUTES[req.action];
     if (!fn) throw err_('unknown_action', '알 수 없는 요청입니다');
     if (WRITE_ACTIONS[req.action]) { lock = LockService.getScriptLock(); lock.waitLock(20000); }
@@ -114,7 +117,8 @@ function doPost(e) {
     }
     if (!PUBLIC_ACTIONS[req.action] && (!user || user.status !== 'active')) throw err_('not_active', '관리자 승인 후 사용할 수 있습니다');
     var ctx = { email: auth.email, name: auth.name, user: user };
-    return json_({ ok: true, data: fn(req.data || {}, ctx) });
+    var T1 = Date.now(); var out = fn(req.data || {}, ctx); PROF_.push('fn ' + (Date.now() - T1) + 'ms', 'total ' + (Date.now() - T0) + 'ms');
+    return json_(req.prof ? { ok: true, data: out, _prof: PROF_ } : { ok: true, data: out });
   } catch (x) {
     if (!x.code) console.error(x && x.stack ? x.stack : x);
     return json_({ ok: false, error: x.code || 'server_error', message: x.code ? x.message : '서버 오류: ' + (x.message || x) });
@@ -225,15 +229,84 @@ var Db = (function () {
     if (typeof v === 'string' && /^[=+\-@]/.test(v)) return "'" + v;
     return v;
   }
+  // ---------- 빠르게 읽기: 시트 내용을 CacheService 에 10분 보관 (쓰면 그 탭의 버전을 바꿔 바로 무효화) ----------
+  var CP = 'db4:', TTL = 600, CHUNK = 24000, vers = null, metas = {}, pre = null;
+  function cc() { try { return typeof CacheService !== 'undefined' ? CacheService.getScriptCache() : null; } catch (e) { return null; } }
+  function cacheOff() { return String(prop_('DB_CACHE') || '') === 'off'; }
+  /** 요청마다 한 번: 모든 탭의 버전과 캐시 목록을 한 번에 읽는다 */
+  function versions() {
+    if (vers) return vers;
+    vers = {}; metas = {};
+    var c = cc(); if (!c || cacheOff()) return vers;
+    var names = Object.keys(SCHEMA), keys = [];
+    names.forEach(function (n) { keys.push(CP + 'v:' + n, CP + 'm:' + n); });
+    var got = {}; try { got = c.getAll(keys) || {}; } catch (e) { got = {}; }
+    var fresh = {};
+    names.forEach(function (n) {
+      var v = got[CP + 'v:' + n]; if (!v) { v = String(Date.now()) + n.length; fresh[CP + 'v:' + n] = v; } vers[n] = v;
+      try { var m = JSON.parse(got[CP + 'm:' + n] || 'null'); if (m && m.v === v) metas[n] = m.n; } catch (e) { /* 무시 */ }
+    });
+    try { if (Object.keys(fresh).length) c.putAll(fresh, 21600); } catch (e) { /* 무시 */ }
+    return vers;
+  }
+  /** 캐시에 있는 탭 내용을 한 번에 받아 둔다 (탭마다 따로 부르지 않음) */
+  function prefetch() {
+    if (pre) return pre;
+    pre = {};
+    var c = cc(); if (!c || cacheOff()) return pre;
+    versions();
+    var keys = [];
+    Object.keys(metas).forEach(function (n) { for (var i = 0; i < metas[n]; i++) keys.push(CP + 'd:' + n + ':' + vers[n] + ':' + i); });
+    if (!keys.length) return pre;
+    var got = {}; try { got = c.getAll(keys) || {}; } catch (e) { got = {}; }
+    Object.keys(metas).forEach(function (n) {
+      var parts = [];
+      for (var i = 0; i < metas[n]; i++) { var p = got[CP + 'd:' + n + ':' + vers[n] + ':' + i]; if (p == null) return; parts.push(p); }
+      try { pre[n] = JSON.parse(parts.join('')); } catch (e) { /* 무시 */ }
+    });
+    return pre;
+  }
+  function bump(name) {
+    var c = cc(); if (!c) return;
+    var v = String(Date.now()) + String(Math.floor(Math.random() * 1e6));
+    try { c.put(CP + 'v:' + name, v, 21600); } catch (e) { /* 무시 */ }
+    if (vers) vers[name] = v;
+    delete metas[name]; if (pre) delete pre[name];
+  }
+  function cacheRead(name) {
+    if (!cc() || cacheOff()) return null;
+    var p = prefetch(); return p[name] || null;
+  }
+  function cacheWrite(name, vals) {
+    var c = cc(); if (!c || cacheOff()) return;
+    var v = versions()[name];
+    try {
+      var s = JSON.stringify(vals), o = {}, n = 0;
+      for (var i = 0; i < s.length; i += CHUNK) { o[CP + 'd:' + name + ':' + v + ':' + n] = s.slice(i, i + CHUNK); n++; }
+      if (n > 80) return; // 너무 크면 캐시하지 않음
+      o[CP + 'm:' + name] = JSON.stringify({ v: v, n: n });
+      c.putAll(o, TTL);
+    } catch (e) { /* 캐시 실패는 무시 (시트에서 읽음) */ }
+  }
+  /** 시트를 직접 고쳤을 때 등: 모든 탭 캐시 무효화 */
+  function flush() { Object.keys(SCHEMA).forEach(bump); cache = {}; }
+
   function rows(name) {
     if (cache[name]) return cache[name];
-    var s = sheet(name), cols = SCHEMA[name], n = s.getLastRow() - 1;
-    var vals = n > 0 ? s.getRange(2, 1, n, cols.length).getValues() : [];
+    var t0 = Date.now(), cols = SCHEMA[name], src = 'cache';
+    var vals = cacheRead(name);
+    if (!vals) {
+      src = 'sheet';
+      var s = sheet(name), n = s.getLastRow() - 1;
+      vals = n > 0 ? s.getRange(2, 1, n, cols.length).getValues() : [];
+      cacheWrite(name, vals);
+    }
     cache[name] = vals.map(function (v, i) {
       var o = { _row: i + 2 };
       cols.forEach(function (c, j) { o[c] = decode(c, v[j]); });
       return o;
     });
+    if (typeof PROF_ !== 'undefined') PROF_.push(name + ' ' + (Date.now() - t0) + 'ms ' + src + ' (' + cache[name].length + ')');
     return cache[name];
   }
   function insert(name, obj) { insertMany(name, [obj]); return obj; }
@@ -242,19 +315,20 @@ var Db = (function () {
     var cols = SCHEMA[name], s = sheet(name);
     s.getRange(s.getLastRow() + 1, 1, list.length, cols.length)
       .setValues(list.map(function (o) { return cols.map(function (c) { return encode(c, o[c]); }); }));
-    delete cache[name];
+    delete cache[name]; bump(name);
   }
   function update(name, row, patch) {
     var cols = SCHEMA[name];
     Object.keys(patch).forEach(function (k) { row[k] = patch[k]; });
     sheet(name).getRange(row._row, 1, 1, cols.length).setValues([cols.map(function (c) { return encode(c, row[c]); })]);
+    bump(name);
     return row;
   }
   /** 행 지우기 (아래 행 번호가 바뀌므로 큰 번호부터 지우고 캐시를 비운다) */
   function remove(name, list) {
     var s = sheet(name);
     (list || []).map(function (r) { return r._row; }).sort(function (a, b) { return b - a; }).forEach(function (n) { s.deleteRow(n); });
-    delete cache[name];
+    delete cache[name]; bump(name);
   }
   function find(name, key, val) { return rows(name).filter(function (r) { return String(r[key]) === String(val); }); }
   function one(name, key, val) { return find(name, key, val)[0] || null; }
@@ -264,9 +338,9 @@ var Db = (function () {
     if (r) update('Config', r, { value: val }); else insert('Config', { key: key, value: val, note: note || '' });
   }
   function strip(o) { var r = {}; Object.keys(o).forEach(function (k) { if (k !== '_row') r[k] = o[k]; }); return r; }
-  function reset() { cache = {}; ss_ = null; }
+  function reset() { cache = {}; ss_ = null; vers = null; metas = {}; pre = null; }
 
-  return { ss: ss, rows: rows, remove: remove, insert: insert, insertMany: insertMany, update: update, find: find, one: one, cfg: cfg, setCfg: setCfg, strip: strip, reset: reset };
+  return { ss: ss, flush: flush, rows: rows, remove: remove, insert: insert, insertMany: insertMany, update: update, find: find, one: one, cfg: cfg, setCfg: setCfg, strip: strip, reset: reset };
 })();
 
 // ===== Org.gs =====
@@ -2642,6 +2716,7 @@ function setup() {
   ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'digestJob') ScriptApp.deleteTrigger(t); });
   ScriptApp.newTrigger('digestJob').timeBased().everyMinutes(10).create();
 
+  Db.flush(); // 설치·업그레이드로 시트를 직접 고쳤으니 캐시 비움
   Logger.log('DB 시트: ' + ss.getUrl());
   Logger.log('폴더: ' + root.getUrl());
   Logger.log('남은 일: 스크립트 속성에 CLIENT_ID, APP_URL 입력 → 웹 앱 배포');

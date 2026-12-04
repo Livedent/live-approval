@@ -540,7 +540,7 @@
     if (!f) return toast('서식을 찾을 수 없습니다', true);
     const saved = S.boot.lines.find(l => l.formId === formId);
     const defs = {}; (f.fields || []).forEach(fd => { if (fd.def != null) defs[fd.key] = fd.def; if (fd.template) defs[fd.key] = fd.template; });
-    S.cmp = from || { docId: '', formId, title: '', data: defs, files: [], cc: [], visibility: '', shareWith: [], line: clone(saved ? saved.steps : (f.defaultLine || [])) };
+    S.cmp = from || { docId: '', formId, title: '', data: defs, files: [], cc: [], visibility: '', shareWith: [], line: clone(((S.boot.defaultLines || {})[formId] || []).length ? S.boot.defaultLines[formId] : saved ? saved.steps : (f.defaultLine || [])) };
     S.cmp.other = {};
     if (formId === 'SHP' && S.cmp.data) { const rr = shpRecips(S.cmp.data); if (rr.length) S.cmp.data.recipients = clone(rr); }
     if (!from && saved) S.cmp.cc = clone(saved.cc || []);
@@ -559,8 +559,8 @@
           <button type="button" class="btn sm" data-a="link-add">${icon('clip')} 드라이브 링크 추가</button>${myTeamDrive() ? `<a class="btn sm" href="${esc(myTeamDrive())}" target="_blank" rel="noopener">우리 부서 폴더 열기</a>` : ''}</div>
           <p class="sub" style="margin:6px 0 0;font-size:12px">큰 파일은 부서 폴더에 올린 뒤 링크를 붙여 넣으세요. 링크는 드라이브 공유 설정대로 열려요(결재자에게 공유되어 있어야 함).</p></section>
         <section class="blk ed-hide shp-only"><h4>결재선 (자동 · 순서 없음)</h4><div class="autoline">${(S.boot.shipSteps || []).map(st => `<span class="al"><small>${esc(st.label)}</small><b>${st.approvers.map(e => esc(person(e).name)).join(', ')}</b></span>`).join('')}</div><p class="sub" style="margin:6px 0 0;font-size:12px">자동으로 지정돼요. 순서 없이 누구든 먼저 결재할 수 있고, 누구나 전결도 할 수 있어요. (전결이 없으면 협조 포함 전원 승인)</p></section>
-        <section class="blk ed-hide shp-hide"><h4>결재선</h4>
-          <div class="lr"><select id="c-lines"><option value="">내 결재선 불러오기</option>${S.boot.lines.map(l => `<option value="${esc(l.lineId)}">${esc(l.name)}${l.shared ? ' · 공용' + (l.mine ? '' : ' (' + esc(l.ownerName) + ')') : ''}</option>`).join('')}${(f.defaultLine || []).length ? '<option value="_default">서식 기본 결재선</option>' : ''}</select>
+        <section class="blk ed-hide shp-hide"><h4>결재선${c.formId === 'EXP' ? ' <small class="sub">기본: 재무 협조 → 부서장 → 최정우 대표 · 누구나 바꿀 수 있어요</small>' : ''}</h4>
+          <div class="lr"><select id="c-lines"><option value="">내 결재선 불러오기</option>${S.boot.lines.map(l => `<option value="${esc(l.lineId)}">${esc(l.name)}${l.shared ? ' · 공용' + (l.mine ? '' : ' (' + esc(l.ownerName) + ')') : ''}</option>`).join('')}${((S.boot.defaultLines || {})[c.formId] || []).length || (f.defaultLine || []).length ? '<option value="_default">↺ 기본 결재선으로 되돌리기</option>' : ''}</select>
             <button class="btn sm" data-a="line-save">이 결재선 저장</button></div>
           <div id="c-line"></div></section>
         <section class="blk ed-hide"><h4>참조자</h4><div class="chips" id="c-cc"></div></section>
@@ -573,7 +573,7 @@
     $('#sheet').classList.toggle('wideform', c.formId !== 'SHP');
     $('#c-lines').onchange = e => {
       const v = e.target.value; if (!v) return;
-      const l = v === '_default' ? { steps: f.defaultLine, cc: [] } : S.boot.lines.find(x => x.lineId === v);
+      const l = v === '_default' ? { steps: ((S.boot.defaultLines || {})[c.formId] || []).length ? S.boot.defaultLines[c.formId] : f.defaultLine, cc: [] } : S.boot.lines.find(x => x.lineId === v);
       c.line = clone(l.steps || []); if (l.cc && l.cc.length) c.cc = clone(l.cc);
       drawLine(); drawCc(); e.target.value = '';
     };
@@ -711,7 +711,7 @@
         ${s.approvers.length > 1 ? `<div class="seg"><button type="button" class="${s.mode !== 'OR' ? 'on' : ''}" data-a="mode" data-i="${i}" data-m="AND">전원</button><button type="button" class="${s.mode === 'OR' ? 'on' : ''}" data-a="mode" data-i="${i}" data-m="OR">1명</button></div>` : ''}
         <span class="grow"></span>
         <button type="button" class="ic" data-a="st-up" data-i="${i}" aria-label="위로">${icon('up')}</button><button type="button" class="ic" data-a="st-down" data-i="${i}" aria-label="아래로">${icon('dn')}</button><button type="button" class="ic" data-a="st-del" data-i="${i}" aria-label="단계 삭제">${icon('x')}</button></div>
-        <div class="chips">${s.approvers.map(e => `<span class="pchip">${esc(person(e).name)}<button type="button" data-a="ap-del" data-i="${i}" data-e="${esc(e)}" aria-label="빼기">${icon('x')}</button></span>`).join('')}
+        <div class="chips">${s.approvers.map(e => `<span class="pchip">${esc(person(e).name)}${(S.boot.lineRoles || {})[e] ? ` <em class="role">${esc(S.boot.lineRoles[e])}</em>` : ''}<button type="button" data-a="ap-del" data-i="${i}" data-e="${esc(e)}" aria-label="빼기">${icon('x')}</button></span>`).join('')}
         <button type="button" class="pchip add" data-a="ap-add" data-i="${i}">+ 사람</button></div></div>`);
     if (fin) { const at = pos === 'first' ? 0 : (pos === 'last' || !cards.length) ? cards.length : cards.length - 1; cards.splice(at, 0, fin); }
     $('#c-line').innerHTML = cards.join('') + `<button type="button" class="btn sm" data-a="st-add">+ 결재 단계 추가</button>`;

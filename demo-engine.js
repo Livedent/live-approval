@@ -23,7 +23,7 @@ var PUBLIC_ACTIONS = { me: 1, teams: 1, register: 1 };
 // 데이터를 바꾸는 동작은 잠금(LockService) 안에서 실행
 var WRITE_ACTIONS = {
   register: 1, save: 1, submit: 1, act: 1, bulkApprove: 1, withdraw: 1, addApprover: 1,
-  comment: 1, remove: 1, lineSave: 1, lineDelete: 1, adminUpdateUser: 1, adminBulk: 1, teamSave: 1, orgSave: 1, visReset: 1, optionsImport: 1, costRun: 1, legacyImport: 1, attachFolderSave: 1, docEdit: 1, adminUpdateUsers: 1, sampleLoad: 1, sampleClear: 1, notifyMute: 1, shipFlowSet: 1, flowDocSet: 1, mailSet: 1, dbFlush: 1, shipFinanceClean: 1, shipLineSet: 1, notifyUserSet: 1, flowMatch: 1, shipFlowTest: 1, reqFlowTest: 1, legacyCheck: 1, legacyImport: 1, legacyClear: 1, drivesSync: 1, drivesFind: 1, drivesMigrate: 1, drivesDeleteOld: 1, shipCheck: 1, shipResync: 1, shipCleanClosed: 1, shareSet: 1, prefsSave: 1, guideSave: 1, reqSave: 1, reqAct: 1
+  comment: 1, remove: 1, lineSave: 1, lineDelete: 1, adminUpdateUser: 1, adminBulk: 1, teamSave: 1, orgSave: 1, visReset: 1, optionsImport: 1, costRun: 1, legacyImport: 1, cfgSet: 1, attachFolderSave: 1, docEdit: 1, adminUpdateUsers: 1, sampleLoad: 1, sampleClear: 1, notifyMute: 1, shipFlowSet: 1, flowDocSet: 1, mailSet: 1, dbFlush: 1, shipFinanceClean: 1, shipLineSet: 1, notifyUserSet: 1, flowMatch: 1, shipFlowTest: 1, reqFlowTest: 1, legacyCheck: 1, legacyImport: 1, legacyClear: 1, drivesSync: 1, drivesFind: 1, drivesMigrate: 1, drivesDeleteOld: 1, shipCheck: 1, shipResync: 1, shipCleanClosed: 1, shareSet: 1, prefsSave: 1, guideSave: 1, reqSave: 1, reqAct: 1
 };
 
 var ROUTES = {
@@ -83,6 +83,7 @@ var ROUTES = {
   visReset: function (d, c) { return Engine.visReset(d, c); },
   optionsImport: function (d, c) { return Engine.optionsImport(d, c); },
   costPreview: function (d, c) { return Cost.preview(d, c); },
+  cfgSet: function (d, c) { return Engine.cfgSet(d, c); },
   costRun: function (d, c) { return Cost.run(d, c); },
   dashboard: function (d, c) { return Dash.mine(d, c); },
   report: function (d, c) { return Dash.report(d, c); },
@@ -1572,6 +1573,23 @@ var Engine = (function () {
   function register(d, c) { return Org.register(d, c); }
 
   // ---------- 첫 화면 데이터 ----------
+  /** 지출결의서 기본 결재선: (재무 협조는 서버가 맨 앞에 자동) → 부서장 → 최종 결재자(최정우 대표). 기안자가 부서장이면 바로 최종 결재자. */
+  function expDefaultLine(c) {
+    var people = activePeople(c), t = Org.teamById(c.user.teamId), out = [];
+    var fin = String(Db.cfg('finalApprover', '') || '');
+    if (!fin) { var ceo = Db.rows('Users').filter(function (u) { return u.name === '최정우' && u.status === 'active'; })[0]; fin = ceo ? ceo.email : ''; }
+    var leader = t && t.leaderEmail;
+    if (leader && leader !== c.email && leader !== fin && people[leader]) out.push({ label: '승인', mode: 'AND', approvers: [leader] });
+    if (fin && fin !== c.email && people[fin]) out.push({ label: '승인', mode: 'AND', approvers: [fin] });
+    return out;
+  }
+  /** 결재선 카드에 붙일 역할 표시: 내 부서장 = '부서장', 최종 결재자 = '대표' */
+  function lineRoles(c) {
+    var t = Org.teamById(c.user.teamId), o = {}, fin = String(Db.cfg('finalApprover', '') || '');
+    if (t && t.leaderEmail) o[t.leaderEmail] = '부서장';
+    if (fin) o[fin] = '대표';
+    return o;
+  }
   function boot(c) {
     var guest = isGuest(c.user);
     var forms = Db.rows('Forms').filter(function (f) { return truthy_(f.active); })
@@ -1584,6 +1602,7 @@ var Engine = (function () {
     var lines = Db.rows('MyLines').filter(function (l) { return l.owner === c.email || (truthy_(l.shared) && l.owner && !!pm[l.owner]); })
       .sort(function (a, b) { return a.order - b.order; }).map(function (l) { var o = Db.strip(l); o.mine = l.owner === c.email; o.ownerName = pm[l.owner] ? pm[l.owner].name : ''; return o; });
     return {
+      defaultLines: guest ? {} : { EXP: expDefaultLine(c) }, lineRoles: guest ? {} : lineRoles(c),
       me: publicUser(c.user), canShare: !guest && !!Org.seesAll(c.user), forms: forms, people: people, lines: lines,
       finance: guest ? [] : financeUsers().map(function (u) { return u.email; }), guest: guest,
       config: { appName: Db.cfg('appName', '라이브 전자결재'), financeLabel: Db.cfg('financeLabel', '협조'), financePosition: Db.cfg('financePosition', 'beforeLast') },
@@ -2265,6 +2284,15 @@ var Engine = (function () {
     return getDoc(x.docId, c);
   }
 
+  /** 최고관리자: 몇 가지 설정값 바꾸기 (허용된 키만) */
+  var CFG_KEYS = { financePosition: /^(first|beforeLast|last)$/, finalApprover: /^[^@\s]+@[^@\s]+$/, costMode: /^(off|preview|on)$/, costFrom: /^\d{4}-\d{2}-\d{2}$/, appVersion: /^[\w.]{1,20}$/ };
+  function cfgSet(d, c) {
+    if (!has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다');
+    var k = String(d.key || ''), v = String(d.value == null ? '' : d.value).trim();
+    if (!CFG_KEYS[k] || !CFG_KEYS[k].test(v)) throw err_('invalid', '바꿀 수 없는 설정이거나 값이 맞지 않습니다');
+    Db.setCfg(k, v);
+    return { key: k, value: Db.cfg(k, '') };
+  }
   /** 최고관리자: 드롭다운 목록 일괄 넣기 {lists:{ 'payee@T1': [[값, 횟수], ...], acct: [...] }, replace: true면 그 목록의 기존 학습값 횟수를 덮음} */
   function optionsImport(d, c) {
     if (!has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다');
@@ -2468,7 +2496,7 @@ var Engine = (function () {
   return {
     publicUser: publicUser, register: register, registerGuest: registerGuest, isGuest: isGuest, guides: guides, guideSave: guideSave, requests: requests, reqGet: reqGet, reqSave: reqSave, reqAct: reqAct, optionLists: optionLists, boot: boot, list: list, getDoc: getDoc, save: save, submit: submit, act: act,
     bulkApprove: bulkApprove, shipFinanceClean: shipFinanceClean, isFinance: isFinance, shipExcluded: shipExcluded, shipLineSet: shipLineSet, docEdit: docEdit, sampleLoad: sampleLoad, sampleClear: sampleClear, legacyCheck: legacyCheck, legacyImport: legacyImport, legacyClear: legacyClear, withdraw: withdraw, addApprover: addApprover, comment: comment, remove: remove,
-    lineSave: lineSave, lineDelete: lineDelete, shareSet: shareSet, visReset: visReset, optionsImport: optionsImport, daily: daily,
+    lineSave: lineSave, lineDelete: lineDelete, shareSet: shareSet, visReset: visReset, optionsImport: optionsImport, cfgSet: cfgSet, daily: daily,
     _has: has
   };
 })();
@@ -3085,6 +3113,14 @@ function upgrade_() {
     if (exp12) Db.update('Forms', exp12, { fields: EXP_FIELDS });
     Db.setCfg('formsVersion', 12, '서식 항목 버전 (자동)');
   }
+  // v0.9.5: 계좌번호·예금주 나눔, 내용 템플릿 간단히, 기본 결재선 = 재무(협조) → 부서장 → 최정우 대표 — 한 번만
+  if (Number(Db.cfg('formsVersion', 0)) < 13) {
+    var exp13 = Db.one('Forms', 'formId', 'EXP');
+    if (exp13) Db.update('Forms', exp13, { fields: EXP_FIELDS });
+    var ceo13 = Db.rows('Users').filter(function (u) { return u.name === '최정우' && u.status === 'active'; })[0];
+    if (ceo13 && !Db.cfg('finalApprover', '')) Db.setCfg('finalApprover', ceo13.email, '지출결의서 기본 결재선의 마지막 결재자(이메일)');
+    Db.setCfg('formsVersion', 13, '서식 항목 버전 (자동)');
+  }
   // v0.7.10: 출고요청서 결재 = 최형철·이재명·최정우, 협조 = 이정호 (사용자 요청 2026-12-04) — 한 번만
   if (!Db.cfg('shipCoop', '')) {
     var pick = function (names) { var out = []; names.forEach(function (n) { var u = Db.rows('Users').filter(function (x) { return x.name === n && x.status === 'active'; })[0]; if (u) out.push(u.email); }); return out; };
@@ -3199,7 +3235,7 @@ var EVIDENCE = ['전자세금계산서', '카드영수증', '증빙없음', '기
 var AMOUNT_LABEL = '금액(원) - 업체: VAT 포함 총액 / 개인: 세전 금액';
 /** v0.9 지출결의서 (사용자 요청 2026-12-04): 지출 유형 삭제, 구분은 버튼으로 모두 보이게, 지급처는 부서별 자주 쓰는 순 + '직접 입력' 맨 위,
  *  입금 은행은 직접 입력, '지급 예정일' → '지급 요청일', 내용은 필수 항목 템플릿 */
-var EXP_MEMO_TEMPLATE = '■ 사용 내용 (무엇을 · 왜): \n■ 사용일 · 기간: \n■ 수량 · 단가 (해당 시): \n■ 관련 링크 (관리시트 · 플로우 티켓): ';
+var EXP_MEMO_TEMPLATE = '■ 사용 내용 (무엇을 · 왜): \n■ 관련 링크 (예: 관리시트 · 플로우 티켓 · 구글챗 링크, 없으면 생략): ';
 var EXP_FIELDS = [
   { key: 'category', label: '구분', type: 'select', display: 'chips', options: ['일반', '사후보고', '당일', '월말결산', '부서운영비'], required: true, def: '일반' },
   { key: 'acct', label: '결제분류', type: 'combo', list: 'acct', required: true },
@@ -3211,11 +3247,12 @@ var EXP_FIELDS = [
   { key: 'payMethod', label: '결제방식', type: 'combo', list: 'payMethod', byOrg: true, required: true, def: '계좌이체' },
   { key: 'payDate', label: '지급 요청일', type: 'date', required: true },
   { key: 'bank', label: '입금 은행', type: 'text', placeholder: '예: 국민은행', showIf: { field: 'payMethod', eq: '계좌이체' } },
-  { key: 'account', label: '계좌번호 / 예금주', type: 'text', placeholder: '예: 123-456-789 / 홍길동', showIf: { field: 'payMethod', eq: '계좌이체' } },
+  { key: 'account', label: '계좌번호', type: 'text', placeholder: '예: 123-456-789012', showIf: { field: 'payMethod', eq: '계좌이체' } },
+  { key: 'holder', label: '예금주', type: 'text', placeholder: '예: 홍길동 / (주)OO', showIf: { field: 'payMethod', eq: '계좌이체' } },
   { key: 'evidence', label: '증빙방식', type: 'select', options: EVIDENCE, required: true },
   { key: 'noEvidenceReason', label: '증빙없음 사유', type: 'text', required: true, showIf: { field: 'evidence', eq: '증빙없음' } },
   { key: 'refs', label: '참조 문서 (발주 사전승인 기안 등)', type: 'docref' },
-  { key: 'body', label: '내용', type: 'textarea', required: true, template: EXP_MEMO_TEMPLATE, templateReq: ['사용 내용', '사용일'] }
+  { key: 'body', label: '내용', type: 'textarea', required: true, template: EXP_MEMO_TEMPLATE, templateReq: ['사용 내용'] }
 ];
 var EXP_TYPE_FIELD = { key: 'expType', label: '지출 유형 (업체 = 사업자등록증 있음·세금계산서 / 개인 = 사업자 없음·원천징수 3.3%)', type: 'select',
   options: ['일반 비용', '공동구매 정산 - 업체', '공동구매 정산 - 개인', '인플루언서 - 업체', '인플루언서 - 개인'], required: true };

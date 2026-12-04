@@ -23,7 +23,7 @@ var PUBLIC_ACTIONS = { me: 1, teams: 1, register: 1 };
 // 데이터를 바꾸는 동작은 잠금(LockService) 안에서 실행
 var WRITE_ACTIONS = {
   register: 1, save: 1, submit: 1, act: 1, bulkApprove: 1, withdraw: 1, addApprover: 1,
-  comment: 1, remove: 1, lineSave: 1, lineDelete: 1, adminUpdateUser: 1, adminBulk: 1, teamSave: 1, orgSave: 1, attachFolderSave: 1, docEdit: 1, adminUpdateUsers: 1, sampleLoad: 1, sampleClear: 1, notifyMute: 1, shipFlowSet: 1, flowDocSet: 1, mailSet: 1, shipFinanceClean: 1, shipLineSet: 1, notifyUserSet: 1, flowMatch: 1, shipFlowTest: 1, reqFlowTest: 1, legacyCheck: 1, legacyImport: 1, legacyClear: 1, drivesSync: 1, shipCheck: 1, shipResync: 1, shipCleanClosed: 1, shareSet: 1, prefsSave: 1, guideSave: 1, reqSave: 1, reqAct: 1
+  comment: 1, remove: 1, lineSave: 1, lineDelete: 1, adminUpdateUser: 1, adminBulk: 1, teamSave: 1, orgSave: 1, attachFolderSave: 1, docEdit: 1, adminUpdateUsers: 1, sampleLoad: 1, sampleClear: 1, notifyMute: 1, shipFlowSet: 1, flowDocSet: 1, mailSet: 1, shipFinanceClean: 1, shipLineSet: 1, notifyUserSet: 1, flowMatch: 1, shipFlowTest: 1, reqFlowTest: 1, legacyCheck: 1, legacyImport: 1, legacyClear: 1, drivesSync: 1, drivesFind: 1, drivesMigrate: 1, drivesDeleteOld: 1, shipCheck: 1, shipResync: 1, shipCleanClosed: 1, shareSet: 1, prefsSave: 1, guideSave: 1, reqSave: 1, reqAct: 1
 };
 
 var ROUTES = {
@@ -71,12 +71,16 @@ var ROUTES = {
   legacyImport: function (d, c) { return Engine.legacyImport(d, c); },
   legacyClear: function (d, c) { return Engine.legacyClear(d, c); },
   drivesSync: function (d, c) { var r = Drives.syncAll(c); r.chart = Org.chart(c); return r; },
+  drivesFind: function (d, c) { return Drives.findDrives(c, d); },
+  drivesMigrate: function (d, c) { return Drives.migrateToSecure(c, d); },
+  drivesDeleteOld: function (d, c) { return Drives.deleteOld(c, d); },
   drivesStatus: function (d, c) { return Drives.status(c); },
   shipCheck: function (d, c) { return Ship.check(c); },
   shipResync: function (d, c) { return Ship.resync(d, c); },
   shipCleanClosed: function (d, c) { return Ship.cleanClosed(c); },
   shareSet: function (d, c) { return Engine.shareSet(d, c); },
-  dashboard: function (d, c) { return Dash.build(d, c); },
+  dashboard: function (d, c) { return Dash.mine(d, c); },
+  report: function (d, c) { return Dash.report(d, c); },
   prefsSave: function (d, c) { return Org.prefsSave(d, c); },
   notifyStatus: function (d, c) { return Notify.status(c); },
   notifyTest: function (d, c) { return Notify.test(c); },
@@ -810,7 +814,7 @@ var Dash = (function () {
 
     var me = { todo: 0, oldest: 0, progress: 0, rejected: 0, doneMonth: 0, drafts: drafts };
     var allS = { done: 0, doneMonth: 0, progress: 0, rejected: 0 }, doneList = [];
-    var todoList = [], myDocs = [], waiting = [], person = {}, orgStat = {}, teamStat = {}, month = {}, typeStat = {};
+    var todoList = [], myDocs = [], ccList = [], waiting = [], person = {}, orgStat = {}, teamStat = {}, month = {}, typeStat = {};
 
     docs.forEach(function (x) {
       var st = (byDoc[x.docId] || []).slice().sort(function (a, b) { return a.seq - b.seq; });
@@ -839,13 +843,15 @@ var Dash = (function () {
         if (pend.some(function (r) { return r.approver === e; })) {
           var my = pend.filter(function (r) { return r.approver === e; })[0], dd2 = days(my.pendingAt || x.submittedAt, now);
           me.todo++; if (dd2 > me.oldest) me.oldest = dd2;
-          todoList.push({ docId: x.docId, docNo: x.docNo, title: x.title, authorName: x.authorName, formName: x.formName, amount: x.amount, days: dd2 });
+          todoList.push({ docId: x.docId, docNo: x.docNo, title: x.title, authorName: x.authorName, formId: x.formId, formName: x.formName, amount: x.amount, days: dd2, role: my.label || '결재', submittedAt: x.submittedAt,
+            others: pend.filter(function (r) { return r.approver !== e; }).map(function (r) { return r.approverName; }), approved: st.filter(function (r) { return r.status === 'approved' && r.approver !== e && !/기안자 본인/.test(String(r.comment || '')); }).map(function (r) { return r.approverName; }) });
         }
       }
       if (x.author === e) {
-        if (x.status === 'progress') { me.progress++; myDocs.push({ docId: x.docId, docNo: x.docNo, title: x.title, status: x.status, pending: pend.map(function (r) { return { name: r.approverName, days: days(r.pendingAt || x.submittedAt, now) }; }) }); }
-        if (x.status === 'rejected' && days(x.doneAt || x.updatedAt, now) <= 30) { me.rejected++; myDocs.push({ docId: x.docId, docNo: x.docNo, title: x.title, status: x.status, pending: [] }); }
+        if (x.status === 'progress') { me.progress++; myDocs.push({ docId: x.docId, docNo: x.docNo, title: x.title, formId: x.formId, formName: x.formName, amount: x.amount, status: x.status, submittedAt: x.submittedAt, digest: pend.some(function (r) { var u = Db.one('Users', 'email', r.approver); return u && u.notify && Array.isArray(u.notify.digest) && u.notify.digest.length; }), pending: pend.map(function (r) { return { name: r.approverName, days: days(r.pendingAt || x.submittedAt, now), label: r.label }; }) }); }
+        if (x.status === 'rejected' && days(x.doneAt || x.updatedAt, now) <= 30) { var rj = st.filter(function (r) { return r.status === 'rejected'; })[0]; me.rejected++; myDocs.push({ docId: x.docId, docNo: x.docNo, title: x.title, formId: x.formId, formName: x.formName, amount: x.amount, status: x.status, rejectBy: rj ? rj.approverName : '', rejectNote: rj ? String(rj.comment || '') : '', at: x.doneAt || x.updatedAt, pending: [] }); }
       }
+      if ((x.cc || []).indexOf(e) >= 0 && x.author !== e && days(x.submittedAt || x.updatedAt, now) <= 30) ccList.push({ docId: x.docId, docNo: x.docNo, title: x.title, authorName: x.authorName, formId: x.formId, formName: x.formName, amount: x.amount, status: x.status, at: x.doneAt || x.submittedAt });
       var doneAt = ym(x.doneAt);
       if (x.status === 'done' && doneAt) {
         var m = month[doneAt] = month[doneAt] || { ym: doneAt, done: 0, amount: 0 };
@@ -870,8 +876,10 @@ var Dash = (function () {
       me: me,
       all: allS,
       doneRecent: doneList.sort(function (a, b) { return String(b.doneAt) > String(a.doneAt) ? 1 : -1; }).slice(0, 12),
-      todo: todoList.sort(byDays).slice(0, 8),
-      myDocs: myDocs.slice(0, 6),
+      todo: todoList.sort(byDays).slice(0, 50),
+      myDocs: myDocs.sort(function (a, b) { return (a.status === 'rejected' ? 0 : 1) - (b.status === 'rejected' ? 0 : 1); }).slice(0, 30),
+      cc: ccList.sort(function (a, b) { return String(b.at) > String(a.at) ? 1 : -1; }).slice(0, 20),
+      reportable: canReport(c),
       waiting: waiting.sort(byDays).slice(0, 12),
       waitingTotal: waiting.length,
       people: Object.keys(person).map(function (k) { var p = person[k]; p.avgDays = p.pending ? Math.round(p.sumDays / p.pending) : 0; delete p.sumDays; return p; })
@@ -885,7 +893,20 @@ var Dash = (function () {
       total: docs.length
     };
   }
-  return { build: build };
+  function canReport(c) { return !Org.isGuest(c.user) && (Org.has(c.user, 'admin') || Org.has(c.user, 'ceo') || Org.has(c.user, 'finance') || Org.has(c.user, 'viewAll')); }
+  /** 첫 화면(대시보드): 내 할 일만. 회사 전체 통계는 report 로 분리 */
+  function mine(d, c) {
+    var b = build(d, c);
+    return { me: b.me, todo: b.todo, myDocs: b.myDocs, cc: b.cc, reportable: b.reportable, total: b.total };
+  }
+  /** 결재 현황 리포트: 대표·재무·최고관리자·전체 열람만 */
+  function report(d, c) {
+    if (!canReport(c)) throw err_('forbidden', '대표·재무·최고관리자만 볼 수 있습니다');
+    var b = build(d, c);
+    delete b.todo; delete b.myDocs; delete b.cc;
+    return b;
+  }
+  return { build: build, mine: mine, report: report };
 })();
 
 // ===== Ship.gs =====
@@ -1124,6 +1145,10 @@ var Ship = (function () {
  *  - 첨부파일은 앱이 서버 계정으로 올린다(Out.attachDir). 직원은 뷰어만이라 드라이브에서 직접 올리거나 지우지 못한다.
  *  - 권한은 인원 승인·부서 이동 때, 부서를 만들거나 이름을 바꿀 때, 매일 아침 자동으로 맞춘다.
  * 필요: Apps Script 서비스 'Drive API'(v3, 식별자 Drive)를 켜야 한다.
+ *
+ * 2026-12-04 변경: Config secureDriveId(공유 드라이브 '● 보안(하위 폴더 인원들만 접근가능)')가 있으면
+ *  부서마다 공유 드라이브를 따로 만들지 않고, 보안 드라이브 안에 '[지결] 부서명 첨부' 폴더를 만들어 폴더 단위로 권한을 준다.
+ *  Teams.driveId = 그 폴더 ID. 예전 부서 공유 드라이브 ID는 Config oldDrive|<teamId> 에 남긴다 (migrateToSecure).
  */
 var Drives = (function () {
   var PREFIX = '[지결] ', SUFFIX = ' 첨부';
@@ -1134,9 +1159,32 @@ var Drives = (function () {
   function urlOf(id) { return 'https://drive.google.com/drive/folders/' + id; }
   function lc(s) { return String(s || '').toLowerCase(); }
 
-  /** 부서의 공유 드라이브가 없으면 만든다. 이미 있으면 이름만 맞춘다. */
+  function secureId() { return String(Db.cfg('secureDriveId', '')); }
+  var FOLDER = 'application/vnd.google-apps.folder';
+  /** 보안 드라이브 안의 부서 폴더가 없으면 만든다. 이미 있으면 이름만 맞춘다. */
+  function ensureFolder(t, res) {
+    var sid = secureId(), id = t.driveId;
+    if (id) {
+      try {
+        var f = Drive.Files.get(id, { supportsAllDrives: true, fields: 'id,name,driveId,mimeType,trashed' });
+        if (f.driveId === sid && f.mimeType === FOLDER && !f.trashed) {
+          if (f.name !== nameOf(t)) Drive.Files.update({ name: nameOf(t) }, id, null, { supportsAllDrives: true });
+          return id;
+        }
+      } catch (e) { /* 공유 드라이브 ID이거나 지워짐 → 새 폴더 */ }
+    }
+    var q = "'" + sid + "' in parents and mimeType = '" + FOLDER + "' and trashed = false and name = '" + nameOf(t).replace(/'/g, "\\'") + "'";
+    var found = Drive.Files.list({ q: q, corpora: 'drive', driveId: sid, includeItemsFromAllDrives: true, supportsAllDrives: true, fields: 'files(id,name)' }).files || [];
+    var nid = found.length ? found[0].id : Drive.Files.create({ name: nameOf(t), mimeType: FOLDER, parents: [sid] }, null, { supportsAllDrives: true }).id;
+    Db.update('Teams', t, { driveId: nid, driveUrl: urlOf(nid) });
+    t.driveId = nid; t.driveUrl = urlOf(nid);
+    if (res && !found.length) res.created++;
+    return nid;
+  }
+  /** 부서의 공유 드라이브(또는 보안 드라이브 안 폴더)가 없으면 만든다. 이미 있으면 이름만 맞춘다. */
   function ensure(t, res) {
     needApi();
+    if (secureId()) return ensureFolder(t, res);
     var id = t.driveId;
     if (id) {
       try {
@@ -1166,7 +1214,7 @@ var Drives = (function () {
   function listPerms(id) {
     var out = [], tok = '';
     do {
-      var r = Drive.Permissions.list(id, { supportsAllDrives: true, pageSize: 100, pageToken: tok || undefined, fields: 'nextPageToken,permissions(id,emailAddress,role,type)' });
+      var r = Drive.Permissions.list(id, { supportsAllDrives: true, pageSize: 100, pageToken: tok || undefined, fields: 'nextPageToken,permissions(id,emailAddress,role,type,permissionDetails(inherited))' });
       (r.permissions || []).forEach(function (p) { out.push(p); });
       tok = r.nextPageToken || '';
     } while (tok);
@@ -1184,12 +1232,13 @@ var Drives = (function () {
       var cur = have[e];
       try {
         if (!cur) { Drive.Permissions.create({ type: 'user', role: target[e], emailAddress: e }, id, { supportsAllDrives: true, sendNotificationEmail: false }); res.added++; }
-        else if (cur.role !== target[e] && cur.role !== 'organizer') { Drive.Permissions.update({ role: target[e] }, id, cur.id, { supportsAllDrives: true }); res.changed++; }
+        else if (cur.role !== target[e] && cur.role !== 'organizer' && cur.role !== 'fileOrganizer' && !((cur.permissionDetails || []).length && cur.permissionDetails.every(function (x) { return x.inherited; }))) { Drive.Permissions.update({ role: target[e] }, id, cur.id, { supportsAllDrives: true }); res.changed++; }
       } catch (er) { res.errors.push(t.team + ' / ' + e + ': ' + (er && er.message || er)); }
     });
     Object.keys(have).forEach(function (e) {
       var cur = have[e];
       if (target[e] || (cur.role !== 'reader' && cur.role !== 'writer')) return; // 관리자(organizer) 등 수동 지정은 그대로 둔다
+      if ((cur.permissionDetails || []).length && cur.permissionDetails.every(function (x) { return x.inherited; })) return; // 보안 드라이브 멤버로 물려받은 권한은 폴더에서 못 지운다
       try { Drive.Permissions.remove(id, cur.id, { supportsAllDrives: true }); res.removed++; }
       catch (er) { res.errors.push(t.team + ' / ' + e + ' 제거: ' + (er && er.message || er)); }
     });
@@ -1233,7 +1282,102 @@ var Drives = (function () {
     if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 볼 수 있습니다');
     return { api: ready(), syncedAt: Db.cfg('drivesSyncedAt', ''), teams: activeTeams().map(function (t) { return { teamId: t.teamId, name: t.team, driveUrl: t.driveId ? urlOf(t.driveId) : '', has: !!t.driveId }; }) };
   }
-  return { syncAll: syncAll, syncUser: syncUser, syncTeamById: syncTeamById, status: status, ready: ready };
+  /** 공유 드라이브 이름으로 찾기 (내가 멤버인 것) */
+  function findDrives(c, d) {
+    if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다');
+    needApi();
+    var out = [], tok = '';
+    do {
+      var r = Drive.Drives.list({ pageSize: 100, pageToken: tok || undefined, fields: 'nextPageToken,drives(id,name,capabilities(canAddChildren,canManageMembers,canShare))' });
+      (r.drives || []).forEach(function (x) { if (!d.q || x.name.indexOf(d.q) >= 0) out.push({ id: x.id, name: x.name, canAdd: x.capabilities && x.capabilities.canAddChildren, canManage: x.capabilities && x.capabilities.canManageMembers, canShare: x.capabilities && x.capabilities.canShare }); });
+      tok = r.nextPageToken || '';
+    } while (tok);
+    return out;
+  }
+  /** 폴더/드라이브 안의 항목을 다른 폴더로 옮긴다 (폴더는 같은 이름으로 만들고 안으로 들어가며 옮김) */
+  function moveChildren(fromId, fromDrive, toId, res) {
+    var tok = '';
+    do {
+      var r = Drive.Files.list({ q: "'" + fromId + "' in parents and trashed = false", corpora: 'drive', driveId: fromDrive, includeItemsFromAllDrives: true, supportsAllDrives: true, pageSize: 200, pageToken: tok || undefined, fields: 'nextPageToken,files(id,name,mimeType)' });
+      (r.files || []).forEach(function (f) {
+        try {
+          if (f.mimeType === FOLDER) {
+            var q = "'" + toId + "' in parents and mimeType = '" + FOLDER + "' and trashed = false and name = '" + f.name.replace(/'/g, "\\'") + "'";
+            var ex = Drive.Files.list({ q: q, corpora: 'drive', driveId: secureId(), includeItemsFromAllDrives: true, supportsAllDrives: true, fields: 'files(id)' }).files || [];
+            var nf = ex.length ? ex[0].id : Drive.Files.create({ name: f.name, mimeType: FOLDER, parents: [toId] }, null, { supportsAllDrives: true }).id;
+            moveChildren(f.id, fromDrive, nf, res);
+            res.folders++;
+          } else {
+            Drive.Files.update({}, f.id, null, { addParents: toId, removeParents: fromId, supportsAllDrives: true });
+            res.files++;
+          }
+        } catch (e) { res.errors.push(f.name + ': ' + (e && e.message || e)); }
+      });
+      tok = r.nextPageToken || '';
+    } while (tok);
+  }
+  /**
+   * 최고관리자: 부서별 공유 드라이브 → 보안 공유 드라이브 안 부서 폴더로 이전.
+   * d.secureDriveId (없으면 이름에 '보안'이 든 공유 드라이브 1개). 파일 ID는 그대로라 문서의 첨부 링크는 계속 열린다.
+   */
+  function migrateToSecure(c, d) {
+    if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다');
+    needApi();
+    var sid = d.secureDriveId;
+    if (!sid) { var cand = findDrives(c, { q: '보안' }); if (cand.length !== 1) throw err_('invalid', "'보안' 공유 드라이브를 하나로 찾지 못했습니다: " + cand.map(function (x) { return x.name; }).join(', ')); sid = cand[0].id; }
+    var sd = Drive.Drives.get(sid, { fields: 'id,name,capabilities(canAddChildren,canShare)' });
+    if (!sd.capabilities || !sd.capabilities.canAddChildren) throw err_('forbidden', '보안 드라이브에 폴더를 만들 권한이 없습니다 (콘텐츠 관리자 이상 필요)');
+    Db.setCfg('secureDriveId', sid, '부서별 지결 첨부 폴더를 담는 보안 공유 드라이브 (' + sd.name + ')');
+    var res = { drive: sd.name, teams: [], files: 0, folders: 0, created: 0, added: 0, changed: 0, removed: 0, errors: [] };
+    activeTeams().forEach(function (t0) {
+      var t = Org.teamById(t0.teamId), old = t.driveId, isOld = false;
+      if (old) { try { Drive.Drives.get(old, { fields: 'id' }); isOld = true; } catch (e) { isOld = false; } }
+      if (isOld) Db.setCfg('oldDrive|' + t.teamId, old, '예전 부서 공유 드라이브 (' + t.team + ')');
+      try {
+        var nid = ensureFolder(t, res);
+        syncTeam(t, res);
+        var before = res.files;
+        if (isOld) moveChildren(old, old, nid, res);
+        res.teams.push({ team: t.team, folder: urlOf(nid), moved: res.files - before, oldDrive: isOld ? old : '' });
+      } catch (e) { res.errors.push(t.team + ': ' + (e && e.message || e)); }
+    });
+    Db.setCfg('drivesSyncedAt', nowIso_(), '공유 드라이브 마지막 동기화 (자동)');
+    res.errors = res.errors.slice(0, 30);
+    return res;
+  }
+  /**
+   * 최고관리자: 보안 드라이브로 옮기고 남은 예전 부서 공유 드라이브 삭제.
+   * 대상은 Config oldDrive|<teamId> 에 기록된 ID만, 이름이 '[지결] … 첨부'이고 보안 드라이브가 아닌 것만.
+   * 안에 파일이 하나라도 있으면 그 드라이브는 지우지 않는다 (빈 폴더만 있을 때만 폴더 삭제 후 드라이브 삭제).
+   * d.run !== true 이면 미리보기만.
+   */
+  function deleteOld(c, d) {
+    if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다');
+    needApi();
+    var sid = secureId(), out = [];
+    Db.rows('Config').filter(function (r) { return /^oldDrive\|/.test(r.key) && r.value; }).forEach(function (r) {
+      var id = String(r.value), item = { key: r.key, id: id };
+      try {
+        if (id === sid) throw new Error('보안 드라이브는 대상 아님');
+        var dr = Drive.Drives.get(id, { fields: 'id,name' }); item.name = dr.name;
+        if (!/^\[지결\] .+ 첨부$/.test(dr.name)) throw new Error('이름이 [지결] … 첨부 형식이 아님');
+        var all = [], tok = '';
+        do { var l = Drive.Files.list({ q: 'trashed = false or trashed = true', corpora: 'drive', driveId: id, includeItemsFromAllDrives: true, supportsAllDrives: true, pageSize: 200, pageToken: tok || undefined, fields: 'nextPageToken,files(id,name,mimeType)' }); all = all.concat(l.files || []); tok = l.nextPageToken || ''; } while (tok);
+        var files = all.filter(function (f) { return f.mimeType !== FOLDER; });
+        item.folders = all.length - files.length; item.files = files.length;
+        if (files.length) throw new Error('파일이 ' + files.length + '개 남아 있어 지우지 않음: ' + files.slice(0, 3).map(function (f) { return f.name; }).join(', '));
+        if (d.run === true) {
+          all.forEach(function (f) { Drive.Files.remove(f.id, { supportsAllDrives: true }); });
+          Drive.Drives.remove(id);
+          Db.setCfg(r.key, '', '삭제됨 ' + nowIso_() + ' (' + dr.name + ', ' + id + ')');
+          item.deleted = true;
+        }
+      } catch (e) { item.error = String(e && e.message || e); }
+      out.push(item);
+    });
+    return { run: d.run === true, drives: out };
+  }
+  return { deleteOld: deleteOld, findDrives: findDrives, migrateToSecure: migrateToSecure, syncAll: syncAll, syncUser: syncUser, syncTeamById: syncTeamById, status: status, ready: ready };
 })();
 
 // ===== Engine.gs =====
@@ -1310,6 +1454,7 @@ var Engine = (function () {
       options: optionLists(), frequent: frequentApprovers(c),
       requests: requestSummary(c),
       config2: { appVersion: Db.cfg('appVersion', '0.6.0') },
+      reportable: !guest && (Org.has(c.user, 'admin') || Org.has(c.user, 'ceo') || Org.has(c.user, 'finance') || Org.has(c.user, 'viewAll')),
       adminPending: (!guest && Org.has(c.user, 'admin')) ? Db.rows('Users').filter(function (u) { return u.status === 'pending' && !Org.isGuest(u); }).length : 0,
       orgs: guest ? [] : Org.orgList().map(function (o) { return { orgId: o.orgId, name: o.name, fullName: o.fullName, kind: o.kind, defaultVisibility: o.defaultVisibility, channel: o.channel }; }),
       teams: guest ? [] : Org.teamList().map(function (t) { return { teamId: t.teamId, orgId: t.orgId, name: t.team, driveUrl: t.driveUrl || '' }; }),

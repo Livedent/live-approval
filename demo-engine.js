@@ -1599,11 +1599,18 @@ var Engine = (function () {
     if (!leader || leader === c.email || leader === fin || !people[leader]) leader = '';
     return { finance: financeUsers().map(function (u) { return u.email; }), leader: leader, final: (fin && fin !== c.email && people[fin]) ? fin : '' };
   }
-  function expLine(line, c) {
-    var fx = expFixed(c), skip = {}, out = [];
+  /** 재무(맨 앞 자동) → 부서장 → 추가 결재자들 → 협조(추가한 협조자 전원 동시 승인, 한 단계) → 최정우 대표. 한 사람은 한 번만 (결재 > 협조 순으로 남김) */
+  function expLine(line, c, coop) {
+    var fx = expFixed(c), skip = {}, out = [], co = [];
     skip[c.email] = 1; fx.finance.forEach(function (e) { skip[e] = 1; }); if (fx.leader) skip[fx.leader] = 1; if (fx.final) skip[fx.final] = 1;
     if (fx.leader) out.push({ label: '부서장', mode: 'AND', approvers: [fx.leader] });
-    (line || []).forEach(function (s) { (s.approvers || []).forEach(function (e) { if (!skip[e]) { skip[e] = 1; out.push({ label: '결재', mode: 'AND', approvers: [e] }); } }); });
+    var cl = (coop || []).slice();
+    (line || []).forEach(function (s) {
+      if (String(s.label || '') === '협조') { (s.approvers || []).forEach(function (e) { cl.push(e); }); return; } // 저장된 임시저장 문서의 협조 단계
+      (s.approvers || []).forEach(function (e) { if (!skip[e]) { skip[e] = 1; out.push({ label: '결재', mode: 'AND', approvers: [e] }); } });
+    });
+    cl.forEach(function (e) { if (e && !skip[e]) { skip[e] = 1; co.push(e); } });
+    if (co.length) out.push({ label: '협조', mode: 'AND', approvers: co });
     if (fx.final) out.push({ label: '대표', mode: 'AND', approvers: [fx.final] });
     return out;
   }
@@ -1865,25 +1872,58 @@ var Engine = (function () {
     return (cat && cat !== '일반' ? '[' + cat + '] ' : '') + parts.join(' · ');
   }
   /** 지출결의서 지급처 줄 정리: 예전 한 칸 입력(payee·amount…)도 한 줄로 바꾸고, 합계·대표값을 위 칸들(payee·amount·evidence·currency…)에 채운다 */
+  var PAY_METHODS = ['계좌이체', '해외이체', '법인카드', '개인카드(환급)'];
+  var OVS_KEYS = { name: '수취인(예금주)', bank: '수취 은행명', acct: '계좌번호 / IBAN', swift: 'SWIFT Code', addr: '은행 주소', aba: 'ABA / Routing', inter: '중개은행 · SWIFT', note: '송금 참고', from: '출금계좌' };
+  /** 예전 문서(결제방식이 문서 위에 하나만 있던 때)의 줄 기본 결제방식 */
+  function legacyMethod(data, r) {
+    var pm = String(data.payMethod || '');
+    var m = /개인카드/.test(pm) ? '개인카드(환급)' : /카드/.test(pm) ? '법인카드' : /해외|송금|T\/T/.test(pm) ? '해외이체' : '계좌이체';
+    if (m === '계좌이체' && r.cur && r.cur !== '원화') m = '해외이체';
+    var card = m === '법인카드' ? String((pm.match(/법인카드\s*-\s*(.+)$/) || [])[1] || '').trim() : '';
+    return { method: m, card: card };
+  }
+  function ovsText(o) {
+    o = o || {}; var p = [];
+    if (o.name) p.push('수취인 ' + o.name); if (o.bank) p.push('은행 ' + o.bank); if (o.addr) p.push('주소 ' + o.addr);
+    if (o.acct) p.push('계좌/IBAN ' + o.acct); if (o.swift) p.push('SWIFT ' + o.swift); if (o.aba) p.push('ABA ' + o.aba);
+    if (o.inter) p.push('중개은행 ' + o.inter); if (o.note) p.push('참고 ' + o.note); if (o.from) p.push('출금 ' + o.from);
+    return p.join(' / ');
+  }
+  /** 지출결의서 지급처 줄 정리: 예전 한 칸 입력(payee·amount…)도 한 줄로 바꾸고, 줄마다 결제방식(계좌이체·해외이체·법인카드·개인카드)별로 필요한 칸만 남기며, 합계·대표값을 위 칸들(payee·amount·evidence·currency·payMethod…)에 채운다 */
   function normalizePayees(data) {
     var rows = Array.isArray(data.payees) ? data.payees : [];
-    rows = rows.map(function (r) { r = r || {}; return { payee: String(r.payee || '').trim().slice(0, 60), account: String(r.account || '').trim().slice(0, 60), holder: String(r.holder || '').trim().slice(0, 40), cur: String(r.cur || '원화'), amount: r.amount == null ? '' : String(r.amount).replace(/[^\d.-]/g, ''), evidence: String(r.evidence || '').trim(), reason: String(r.reason || '').trim().slice(0, 200), files: Array.isArray(r.files) ? r.files.slice(0, 10).map(String) : [] }; })
-      .filter(function (r) { return r.payee || r.amount || r.account || r.evidence; });
+    rows = rows.map(function (r) {
+      r = r || {};
+      var cur = String(r.cur || '원화'), method = PAY_METHODS.indexOf(r.method) >= 0 ? r.method : '', card = String(r.card || '').trim().slice(0, 60);
+      if (!method) { var lm = legacyMethod(data, { cur: cur }); method = lm.method; if (!card) card = lm.card; }
+      var o = {}; if (method === '해외이체') { var src = r.ovs || {}; Object.keys(OVS_KEYS).forEach(function (k) { var v = String(src[k] == null ? '' : src[k]).trim().slice(0, 200); if (v) o[k] = v; }); }
+      if (method === '계좌이체') cur = '원화';
+      if (method === '해외이체' && cur === '원화') cur = 'USD';
+      var bank = method === '계좌이체';
+      var out = { payee: String(r.payee || '').trim().slice(0, 60), method: method, card: method === '법인카드' ? card : '', account: bank ? String(r.account || '').trim().slice(0, 60) : '', holder: bank ? String(r.holder || '').trim().slice(0, 40) : '', ovs: o,
+        cur: cur, amount: r.amount == null ? '' : String(r.amount).replace(/[^\d.-]/g, ''), evidence: String(r.evidence || '').trim(), reason: String(r.evidence === '증빙없음' ? (r.reason || '') : '').trim().slice(0, 200), files: Array.isArray(r.files) ? r.files.slice(0, 10).map(String) : [] };
+      out.detail = method === '계좌이체' ? [out.account, out.holder].filter(Boolean).join(' · ') : method === '법인카드' ? out.card : method === '해외이체' ? ovsText(o) : '';
+      return out;
+    }).filter(function (r) { return r.payee || r.amount || r.account || r.evidence || r.card || Object.keys(r.ovs).length; });
     if (!rows.length && (data.payee || data.amount || data.fxAmount)) {
-      var fx = data.currency === '외화';
-      rows = [{ payee: String(data.payee || '').trim(), account: String(data.account || '').trim(), holder: String(data.holder || '').trim(), cur: fx ? String(data.fxCur || 'USD') : '원화', amount: String(fx ? (data.fxAmount || '') : (data.amount || '')).replace(/[^\d.-]/g, ''), evidence: String(data.evidence || ''), reason: String(data.noEvidenceReason || ''), files: [] }];
+      var fx = data.currency === '외화', lm0 = legacyMethod(data, { cur: fx ? String(data.fxCur || 'USD') : '원화' });
+      rows = [{ payee: String(data.payee || '').trim(), method: lm0.method, card: lm0.card, account: String(data.account || '').trim(), holder: String(data.holder || '').trim(), ovs: {}, detail: [String(data.account || '').trim(), String(data.holder || '').trim()].filter(Boolean).join(' · '), cur: fx ? String(data.fxCur || 'USD') : '원화', amount: String(fx ? (data.fxAmount || '') : (data.amount || '')).replace(/[^\d.-]/g, ''), evidence: String(data.evidence || ''), reason: String(data.noEvidenceReason || ''), files: [] }];
     }
     data.payees = rows;
     if (!rows.length) return data;
-    var krw = 0, fxSum = 0, fxCur = '', ev = '', reasons = [];
+    var krw = 0, fxSum = 0, fxCur = '', ev = '', reasons = [], pms = [];
     rows.forEach(function (r) {
       var n = Number(r.amount) || 0;
       if (r.cur === '원화' || !r.cur) krw += n; else { if (!fxCur) fxCur = r.cur; if (r.cur === fxCur) fxSum += n; }
       if (!ev && r.evidence && r.evidence !== '증빙없음') ev = r.evidence;
       if (r.evidence === '증빙없음' && r.reason) reasons.push(r.reason);
+      var pl = r.method === '법인카드' ? '법인카드' + (r.card ? ' - ' + r.card : '') : r.method === '개인카드(환급)' ? '개인카드 (환급)' : r.method;
+      if (pms.indexOf(pl) < 0) pms.push(pl);
     });
     data.payee = rows[0].payee + (rows.length > 1 ? ' 외 ' + (rows.length - 1) + '곳' : '');
-    data.account = rows[0].account; data.holder = rows[0].holder;
+    var r0 = rows[0];
+    data.account = r0.method === '해외이체' ? String((r0.ovs || {}).acct || '') : r0.account; data.holder = r0.method === '해외이체' ? String((r0.ovs || {}).name || '') : r0.holder;
+    data.payMethod = pms.join(' + '); // 예전 화면·비용 시트 호환용 (줄마다 결제방식이 따로 있음)
     data.amount = krw > 0 ? String(krw) : '';
     data.currency = fxCur ? '외화' : '원화'; data.fxCur = fxCur; data.fxAmount = fxCur ? String(fxSum) : '';
     data.evidence = ev || (rows.some(function (r) { return r.evidence === '증빙없음'; }) ? '증빙없음' : '');
@@ -1903,7 +1943,7 @@ var Engine = (function () {
       files: Out.checkFiles(d.files || [], c, prev),
       cc: (d.cc || []).filter(function (e) { return people[e] && !(f.formId === 'SHP' && shipExcluded(e)); }), // 출고요청서는 재무팀 제외
       refs: (d.refs || []).slice(0, 10).map(function (r) { return { docId: r.docId, docNo: r.docNo, title: r.title }; }),
-      line: shp ? cleanLine(shipLineOne(c), c) : cleanLine(f.formId === 'EXP' && expFixedOn() && !isGuest(c.user) ? expLine(d.line, c) : d.line, c), amount: f.amountField ? num(data[f.amountField]) : '',
+      line: shp ? cleanLine(shipLineOne(c), c) : cleanLine(f.formId === 'EXP' && expFixedOn() && !isGuest(c.user) ? expLine(d.line, c, d.coop) : d.line, c), amount: f.amountField ? num(data[f.amountField]) : '',
       category: String(data.category || ''), updatedAt: nowIso_()
     };
     var canShare = !!Org.seesAll(c.user);
@@ -1945,6 +1985,8 @@ var Engine = (function () {
       (data[fd.key] || []).forEach(function (r, i) {
         var miss = [];
         if (!r.payee) miss.push('지급처'); if (!(Number(r.amount) > 0)) miss.push('금액'); if (!r.evidence) miss.push('증빙');
+        if (r.method === '법인카드' && !r.card) miss.push('카드');
+        if (r.method === '해외이체') { var o = r.ovs || {}; if (!o.name) miss.push('수취인'); if (!o.bank) miss.push('수취 은행명'); if (!o.acct) miss.push('계좌번호/IBAN'); if (!o.swift) miss.push('SWIFT'); }
         if (r.evidence === '증빙없음' && !r.reason) miss.push('증빙없음 사유');
         if (miss.length) errs.push('지급처 ' + (i + 1) + '줄(' + miss.join('·') + ')');
       });
@@ -3188,6 +3230,12 @@ function upgrade_() {
     if (exp14) Db.update('Forms', exp14, { fields: EXP_FIELDS });
     Db.setCfg('formsVersion', 14, '서식 항목 버전 (자동)');
   }
+  // v0.10: 지출결의서 결제방식을 지급처 줄로 옮김(계좌이체·해외이체·법인카드·개인카드), 협조 — 한 번만
+  if (Number(Db.cfg('formsVersion', 0)) < 15) {
+    var exp15 = Db.one('Forms', 'formId', 'EXP');
+    if (exp15) Db.update('Forms', exp15, { fields: EXP_FIELDS });
+    Db.setCfg('formsVersion', 15, '서식 항목 버전 (자동)');
+  }
   // v0.7.10: 출고요청서 결재 = 최형철·이재명·최정우, 협조 = 이정호 (사용자 요청 2026-12-04) — 한 번만
   if (!Db.cfg('shipCoop', '')) {
     var pick = function (names) { var out = []; names.forEach(function (n) { var u = Db.rows('Users').filter(function (x) { return x.name === n && x.status === 'active'; })[0]; if (u) out.push(u.email); }); return out; };
@@ -3306,11 +3354,11 @@ var EXP_MEMO_TEMPLATE = '■ 사용 내용 (무엇을 · 왜): \n■ 관련 링�
 var EXP_FIELDS = [
   { key: 'category', label: '구분', type: 'select', display: 'chips', inline: true, options: ['일반', '사후보고', '당일', '월말결산', '부서운영비'], required: true, def: '일반' },
   { key: 'acct', label: '결제분류', type: 'combo', list: 'acct', required: true },
-  { key: 'payMethod', label: '결제방식', type: 'combo', list: 'payMethod', byOrg: true, required: true, def: '계좌이체' },
   { key: 'payDate', label: '지급 요청일', type: 'date', required: true },
   // v0.9.9: 지급처 여러 곳 (같은 성격의 비용은 한 장에). 한 줄 = 지급처 · 계좌번호 · 예금주 · 통화 · 금액 · 증빙 · 첨부
   { key: 'payees', label: '지급처', type: 'payees', required: true, list: 'payee', byTeam: true, evidence: EVIDENCE, currencies: ['원화', 'USD', 'CNY', 'JPY', 'EUR'],
-    columns: [{ key: 'payee', label: '지급처' }, { key: 'account', label: '계좌번호' }, { key: 'holder', label: '예금주' }, { key: 'cur', label: '통화' }, { key: 'amount', label: '금액' }, { key: 'evidence', label: '증빙' }, { key: 'reason', label: '증빙없음 사유' }, { key: 'files', label: '첨부' }] },
+    methods: ['계좌이체', '해외이체', '법인카드', '개인카드(환급)'],
+    columns: [{ key: 'payee', label: '지급처' }, { key: 'method', label: '결제방식' }, { key: 'detail', label: '계좌·카드 정보' }, { key: 'amount', label: '금액' }, { key: 'evidence', label: '증빙' }, { key: 'reason', label: '증빙없음 사유' }, { key: 'files', label: '첨부' }] },
   { key: 'body', label: '내용', type: 'textarea', required: true, template: EXP_MEMO_TEMPLATE, templateReq: ['사용 내용'] },
   { key: 'refs', label: '참조 문서 (발주 사전승인 기안 등)', type: 'docref' }
 ];

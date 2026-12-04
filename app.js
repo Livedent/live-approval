@@ -398,9 +398,11 @@
     if (v == null || v === '' || (Array.isArray(v) && !v.length)) return '<span class="sub">-</span>';
     if (fd.type === 'money') return '<b>' + won(v) + '</b>';
     if (fd.type === 'payees') {
-      const cell = (r, k) => k === 'amount' ? ((r.cur || '원화') === '원화' ? won(r.amount) : esc(r.cur + ' ' + Number(r.amount || 0).toLocaleString('en-US'))) : k === 'evidence' ? esc(r.evidence) + (r.reason ? `<br><small class="sub">${esc(r.reason)}</small>` : '') : k === 'files' ? esc((r.files || []).join(', ')) : esc(r[k]);
-      const ks = [['payee', '지급처'], ['account', '계좌번호'], ['holder', '예금주'], ['amount', '금액'], ['evidence', '증빙'], ['files', '첨부']];
-      return `<table class="mini"><tr>${ks.map(k => `<th>${k[1]}</th>`).join('')}</tr>${v.map(r => `<tr>${ks.map(k => `<td>${cell(r, k[0])}</td>`).join('')}</tr>`).join('')}</table>`;
+      fixPayeeRows({ payees: v, payMethod: '' });
+      const detail = r => r.method === '해외이체' ? OVS_FIELDS.concat([['from', '출금계좌']]).filter(o => (r.ovs || {})[o[0]]).map(o => `<div><small class="sub">${esc(o[1])}</small> ${esc(r.ovs[o[0]])}</div>`).join('') : r.method === '법인카드' ? esc(r.card) : r.method === '계좌이체' ? esc([r.account, r.holder].filter(Boolean).join(' · ')) : '';
+      const cell = (r, k) => k === 'amount' ? ((r.cur || '원화') === '원화' ? won(r.amount) : esc(r.cur + ' ' + Number(r.amount || 0).toLocaleString('en-US'))) : k === 'evidence' ? esc(r.evidence) + (r.reason ? `<br><small class="sub">${esc(r.reason)}</small>` : '') : k === 'files' ? esc((r.files || []).join(', ')) : k === 'detail' ? detail(r) : esc(r[k]);
+      const ks = [['payee', '지급처'], ['method', '결제방식'], ['detail', '계좌·카드 정보'], ['amount', '금액'], ['evidence', '증빙'], ['files', '첨부']];
+      return `<table class="mini pyv"><tr>${ks.map(k => `<th>${k[1]}</th>`).join('')}</tr>${v.map(r => `<tr>${ks.map(k => `<td>${cell(r, k[0])}</td>`).join('')}</tr>`).join('')}</table>`;
     }
     if (fd.type === 'table') {
       const cols = fd.columns || [];
@@ -564,7 +566,23 @@
   }
   const formOf = id => S.boot.forms.find(f => f.formId === id);
   /** 드롭다운 선택지: 서버 목록(많이 쓴 순) 우선, 없으면 서식에 적힌 options */
-  const newPayee = () => ({ payee: '', account: '', holder: '', cur: '원화', amount: '', evidence: '', reason: '' });
+  const PAY_METHODS = ['계좌이체', '해외이체', '법인카드', '개인카드(환급)'];
+  const WD_ACCOUNTS = ['하나은행 라브재무 112-910029-83304 (주식회사 라브)', '페이오니아 (LAV Co Ltd 글로벌계좌)'];
+  const OVS_FIELDS = [['name', '수취인(예금주)', 'Account holder name', 1], ['bank', '수취 은행명', 'Bank name', 1], ['acct', '계좌번호 / IBAN', 'Account no. / IBAN', 1], ['swift', 'SWIFT Code', 'SWIFT / BIC', 1], ['addr', '은행 주소', 'Bank address'], ['aba', 'ABA / Routing (미국)', '미국 은행일 때'], ['inter', '중개은행 · SWIFT', 'Intermediary bank (있을 때)'], ['note', '송금 참고사항', '예: 인보이스 번호 307447']];
+  const newPayee = () => ({ payee: '', method: '계좌이체', card: '', account: '', holder: '', cur: '원화', amount: '', evidence: '', reason: '', ovs: {} });
+  const cardOpts = () => comboOpts({ list: 'payMethod', byOrg: true }).filter(o => /^법인카드/.test(o)).map(o => o.replace(/^법인카드\s*-\s*/, ''));
+  /** 예전 문서(결제방식이 문서 위에 하나만 있던 때)의 줄에 결제방식 채우기 */
+  function fixPayeeRows(data) {
+    if (!data || !Array.isArray(data.payees)) return;
+    const pm = String(data.payMethod || '');
+    data.payees.forEach(r => {
+      if (!PAY_METHODS.includes(r.method)) {
+        r.method = /개인카드/.test(pm) ? '개인카드(환급)' : /카드/.test(pm) ? '법인카드' : (/해외|송금|T\/T/.test(pm) || (r.cur && r.cur !== '원화')) ? '해외이체' : '계좌이체';
+        if (r.method === '법인카드' && !r.card) r.card = ((pm.match(/법인카드\s*-\s*(.+)$/) || [])[1] || '').trim();
+      }
+      if (!r.ovs || typeof r.ovs !== 'object') r.ovs = {};
+    });
+  }
   const comboOpts = fd => {
     const all = (fd.list && S.boot.options[fd.list]) || fd.options || [];
     if (fd.byOrg) { const og = S.boot.options[fd.list + '@' + ((S.boot.me || {}).orgId || '')]; if (og && og.length) return og; } // 사업장별 목록이 있으면 그것만 (예: 라오 = 라브 법인카드)
@@ -580,7 +598,14 @@
     const defs = {}; (f.fields || []).forEach(fd => { if (fd.def != null) defs[fd.key] = fd.def; if (fd.template) defs[fd.key] = fd.template; if (fd.type === 'payees') defs[fd.key] = [newPayee()]; });
     S.cmp = from || { docId: '', formId, title: '', data: defs, files: [], cc: [], visibility: '', shareWith: [], line: (formId === 'EXP' && S.boot.expFixed) ? [] : clone(((S.boot.defaultLines || {})[formId] || []).length ? S.boot.defaultLines[formId] : saved ? saved.steps : (f.defaultLine || [])) };
     S.cmp.other = {};
-    S.cmp._init = JSON.stringify(S.cmp.data) + '|' + JSON.stringify(S.cmp.line || []);
+    if (formId === 'EXP') {
+      fixPayeeRows(S.cmp.data);
+      if (!Array.isArray(S.cmp.coop)) {
+        const cs = []; (S.cmp.line || []).forEach(s => { if (s.label === '협조') (s.approvers || []).forEach(e => cs.push(e)); });
+        S.cmp.coop = [...new Set(cs)]; S.cmp.line = (S.cmp.line || []).filter(s => s.label !== '협조');
+      }
+    }
+    S.cmp._init = JSON.stringify(S.cmp.data) + '|' + JSON.stringify(S.cmp.line || []) + '|' + JSON.stringify(S.cmp.coop || []);
     if (formId === 'SHP' && S.cmp.data) { const rr = shpRecips(S.cmp.data); if (rr.length) S.cmp.data.recipients = clone(rr); }
     if (!from && saved) S.cmp.cc = clone(saved.cc || []);
     renderCompose();
@@ -589,7 +614,7 @@
     const c = S.cmp, f = formOf(c.formId);
     openSheet(`<div class="ph"><button class="ic" data-a="close-sheet" aria-label="닫기">${icon('x')}</button><span class="chip k-${esc(f.kind)}">${esc(f.kind)}</span><b>${esc(f.name)}</b>${c.editing ? '<small>상신된 문서 내용 수정</small>' : c.docId ? '<small>임시저장 문서</small>' : ''}<span class="grow"></span>${c.docId ? '' : '<button class="btn sm" data-a="new">서식 바꾸기</button>'}</div>
       <div class="pb">
-        ${f.guide ? `<div class="guide">${esc(c.formId === 'EXP' && S.boot.expFixed ? '결재선은 재무(' + (S.boot.expFixed.finance || []).map(e => person(e).name).join('·') + ') → ' + (S.boot.expFixed.leader ? '부서장 → ' : '') + '최정우 대표가 자동으로 들어가요. 필요하면 가운데에 결재자를 추가하세요. 발주 건은 사전승인 기안을 참조 문서로 연결하고, 제목은 비우면 자동으로 만들어져요.' : f.guide)}</div>` : ''}
+        ${f.guide ? `<div class="guide">${esc(c.formId === 'EXP' && S.boot.expFixed ? '결재선은 재무(' + (S.boot.expFixed.finance || []).map(e => person(e).name).join('·') + ') → ' + (S.boot.expFixed.leader ? '부서장 → ' : '') + '최정우 대표가 자동으로 들어가요. 필요하면 가운데에 결재자를, 협조가 필요하면 협조란에 추가하세요(협조자는 대표 결재 전에 함께 승인해요). 발주 건은 사전승인 기안을 참조 문서로 연결하고, 제목은 비우면 자동으로 만들어져요.' : f.guide)}</div>` : ''}
         <div class="cmp-l"><label class="fl${c.formId === 'EXP' ? '' : ' req'} shp-hide a-title"><span>제목${c.formId === 'EXP' ? ' <small class="sub">(비우면 "지급처 · 결제분류 · 금액"으로 자동)</small>' : ''}</span><input id="c-title" value="${esc(c.title)}" maxlength="200" placeholder="${c.formId === 'EXP' ? '비워 두면 자동으로 만들어져요' : '예: 거래처 / 내용 / 금액'}"></label>
         <div id="c-fields" class="a-fields"></div></div><div class="cmp-r">
         <section class="blk ed-hide shp-hide a-files"><h4>${c.formId === 'EXP' ? '기타 첨부 <small class="sub">지급처 줄의 [첨부]로 올린 파일도 여기 모여요 · 드라이브 링크</small>' : '첨부'}${f.attach === 'required' ? ' (필수)' : /^required_unless/.test(f.attach) ? ' (증빙 필수, 증빙없음은 제외)' : ''}</h4><div id="c-files" class="files"></div>
@@ -602,6 +627,7 @@
           <div class="lr"${c.formId === 'EXP' && S.boot.expFixed ? ' style="display:none"' : ''}><select id="c-lines"><option value="">내 결재선 불러오기</option>${S.boot.lines.map(l => `<option value="${esc(l.lineId)}">${esc(l.name)}${l.shared ? ' · 공용' + (l.mine ? '' : ' (' + esc(l.ownerName) + ')') : ''}</option>`).join('')}${((S.boot.defaultLines || {})[c.formId] || []).length || (f.defaultLine || []).length ? '<option value="_default">↺ 기본 결재선으로 되돌리기</option>' : ''}</select>
             <button class="btn sm" data-a="line-save">이 결재선 저장</button></div>
           <div id="c-line"></div></section>
+        ${c.formId === 'EXP' && S.boot.expFixed ? '<section class="blk ed-hide shp-hide a-coop"><h4>협조 <small class="sub">대표 결재 바로 앞에서 함께 승인해요</small></h4><div class="chips" id="c-coop"></div></section>' : ''}
         <section class="blk ed-hide a-cc"><h4>참조자</h4><div class="chips" id="c-cc"></div></section>
         ${S.boot.canShare ? '<section class="blk ed-hide a-share"><h4>공개 범위·공유</h4><div class="chips" id="c-share"></div></section>' : ''}
       </div></div>
@@ -631,11 +657,13 @@
     $$('[data-pk]', box).forEach(el => {
       const row = () => c.data.payees[+el.closest('[data-pi]').dataset.pi];
       el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', () => {
-        row()[el.dataset.pk] = el.dataset.pk === 'amount' ? el.value.replace(/[^\d.]/g, '') : el.value;
+        const r = row(); r[el.dataset.pk] = el.dataset.pk === 'amount' ? el.value.replace(/[^\d.]/g, '') : el.value;
+        if (el.dataset.pk === 'method') { if (r.method === '계좌이체') r.cur = '원화'; else if (r.method === '해외이체' && (!r.cur || r.cur === '원화')) r.cur = 'USD'; if (r.method !== '법인카드') r.card = ''; }
         if (el.tagName === 'SELECT') drawFields();
       });
       if (el.dataset.pk === 'amount') el.addEventListener('blur', () => drawFields());
     });
+    $$('[data-ok]', box).forEach(el => { el.addEventListener('input', () => { const r = c.data.payees[+el.closest('[data-pi]').dataset.pi]; (r.ovs = r.ovs || {})[el.dataset.ok] = el.value; }); });
     $$('[data-pf]', box).forEach(el => { el.onchange = e => { addFiles(Array.from(e.target.files), +el.dataset.pf); e.target.value = ''; }; });
     $$('[data-k]', box).forEach(el => {
       const ev = el.tagName === 'SELECT' ? 'change' : 'input';
@@ -719,25 +747,36 @@
     }
     if (fd.type === 'payees') {
       if (!Array.isArray(S.cmp.data[fd.key]) || !S.cmp.data[fd.key].length) S.cmp.data[fd.key] = [newPayee()];
-      const rows = S.cmp.data[fd.key], opts = comboOpts(fd), curs = fd.currencies || ['원화'], evs = fd.evidence || [];
+      fixPayeeRows(S.cmp.data);
+      const rows = S.cmp.data[fd.key], opts = comboOpts(fd), curs = fd.currencies || ['원화'], evs = fd.evidence || [], methods = fd.methods || PAY_METHODS, cards = cardOpts();
       const fcount = i => S.cmp.files.filter(x => x.row === i).length;
       const tot = {}; rows.forEach(r => { const n = Number(String(r.amount || '').replace(/[^\d.-]/g, '')) || 0; if (n) tot[r.cur || '원화'] = (tot[r.cur || '원화'] || 0) + n; });
       const totTxt = Object.keys(tot).map(k => k === '원화' ? won(tot[k]) : k + ' ' + tot[k].toLocaleString('en-US')).join(' · ');
-      return `<div class="fl${req} full py"><span>${esc(fd.label)} <small class="sub">같은 성격의 비용은 한 장에 여러 곳을 올릴 수 있어요</small></span>
-        <datalist id="dl-py">${opts.map(o => `<option value="${esc(o)}">`).join('')}</datalist>
-        <div class="py-t"><div class="py-r h"><span>지급처</span><span>계좌번호 (은행 포함)</span><span>예금주</span><span>통화</span><span>금액</span><span>증빙</span><span>첨부</span><span></span></div>
-        ${rows.map((r, i) => `<div class="py-r" data-pi="${i}">
-          <input data-pk="payee" list="dl-py" placeholder="지급처 ▾ (직접 입력 가능)" value="${esc(r.payee)}">
-          <input data-pk="account" placeholder="예: 국민 123-456-789012" value="${esc(r.account)}">
-          <input data-pk="holder" placeholder="예금주" value="${esc(r.holder)}">
-          <select data-pk="cur">${curs.map(c => `<option ${c === (r.cur || '원화') ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
-          <input data-pk="amount" inputmode="decimal" placeholder="${(r.cur || '원화') === '원화' ? '원 (VAT 포함)' : (r.cur + ' 금액')}" value="${esc(r.amount != null && r.amount !== '' && !isNaN(Number(r.amount)) ? Number(r.amount).toLocaleString((r.cur || '원화') === '원화' ? 'ko-KR' : 'en-US') : r.amount)}">
-          <select data-pk="evidence"><option value="">증빙 선택</option>${evs.map(e => `<option ${e === r.evidence ? 'selected' : ''}>${esc(e)}</option>`).join('')}</select>
-          <label class="btn sm py-f${fcount(i) ? ' on' : ''}" title="이 지급처의 증빙 파일">${icon('clip')} ${fcount(i) ? fcount(i) + '개' : '첨부'}<input type="file" multiple hidden data-pf="${i}"></label>
-          <button type="button" class="ic" data-a="py-del" data-i="${i}" aria-label="지급처 삭제" ${rows.length < 2 ? 'disabled' : ''}>${icon('x')}</button>
+      const lab = (cls, t, inner, star) => `<label class="py-c ${cls}"><small>${t}${star ? ' <i>*</i>' : ''}</small>${inner}</label>`;
+      const rowHtml = (r, i) => {
+        const m = methods.includes(r.method) ? r.method : '계좌이체', fx = m === '해외이체', bank = m === '계좌이체', corp = m === '법인카드';
+        const cl = fx ? curs.filter(c => c !== '원화') : curs, cur = bank ? '원화' : (cl.includes(r.cur) ? r.cur : cl[0]);
+        r.method = m; r.cur = cur; if (!corp) r.card = '';
+        if (fx) { r.ovs = r.ovs || {}; if (!r.ovs.from) r.ovs.from = WD_ACCOUNTS[0]; }
+        const cardList = r.card && !cards.includes(r.card) ? cards.concat([r.card]) : cards;
+        return `<div class="py-r ${bank ? 'm-bank' : corp ? 'm-card' : 'm-plain'}" data-pi="${i}">
+          ${lab('pc-payee', '지급처', `<input data-pk="payee" list="dl-py" placeholder="지급처 ▾ (직접 입력 가능)" value="${esc(r.payee)}">`, 1)}
+          ${lab('pc-method', '결제방식', `<select data-pk="method">${methods.map(x => `<option ${x === m ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`)}
+          ${bank ? lab('pc-acct', '계좌번호 (은행 포함)', `<input data-pk="account" placeholder="예: 국민 123-456-789012" value="${esc(r.account)}">`) + lab('pc-holder', '예금주', `<input data-pk="holder" placeholder="예금주" value="${esc(r.holder)}">`) : ''}
+          ${corp ? lab('pc-card', '카드', `<select data-pk="card"><option value="">카드 선택</option>${cardList.map(x => `<option ${x === r.card ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`, 1) : ''}
+          ${lab('pc-cur', '통화', bank ? '<div class="py-fixed">원화</div>' : `<select data-pk="cur">${cl.map(c => `<option ${c === cur ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>`)}
+          ${lab('pc-amt', '금액', `<input data-pk="amount" inputmode="decimal" placeholder="${cur === '원화' ? '원 (VAT 포함)' : (cur + ' 금액')}" value="${esc(r.amount != null && r.amount !== '' && !isNaN(Number(r.amount)) ? Number(r.amount).toLocaleString(cur === '원화' ? 'ko-KR' : 'en-US') : r.amount)}">`, 1)}
+          ${lab('pc-ev', '증빙', `<select data-pk="evidence"><option value="">증빙 선택</option>${evs.map(e => `<option ${e === r.evidence ? 'selected' : ''}>${esc(e)}</option>`).join('')}</select>`, 1)}
+          <div class="py-c pc-file"><small>첨부</small><label class="btn sm py-f${fcount(i) ? ' on' : ''}" title="이 지급처의 증빙 파일">${icon('clip')} ${fcount(i) ? fcount(i) + '개' : '첨부'}<input type="file" multiple hidden data-pf="${i}"></label></div>
+          <button type="button" class="ic py-x" data-a="py-del" data-i="${i}" aria-label="지급처 삭제" ${rows.length < 2 ? 'disabled' : ''}>${icon('x')}</button>
+          ${fx ? `<div class="py-ovs"><div class="py-ovs-h">해외계좌 정보 <small>송금 받는 곳 · 은행에서 받은 영문 그대로 입력 (* 필수)</small></div>${OVS_FIELDS.map(o => lab('o-' + o[0], o[1], `<input data-ok="${o[0]}" placeholder="${esc(o[2])}" value="${esc(r.ovs[o[0]])}">`, o[3])).join('')}${lab('o-from', '출금계좌', `<input data-ok="from" list="dl-wd" value="${esc(r.ovs.from)}">`)}</div>` : ''}
           ${r.evidence === '증빙없음' ? `<input class="py-why" data-pk="reason" placeholder="증빙없음 사유 (필수)" value="${esc(r.reason)}">` : ''}
-        </div>`).join('')}</div>
-        <div class="py-foot"><button type="button" class="btn sm" data-a="py-add">+ 지급처 추가</button><span class="grow"></span>${totTxt ? `<b>합계 ${esc(totTxt)}</b>` : ''}</div></div>`;
+        </div>`;
+      };
+      return `<div class="fl${req} full py"><span>${esc(fd.label)}</span>
+        <datalist id="dl-py">${opts.map(o => `<option value="${esc(o)}">`).join('')}</datalist><datalist id="dl-wd">${WD_ACCOUNTS.map(o => `<option value="${esc(o)}">`).join('')}</datalist>
+        <div class="py-t">${rows.map(rowHtml).join('')}</div>
+        <div class="py-foot"><button type="button" class="btn sm" data-a="py-add">+ 지급처 추가</button><small class="sub py-note">같은 성격의 비용은 한 장에 여러 곳을 올릴 수 있어요</small><span class="grow"></span>${totTxt ? `<b>합계 ${esc(totTxt)}</b>` : ''}</div></div>`;
     }
     if (fd.type === 'recipients') {
       const rc = Array.isArray(S.cmp.data[fd.key]) && S.cmp.data[fd.key].length ? S.cmp.data[fd.key] : (S.cmp.data[fd.key] = [{ rname: '', phone: '', addr: '', items: [{ name: '', qty: '1' }] }]);
@@ -778,14 +817,24 @@
   function drawLineFixed() {
     const c = S.cmp, fx = S.boot.expFixed, fixedSet = new Set([...(fx.finance || []), fx.leader, fx.final].filter(Boolean));
     c.line = (c.line || []).filter(s => (s.approvers || []).some(e => !fixedSet.has(e))).map(s => ({ label: '결재', mode: 'AND', approvers: s.approvers.filter(e => !fixedSet.has(e)).slice(0, 1) })).filter(s => s.approvers.length);
-    const node = (tag, names, opt) => `<div class="xl-n${opt && opt.fixed ? ' fixed' : ''}"><small>${opt && opt.fixed ? icon('lock') : ''}${esc(tag)}</small><b>${names}</b>${opt && opt.del != null ? `<button type="button" class="ic" data-a="xl-del" data-i="${opt.del}" aria-label="빼기">${icon('x')}</button>` : ''}</div>`;
+    const ttl = es => [...new Set((Array.isArray(es) ? es : [es]).map(e => person(e).title).filter(Boolean))].join(' · ');
+    const node = (tag, names, opt, es) => `<div class="xl-n${opt && opt.fixed ? ' fixed' : ''}"><small>${opt && opt.fixed ? icon('lock') : ''}${esc(tag)}</small><b>${names}</b>${ttl(es) ? `<em>${esc(ttl(es))}</em>` : ''}${opt && opt.del != null ? `<button type="button" class="ic" data-a="xl-del" data-i="${opt.del}" aria-label="빼기">${icon('x')}</button>` : ''}</div>`;
     const parts = [];
-    if ((fx.finance || []).length) parts.push(node('재무', fx.finance.map(e => esc(person(e).name)).join(', '), { fixed: true }));
-    if (fx.leader) parts.push(node('부서장', esc(person(fx.leader).name), { fixed: true }));
-    c.line.forEach((s, i) => parts.push(node('결재' + (c.line.length > 1 ? ' ' + (i + 1) : ''), esc(person(s.approvers[0]).name), { del: i })));
+    if ((fx.finance || []).length) parts.push(node('재무', fx.finance.map(e => esc(person(e).name)).join(', '), { fixed: true }, fx.finance));
+    if (fx.leader) parts.push(node('부서장', esc(person(fx.leader).name), { fixed: true }, fx.leader));
+    c.line.forEach((s, i) => parts.push(node('결재' + (c.line.length > 1 ? ' ' + (i + 1) : ''), esc(person(s.approvers[0]).name), { del: i }, s.approvers[0])));
     parts.push('<button type="button" class="xl-add" data-a="xl-add" title="결재자 추가">+ 결재자</button>');
-    if (fx.final) parts.push(node('대표', esc(person(fx.final).name), { fixed: true }));
+    if (fx.final) parts.push(node('대표', esc(person(fx.final).name), { fixed: true }, fx.final));
     $('#c-line').innerHTML = `<div class="xl">${parts.join('<span class="xl-ar">→</span>')}</div><p class="sub xl-tip">🔒 표시는 고정이에요. 결재자를 추가하지 않으면 고정된 사람만으로 올라가요.</p>`;
+    drawCoop();
+  }
+  /** 협조: 결재선 사람과 겹치지 않게, 대표 결재 바로 앞 한 단계에서 전원 동시 승인 */
+  function drawCoop() {
+    const box = $('#c-coop'); if (!box) return;
+    const fx = S.boot.expFixed || {}, fixedSet = new Set([...(fx.finance || []), fx.leader, fx.final, S.boot.me.email].filter(Boolean));
+    const lineSet = new Set((S.cmp.line || []).map(s => s.approvers[0]));
+    S.cmp.coop = (S.cmp.coop || []).filter(e => !fixedSet.has(e) && !lineSet.has(e));
+    box.innerHTML = S.cmp.coop.map(e => `<span class="pchip co-chip"><b>${esc(person(e).name)}</b>${person(e).title ? `<em>${esc(person(e).title)}</em>` : ''}<button type="button" data-a="co-del" data-e="${esc(e)}">${icon('x')}</button></span>`).join('') + '<button type="button" class="pchip add" data-a="co-add">+ 협조자</button>';
   }
   function drawLine() {
     if (xFixed()) return drawLineFixed();
@@ -816,7 +865,7 @@
       if (fd.type === 'recipients' && Array.isArray(data[fd.key])) data[fd.key] = data[fd.key].map(r => ({ rname: String(r.rname || '').trim(), phone: String(r.phone || '').trim(), addr: String(r.addr || '').trim(), items: (r.items || []).filter(i => String(i.name || '').trim()).map(i => ({ name: String(i.name).trim(), qty: String(i.qty || '1').replace(/[^\d]/g, '') || '1' })) })).filter(r => r.rname || r.phone || r.addr || r.items.length);
     });
     const ref = (f.fields || []).find(fd => fd.type === 'docref');
-    return { docId: c.docId, formId: c.formId, title: c.title.trim(), data, files: c.files.filter(x => x.fileId || x.url), cc: c.cc, line: c.line, refs: ref ? (data[ref.key] || []) : [], visibility: c.visibility || '', shareWith: c.shareWith || [] };
+    return { docId: c.docId, formId: c.formId, title: c.title.trim(), data, files: c.files.filter(x => x.fileId || x.url), cc: c.cc, line: c.line, coop: c.formId === 'EXP' ? (c.coop || []) : [], refs: ref ? (data[ref.key] || []) : [], visibility: c.visibility || '', shareWith: c.shareWith || [] };
   }
   async function pickRefDoc(key) {
     if (!S.refCands) { const r = await run(() => api('list', { box: 'done', limit: 200 })); S.refCands = r ? r.items : []; }
@@ -1497,7 +1546,9 @@
     'f-del': b => { S.cmp.files.splice(+b.dataset.i, 1); drawFiles(); },
     'py-add': () => { S.cmp.data.payees.push(newPayee()); drawFields(); const e = $$('[data-pk=payee]'); if (e.length) e[e.length - 1].focus(); },
     'py-del': b => { const i = +b.dataset.i, rows = S.cmp.data.payees; if (rows.length < 2) return; rows.splice(i, 1); S.cmp.files.forEach(x => { if (x.row === i) x.row = undefined; else if (x.row > i) x.row--; }); drawFields(); drawFiles(); },
-    'xl-add': async () => { const fx = S.boot.expFixed || {}; const e = await pickPerson('결재자 추가', [...(fx.finance || []), fx.leader, fx.final, S.boot.me.email].filter(Boolean).concat(S.cmp.line.map(s => s.approvers[0]))); if (!e) return; S.cmp.line.push({ label: '결재', mode: 'AND', approvers: [e] }); drawLine(); },
+    'co-add': async () => { const fx = S.boot.expFixed || {}; const e = await pickPerson('협조자 추가', [...(fx.finance || []), fx.leader, fx.final, S.boot.me.email].filter(Boolean).concat(S.cmp.line.map(s => s.approvers[0]), S.cmp.coop || [])); if (!e) return; (S.cmp.coop = S.cmp.coop || []).push(e); drawCoop(); },
+    'co-del': b => { S.cmp.coop = (S.cmp.coop || []).filter(x => x !== b.dataset.e); drawCoop(); },
+    'xl-add': async () => { const fx = S.boot.expFixed || {}; const e = await pickPerson('결재자 추가', [...(fx.finance || []), fx.leader, fx.final, S.boot.me.email].filter(Boolean).concat(S.cmp.line.map(s => s.approvers[0]), S.cmp.coop || [])); if (!e) return; S.cmp.line.push({ label: '결재', mode: 'AND', approvers: [e] }); drawLine(); },
     'xl-del': b => { S.cmp.line.splice(+b.dataset.i, 1); drawLine(); },
     'st-add': async () => { const e = await pickPerson('결재자 선택', []); if (!e) return; S.cmp.line.push({ label: '승인', mode: 'AND', approvers: [e] }); drawLine(); },
     'st-del': b => { S.cmp.line.splice(+b.dataset.i, 1); drawLine(); },

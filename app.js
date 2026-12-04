@@ -366,11 +366,23 @@
   function markRow() { $$('.row').forEach(r => r.classList.toggle('on', !!S.doc && r.dataset.doc === S.doc.doc.docId)); }
 
   // ---------- 문서 보기 ----------
+  // 문서 미리 받기: 목록에서 마우스를 올리면 서버에서 먼저 받아 두고, 열 때는 받아 둔 것을 바로 보여 준 뒤 최신으로 바꾼다
+  const docCache = {}, docWait = {};
+  function prefetchDoc(id) {
+    if (!id || DEMO || docWait[id] || (docCache[id] && Date.now() - docCache[id].t < 60000)) return;
+    docWait[id] = apiRun('get', { docId: id }).then(g => { docCache[id] = { g, t: Date.now() }; return g; }).catch(() => null).finally(() => { delete docWait[id]; });
+  }
   async function openDoc(id) {
     const p = $('#panel'); p.classList.add('open'); document.body.classList.add('doc-open');
-    p.innerHTML = '<div class="placeholder"><div class="spin"></div></div>';
-    const g = await run(() => api('get', { docId: id }));
-    if (!g) return closePanel();
+    const hit = docCache[id] && Date.now() - docCache[id].t < 300000 ? docCache[id].g : null;
+    if (hit) { S.doc = hit; renderDoc(); markRow(); }
+    else p.innerHTML = '<div class="placeholder"><div class="spin"></div></div>';
+    let g = null;
+    if (!hit && docWait[id]) g = await docWait[id];
+    if (!g) g = hit ? await apiRun('get', { docId: id }).catch(() => null) : await run(() => api('get', { docId: id }));
+    if (!g) { if (!hit) closePanel(); return; }
+    docCache[id] = { g, t: Date.now() };
+    if (hit && location.hash !== '#/doc/' + id) return; // 그 사이 다른 화면으로 옮겼으면 그대로 둔다
     S.doc = g; renderDoc(); markRow();
   }
   function closePanel() {
@@ -464,7 +476,7 @@
   function closeDoc2() { S.doc2 = null; document.body.classList.remove('doc2-open'); const p = $('#panel2'); if (p) p.innerHTML = ''; }
   async function afterAct(g, msg, next) {
     if (!g) return;
-    S.doc = g; renderDoc(); toast(msg);
+    S.doc = g; if (g.doc) docCache[g.doc.docId] = { g, t: Date.now() }; renderDoc(); toast(msg);
     if (S.view !== 'list') return;
     await fetchList();
     // 결재했으면 결재 대기함의 다음 문서를 바로 연다
@@ -1657,6 +1669,8 @@
     updateBulk();
   });
   window.addEventListener('hashchange', route);
+  let pfT = 0;
+  document.addEventListener('mouseover', e => { const r = e.target.closest && e.target.closest('[data-doc]'); if (!r || !S.boot) return; clearTimeout(pfT); pfT = setTimeout(() => prefetchDoc(r.dataset.doc), 150); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && S.doc && !$('#dlg').open) { if (S.doc2) closeDoc2(); else ACT['close-doc'](); } });
 
   // ---------- 시작 ----------

@@ -641,7 +641,9 @@
     el.innerHTML = `<span>3.3% 계산</span><b>세전 ${won(r.g)} → 소득세 ${won(r.tax)} + 지방소득세 ${won(r.loc)} → 실지급 ${won(r.net)}</b>`;
   }
   function fieldInput(fd, v) {
-    const req = (fd.required ? ' req' : '') + (/^(textarea|table)$/.test(fd.type) || (fd.type === 'docref' && S.cmp.formId !== 'EXP') || fd.key === 'expType' ? ' full' : ''), k = esc(fd.key);
+    if (fd.labelBy && String(S.cmp.data[fd.labelBy.field] || '') === String(fd.labelBy.eq)) fd = Object.assign({}, fd, { label: fd.labelBy.label });
+    const optNow = fd.optionalIf && String(S.cmp.data[fd.optionalIf.field] || '') === String(fd.optionalIf.eq);
+    const req = (fd.required && !optNow ? ' req' : '') + (/^(textarea|table)$/.test(fd.type) || (fd.type === 'docref' && S.cmp.formId !== 'EXP') || fd.key === 'expType' ? ' full' : ''), k = esc(fd.key);
     if (fd.type === 'combo') {
       const opts = comboOpts(fd), cur = v == null ? '' : String(v), other = !!(S.cmp.other && S.cmp.other[fd.key]) || (cur !== '' && !opts.includes(cur));
       const tn = teamOptCount(fd), ot = `<option value="__other" ${other ? 'selected' : ''}>✎ 직접 입력</option>`, op = o => `<option ${o === cur && !other ? 'selected' : ''}>${esc(o)}</option>`;
@@ -649,11 +651,11 @@
       return `<div class="fl${req}"><span>${esc(fd.label)}</span><select data-k="${k}" data-combo="1"><option value="">선택</option>${fd.otherFirst ? ot : ''}${body}${fd.otherFirst ? '' : ot}</select>
         ${other ? `<input class="combo-in" data-k="${k}" data-combo-in="1" value="${esc(cur)}" placeholder="직접 입력 (자주 쓰면 목록에 자동으로 올라가요)">` : ''}</div>`;
     }
-    if (fd.type === 'select' && fd.display === 'chips') return `<div class="fl${req} full"><span>${esc(fd.label)}</span><div class="chipsel" role="radiogroup">${(fd.options || []).map(o => `<button type="button" role="radio" aria-checked="${o === v}" class="${o === v ? 'on' : ''}" data-chip="${k}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div></div>`;
+    if (fd.type === 'select' && fd.display === 'chips') return `<div class="fl${req}${fd.inline ? '' : ' full'}"><span>${esc(fd.label)}</span><div class="chipsel" role="radiogroup">${(fd.options || []).map(o => `<button type="button" role="radio" aria-checked="${o === v}" class="${o === v ? 'on' : ''}" data-chip="${k}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div></div>`;
     if (fd.type === 'select') return `<label class="fl${req}"><span>${esc(fd.label)}</span><select data-k="${k}"><option value="">선택</option>${(fd.options || []).map(o => `<option ${o === v ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>`;
     if (fd.type === 'textarea') return `<label class="fl${req}"><span>${esc(fd.label)}${fd.templateReq ? ` <small class="sub">(${fd.templateReq.map(esc).join(' · ')} 필수)</small>` : ''}</span><textarea data-k="${k}" rows="${fd.template ? 5 : 4}">${esc(v)}</textarea></label>`;
     if (fd.type === 'date') return `<label class="fl${req}"><span>${esc(fd.label)}</span><input type="date" data-k="${k}" value="${esc(v)}"></label>`;
-    if (fd.type === 'money' || fd.type === 'number') return `<label class="fl${req}"><span>${esc(fd.label)}</span><input inputmode="numeric" data-k="${k}" ${fd.type === 'money' ? 'data-money="1"' : ''} value="${esc(v != null && v !== '' && !isNaN(Number(v)) ? Number(v).toLocaleString('ko-KR') : v)}"></label>`;
+    if (fd.type === 'money' || fd.type === 'number') return `<label class="fl${req}"><span>${esc(fd.label)}</span><input inputmode="numeric" data-k="${k}" ${fd.type === 'money' ? 'data-money="1"' : ''}${fd.placeholder ? ` placeholder="${esc(fd.placeholder)}"` : ''} value="${esc(v != null && v !== '' && !isNaN(Number(v)) ? Number(v).toLocaleString('ko-KR') : v)}"></label>`;
     if (fd.type === 'table') {
       const cols = fd.columns || [];
       if (!Array.isArray(S.cmp.data[fd.key]) || !S.cmp.data[fd.key].length) S.cmp.data[fd.key] = [{}];

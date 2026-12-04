@@ -1647,7 +1647,7 @@ var Engine = (function () {
       orgs: guest ? [] : Org.orgList().map(function (o) { return { orgId: o.orgId, name: o.name, fullName: o.fullName, kind: o.kind, defaultVisibility: o.defaultVisibility, channel: o.channel }; }),
       teams: guest ? [] : Org.teamList().map(function (t) { return { teamId: t.teamId, orgId: t.orgId, name: t.team, driveUrl: t.driveUrl || '' }; }),
       attachFolder: Db.cfg('attachFolderId', '') ? true : false,
-      shipSteps: guest ? [] : (shipSeqOn() ? shipSeq(c) : shipLine(c)), shipSeq: !guest && shipSeqOn(),
+      shipSteps: guest ? [] : (shipSeqOn() ? shipSeq(c) : shipLine(c)), shipSeq: !guest && shipSeqOn(), shipFixed: (!guest && shipSeqOn()) ? shipFixed(c) : null,
       vis: Org.VIS, defaultVis: Org.defaultVisibility(guest ? 'GUEST' : c.user.orgId, c.user.teamId)
     };
   }
@@ -1811,11 +1811,23 @@ var Engine = (function () {
     return leaders;
   }
   /** 차례 결재: 1) 담당 부서장(기안자가 부서장이면 생략) 2) 이정호·이재명·최정우 한 단계(동시 알림, 순서 없이 누구나 먼저, 셋 다 승인하면 완료). 기안자 본인·부서장으로 이미 들어간 사람은 빠짐 */
-  function shipSeq(c) {
+  /** 작성 화면용 고정값: 부서장(고정) → [추가 결재자] → 이정호·이재명·최정우(고정, 동시) */
+  function shipFixed(c) {
+    var leaders = shipLeader(c), leader = leaders.filter(function (e) { return e !== c.email && !shipExcludedRaw(e); })[0];
+    if (leaders.indexOf(c.email) >= 0) leader = '';
+    var grp = [];
+    shipCfg('shipMid', ['이정호', '이재명']).concat(shipCfg('shipFinal', ['최정우'])).forEach(function (e) { if (e !== c.email && e !== leader && grp.indexOf(e) < 0) grp.push(e); });
+    return { leader: leader || '', group: grp };
+  }
+  function shipSeq(c, extra) {
     var mid = shipCfg('shipMid', ['이정호', '이재명']), fin = shipCfg('shipFinal', ['최정우']), seen = {}, out = [];
     seen[c.email] = 1;
     var leader = shipLeader(c).filter(function (e) { return e !== c.email && !shipExcludedRaw(e); })[0];
     if (leader && !shipLeader(c).some(function (e) { return e === c.email; })) { seen[leader] = 1; out.push({ label: '부서장', mode: 'AND', approvers: [leader] }); }
+    // 기안자가 추가한 결재자: 부서장 다음, 고정 세 사람 앞에 한 명씩 차례로 (고정 인원·재무팀·인사팀은 빠짐)
+    var fixed = {}; mid.concat(fin).forEach(function (e) { fixed[e] = 1; });
+    var people = activePeople(c);
+    (extra || []).forEach(function (st) { (st.approvers || []).forEach(function (e) { if (people[e] && !seen[e] && !fixed[e] && !shipExcludedRaw(e)) { seen[e] = 1; out.push({ label: '결재', mode: 'AND', approvers: [e] }); } }); });
     var ap = [], labels = [];
     mid.forEach(function (e) { if (!seen[e]) { seen[e] = 1; ap.push(e); labels.push('결재'); } });
     fin.forEach(function (e) { if (!seen[e]) { seen[e] = 1; ap.push(e); labels.push('대표'); } });
@@ -1836,8 +1848,8 @@ var Engine = (function () {
     return steps;
   }
   /** 출고요청서는 순서 없이 한 단계: 줄에 걸린 누구든 먼저 승인·반려·전결할 수 있고, 전결이 없으면 전원 승인해야 완료. 사람별 표시(결재/협조)는 labels */
-  function shipLineOne(c) {
-    if (shipSeqOn()) return shipSeq(c);
+  function shipLineOne(c, extra) {
+    if (shipSeqOn()) return shipSeq(c, extra);
     var ap = [], labels = [];
     shipLine(c).forEach(function (s) { s.approvers.forEach(function (e) { if (ap.indexOf(e) < 0) { ap.push(e); labels.push(s.label); } }); });
     return ap.length ? [{ label: '결재', mode: 'AND', approvers: ap, labels: labels }] : [];
@@ -1978,7 +1990,7 @@ var Engine = (function () {
       files: Out.checkFiles(d.files || [], c, prev),
       cc: (d.cc || []).filter(function (e) { return people[e] && !(f.formId === 'SHP' && shipExcluded(e)); }), // 출고요청서는 재무팀 제외
       refs: (d.refs || []).slice(0, 10).map(function (r) { return { docId: r.docId, docNo: r.docNo, title: r.title }; }),
-      line: shp ? cleanLine(shipLineOne(c), c) : cleanLine(f.formId === 'EXP' && expFixedOn() && !isGuest(c.user) ? expLine(d.line, c, d.coop) : d.line, c), amount: f.amountField ? num(data[f.amountField]) : '',
+      line: shp ? cleanLine(shipLineOne(c, d.line), c) : cleanLine(f.formId === 'EXP' && expFixedOn() && !isGuest(c.user) ? expLine(d.line, c, d.coop) : d.line, c), amount: f.amountField ? num(data[f.amountField]) : '',
       category: String(data.category || ''), updatedAt: nowIso_()
     };
     var canShare = !!Org.seesAll(c.user);

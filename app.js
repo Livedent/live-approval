@@ -546,7 +546,7 @@
   }
   /** 작성창에 손댄 내용이 있나 (처음 기본값 그대로면 false) */
   function cmpDirty() { const c = S.cmp; if (!c || c.docId) return false; return !!(c.title.trim() || c.files.length || (JSON.stringify(c.data) + '|' + JSON.stringify(c.line || [])) !== c._init); }
-  function hideSheet() { $('#sheet').classList.remove('open', 'editing', 'shpform', 'wideform'); document.body.classList.remove('sheet-open'); S.cmp = null; }
+  function hideSheet() { $('#sheet').classList.remove('open', 'editing', 'shpform', 'wideform', 'expform', 'shpx'); document.body.classList.remove('sheet-open'); S.cmp = null; }
   // byUser = X·바탕 클릭으로 직접 닫음 → 넣어 둔 기록 한 칸을 되돌림. 저장·상신 뒤 닫을 때는 기록만 정리(그 뒤 화면 이동과 충돌하지 않게)
   function closeSheet(byUser) { const had = history.state && history.state.sheet; hideSheet(); if (!had) return; if (byUser) history.back(); else history.replaceState(null, '', location.href); }
   window.addEventListener('popstate', async () => {
@@ -618,7 +618,7 @@
     if (!f) return toast('서식을 찾을 수 없습니다', true);
     const saved = S.boot.lines.find(l => l.formId === formId);
     const defs = {}; (f.fields || []).forEach(fd => { if (fd.def != null) defs[fd.key] = fd.def; if (fd.template) defs[fd.key] = fd.template; if (fd.type === 'payees') defs[fd.key] = [newPayee()]; if (fd.type === 'wdacct') defs[fd.key] = comboOpts(fd)[0] || ''; });
-    S.cmp = from || { docId: '', formId, title: '', data: defs, files: [], cc: [], visibility: '', shareWith: [], line: (formId === 'EXP' && S.boot.expFixed) ? [] : clone(((S.boot.defaultLines || {})[formId] || []).length ? S.boot.defaultLines[formId] : saved ? saved.steps : (f.defaultLine || [])) };
+    S.cmp = from || { docId: '', formId, title: '', data: defs, files: [], cc: [], visibility: '', shareWith: [], line: ((formId === 'EXP' && S.boot.expFixed) || (formId === 'SHP' && S.boot.shipFixed)) ? [] : clone(((S.boot.defaultLines || {})[formId] || []).length ? S.boot.defaultLines[formId] : saved ? saved.steps : (f.defaultLine || [])) };
     S.cmp.other = {};
     if (formId === 'EXP') {
       fixPayeeRows(S.cmp.data);
@@ -644,9 +644,9 @@
           <label class="btn sm">사진 촬영<input type="file" accept="image/*" capture="environment" hidden id="c-cam"></label>
           <button type="button" class="btn sm" data-a="link-add">${icon('clip')} 드라이브 링크 추가</button>${myTeamDrive() ? `<a class="btn sm" href="${esc(myTeamDrive())}" target="_blank" rel="noopener">우리 부서 폴더 열기</a>` : ''}</div>
           <p class="sub" style="margin:6px 0 0;font-size:12px">큰 파일은 부서 폴더에 올린 뒤 링크를 붙여 넣으세요. 링크는 드라이브 공유 설정대로 열려요(결재자에게 공유되어 있어야 함).</p></section>`}
-        <section class="blk ed-hide shp-only"><h4>결재선 (자동${S.boot.shipSeq ? ' · 차례대로' : ' · 순서 없음'})</h4><div class="autoline${S.boot.shipSeq ? ' seq' : ''}">${S.boot.shipSeq ? '<span class="al me"><small>기안</small><b>' + esc(S.boot.me.name) + '</b></span><span class="al-ar">→</span>' : ''}${(S.boot.shipSteps || []).map(st => `<span class="al"><small>${st.approvers.length > 1 ? '동시 · 누구나 먼저' : esc(st.label)}</small><b>${st.approvers.map(e => esc(person(e).name)).join(' · ')}</b></span>`).join(S.boot.shipSeq ? '<span class="al-ar">→</span>' : '')}</div><p class="sub" style="margin:6px 0 0;font-size:12px">${S.boot.shipSeq ? '자동으로 지정돼요. 부서장이 승인하면 이정호·이재명·최정우 대표에게 동시에 알림이 가고, 세 사람은 순서 없이 누구나 먼저 결재할 수 있어요(모두 승인하면 완료). 기안자가 부서장이면 부서장 단계는 생략돼요.' : '자동으로 지정돼요. 순서 없이 누구든 먼저 결재할 수 있고, 누구나 전결도 할 수 있어요. (전결이 없으면 협조 포함 전원 승인)'}</p></section>
-        <section class="blk ed-hide shp-hide a-line"><h4>결재선${c.formId === 'EXP' ? (S.boot.expFixed ? ' <small class="sub">왼쪽부터 차례로 결재 · 가운데에 결재자를 추가할 수 있어요</small>' : ' <small class="sub">기본: 재무 협조 → 부서장 → 최정우 대표 · 누구나 바꿀 수 있어요</small>') : ''}</h4>
-          <div class="lr"${c.formId === 'EXP' && S.boot.expFixed ? ' style="display:none"' : ''}><select id="c-lines"><option value="">내 결재선 불러오기</option>${S.boot.lines.map(l => `<option value="${esc(l.lineId)}">${esc(l.name)}${l.shared ? ' · 공용' + (l.mine ? '' : ' (' + esc(l.ownerName) + ')') : ''}</option>`).join('')}${((S.boot.defaultLines || {})[c.formId] || []).length || (f.defaultLine || []).length ? '<option value="_default">↺ 기본 결재선으로 되돌리기</option>' : ''}</select>
+        <section class="blk ed-hide shp-only${S.boot.shipFixed ? ' shpx-hide' : ''}"><h4>결재선 (자동${S.boot.shipSeq ? ' · 차례대로' : ' · 순서 없음'})</h4><div class="autoline${S.boot.shipSeq ? ' seq' : ''}">${S.boot.shipSeq ? '<span class="al me"><small>기안</small><b>' + esc(S.boot.me.name) + '</b></span><span class="al-ar">→</span>' : ''}${(S.boot.shipSteps || []).map(st => `<span class="al"><small>${st.approvers.length > 1 ? '동시 · 누구나 먼저' : esc(st.label)}</small><b>${st.approvers.map(e => esc(person(e).name)).join(' · ')}</b></span>`).join(S.boot.shipSeq ? '<span class="al-ar">→</span>' : '')}</div><p class="sub" style="margin:6px 0 0;font-size:12px">${S.boot.shipSeq ? '자동으로 지정돼요. 부서장이 승인하면 이정호·이재명·최정우 대표에게 동시에 알림이 가고, 세 사람은 순서 없이 누구나 먼저 결재할 수 있어요(모두 승인하면 완료). 기안자가 부서장이면 부서장 단계는 생략돼요.' : '자동으로 지정돼요. 순서 없이 누구든 먼저 결재할 수 있고, 누구나 전결도 할 수 있어요. (전결이 없으면 협조 포함 전원 승인)'}</p></section>
+        <section class="blk ed-hide ${c.formId === 'SHP' && S.boot.shipFixed ? '' : 'shp-hide '}a-line"><h4>결재선${c.formId === 'SHP' && S.boot.shipFixed ? ' <small class="sub">부서장 → 추가 결재자 → 이정호·이재명·최정우(동시)</small>' : ''}${c.formId === 'EXP' ? (S.boot.expFixed ? ' <small class="sub">왼쪽부터 차례로 결재 · 가운데에 결재자를 추가할 수 있어요</small>' : ' <small class="sub">기본: 재무 협조 → 부서장 → 최정우 대표 · 누구나 바꿀 수 있어요</small>') : ''}</h4>
+          <div class="lr"${(c.formId === 'EXP' && S.boot.expFixed) || (c.formId === 'SHP' && S.boot.shipFixed) ? ' style="display:none"' : ''}><select id="c-lines"><option value="">내 결재선 불러오기</option>${S.boot.lines.map(l => `<option value="${esc(l.lineId)}">${esc(l.name)}${l.shared ? ' · 공용' + (l.mine ? '' : ' (' + esc(l.ownerName) + ')') : ''}</option>`).join('')}${((S.boot.defaultLines || {})[c.formId] || []).length || (f.defaultLine || []).length ? '<option value="_default">↺ 기본 결재선으로 되돌리기</option>' : ''}</select>
             <button class="btn sm" data-a="line-save">이 결재선 저장</button></div>
           <div id="c-line"></div></section>
         ${c.formId === 'EXP' && S.boot.expFixed ? '<section class="blk ed-hide shp-hide a-coop"><h4>협조 <small class="sub">대표 결재 바로 앞에서 함께 승인해요</small></h4><div class="chips" id="c-coop"></div></section>' : ''}
@@ -658,7 +658,8 @@
     $('#c-title').oninput = e => { c.title = e.target.value; };
     $('#sheet').classList.toggle('shpform', c.formId === 'SHP');
     $('#sheet').classList.toggle('wideform', c.formId !== 'SHP');
-    $('#sheet').classList.toggle('expform', c.formId === 'EXP');
+    $('#sheet').classList.toggle('expform', c.formId === 'EXP' || (c.formId === 'SHP' && !!S.boot.shipFixed));
+    $('#sheet').classList.toggle('shpx', c.formId === 'SHP' && !!S.boot.shipFixed);
     $('#c-lines').onchange = e => {
       const v = e.target.value; if (!v) return;
       const l = v === '_default' ? { steps: ((S.boot.defaultLines || {})[c.formId] || []).length ? S.boot.defaultLines[c.formId] : f.defaultLine, cc: [] } : S.boot.lines.find(x => x.lineId === v);
@@ -851,22 +852,25 @@
       drawFiles(); if (row != null && $('#c-files')) drawFields();
     }
   }
-  const xFixed = () => S.cmp && S.cmp.formId === 'EXP' && S.boot.expFixed;
+  const xFixed = () => S.cmp && ((S.cmp.formId === 'EXP' && S.boot.expFixed) || (S.cmp.formId === 'SHP' && S.boot.shipFixed));
+  /** 지금 서식의 고정 인원(빼거나 다시 넣을 수 없는 사람) */
+  const fixedPeople = () => { if (!S.cmp) return []; if (S.cmp.formId === 'SHP') { const f = S.boot.shipFixed || {}; return [f.leader].concat(f.group || []).filter(Boolean); } const f = S.boot.expFixed || {}; return [...(f.finance || []), f.leader, f.final].filter(Boolean); };
   /** 지출결의서 결재선: 왼쪽 → 오른쪽. 재무(고정) → 부서장(고정) → 추가한 결재자 → [+ 결재자 추가] → 최정우 대표(고정) */
   function drawLineFixed() {
-    const c = S.cmp, fx = S.boot.expFixed, fixedSet = new Set([...(fx.finance || []), fx.leader, fx.final].filter(Boolean));
+    const c = S.cmp, shp = c.formId === 'SHP', fx = (shp ? S.boot.shipFixed : S.boot.expFixed) || {}, fixedSet = new Set(fixedPeople());
     c.line = (c.line || []).filter(s => (s.approvers || []).some(e => !fixedSet.has(e))).map(s => ({ label: '결재', mode: 'AND', approvers: s.approvers.filter(e => !fixedSet.has(e)).slice(0, 1) })).filter(s => s.approvers.length);
     const ttl = es => [...new Set((Array.isArray(es) ? es : [es]).map(e => person(e).title).filter(Boolean))].join(' · ');
     const node = (tag, names, opt, es) => `<div class="xl-n${opt && opt.fixed ? ' fixed' : ''}"><small>${opt && opt.fixed ? icon('lock') : ''}${esc(tag)}</small><b>${names}</b>${ttl(es) ? `<em>${esc(ttl(es))}</em>` : ''}${opt && opt.del != null ? `<button type="button" class="ic" data-a="xl-del" data-i="${opt.del}" aria-label="빼기">${icon('x')}</button>` : ''}</div>`;
     const parts = [];
-    if ((fx.finance || []).length) parts.push(node('재무', fx.finance.map(e => esc(person(e).name)).join(', '), { fixed: true }, fx.finance));
+    if (!shp && (fx.finance || []).length) parts.push(node('재무', fx.finance.map(e => esc(person(e).name)).join(', '), { fixed: true }, fx.finance));
     if (fx.leader) parts.push(node('부서장', esc(person(fx.leader).name), { fixed: true }, fx.leader));
     c.line.forEach((s, i) => parts.push(node('결재' + (c.line.length > 1 ? ' ' + (i + 1) : ''), esc(person(s.approvers[0]).name), { del: i }, s.approvers[0])));
     parts.push('<button type="button" class="xl-add" data-a="xl-add" title="결재자 추가">+ 결재자</button>');
-    if (fx.final) parts.push(node('대표', esc(person(fx.final).name), { fixed: true }, fx.final));
-    const myLines = (S.boot.lines || []).filter(l => l.mine && (!l.formId || l.formId === 'EXP'));
+    if (!shp && fx.final) parts.push(node('대표', esc(person(fx.final).name), { fixed: true }, fx.final));
+    if (shp && (fx.group || []).length) parts.push(`<div class="xl-g"><small>${icon('lock')}동시 · 누구나 먼저</small><div class="xl-gi">${fx.group.map(e => node(e === (fx.group[fx.group.length - 1]) ? '대표' : '결재', esc(person(e).name), { fixed: true }, e)).join('')}</div></div>`);
+    const myLines = (S.boot.lines || []).filter(l => l.mine && (!l.formId || l.formId === c.formId));
     $('#c-line').innerHTML = `<div class="xl-tools"><select id="xl-lines"><option value="">★ 내 결재선 불러오기${myLines.length ? ' (' + myLines.length + ')' : ''}</option>${myLines.map(l => `<option value="${esc(l.lineId)}">${esc(l.name)}</option>`).join('')}</select><button type="button" class="btn sm" data-a="xl-save">${icon('save')} 지금 결재선 저장</button></div>
-      <div class="xl">${parts.join('<span class="xl-ar">→</span>')}</div><p class="sub xl-tip">🔒 표시는 고정이에요. 결재자를 추가하지 않으면 고정된 사람만으로 올라가요.</p>`;
+      <div class="xl">${parts.join('<span class="xl-ar">→</span>')}</div><p class="sub xl-tip">🔒 표시는 고정이에요. 결재자를 추가하지 않으면 고정된 사람만으로 올라가요.${shp ? ' 고정 세 사람은 순서 없이 누구나 먼저 결재할 수 있어요.' : ''}</p>`;
     $('#xl-lines').onchange = e => {
       const l = (S.boot.lines || []).find(x => x.lineId === e.target.value); if (!l) return;
       c.line = (l.steps || []).filter(st => st.label !== '협조').flatMap(st => st.approvers.map(a => ({ label: '결재', mode: 'AND', approvers: [a] })));
@@ -1598,15 +1602,15 @@
     'xl-save': async () => {
       const c = S.cmp, steps = (c.line || []).map(st => ({ label: '결재', mode: 'AND', approvers: st.approvers })).concat((c.coop || []).length ? [{ label: '협조', mode: 'AND', approvers: c.coop }] : []);
       if (!steps.length && !(c.cc || []).length) return toast('추가한 결재자·협조자·참조자가 없어요. 먼저 넣은 뒤 저장해 주세요', true);
-      const name = await ask('내 결재선 이름', { line: true, required: true, placeholder: '예: 마케팅 광고비, 해외 송금', ok: '저장', text: '지금 넣은 결재자 · 협조자 · 참조자를 저장해요. (재무 · 부서장 · 대표는 자동이라 저장하지 않아요)' });
+      const name = await ask('내 결재선 이름', { line: true, required: true, placeholder: '예: 마케팅 광고비, 해외 송금', ok: '저장', text: '지금 넣은 결재자 · 협조자 · 참조자를 저장해요. (고정된 사람은 자동이라 저장하지 않아요)' });
       if (!name) return;
-      const l = await run(() => api('lineSave', { name, formId: 'EXP', steps, cc: c.cc || [] }));
+      const l = await run(() => api('lineSave', { name, formId: c.formId, steps, cc: c.cc || [] }));
       if (l) { l.mine = true; S.boot.lines.push(l); toast('"' + name + '" 결재선을 저장했어요'); drawLine(); }
     },
     'date-pick': b => { const i = b.parentNode.querySelector('input[type=date]'); if (i) { try { i.showPicker(); } catch (e) { i.focus(); } } },
     'co-add': async () => { const fx = S.boot.expFixed || {}; const e = await pickPerson('협조자 추가', [...(fx.finance || []), fx.leader, fx.final, S.boot.me.email].filter(Boolean).concat(S.cmp.line.map(s => s.approvers[0]), S.cmp.coop || [])); if (!e) return; (S.cmp.coop = S.cmp.coop || []).push(e); drawCoop(); },
     'co-del': b => { S.cmp.coop = (S.cmp.coop || []).filter(x => x !== b.dataset.e); drawCoop(); },
-    'xl-add': async () => { const fx = S.boot.expFixed || {}; const e = await pickPerson('결재자 추가', [...(fx.finance || []), fx.leader, fx.final, S.boot.me.email].filter(Boolean).concat(S.cmp.line.map(s => s.approvers[0]), S.cmp.coop || [])); if (!e) return; S.cmp.line.push({ label: '결재', mode: 'AND', approvers: [e] }); drawLine(); },
+    'xl-add': async () => { const e = await pickPerson('결재자 추가', fixedPeople().concat([S.boot.me.email], S.cmp.line.map(s => s.approvers[0]), S.cmp.coop || [])); if (!e) return; S.cmp.line.push({ label: '결재', mode: 'AND', approvers: [e] }); drawLine(); },
     'xl-del': b => { S.cmp.line.splice(+b.dataset.i, 1); drawLine(); },
     'st-add': async () => { const e = await pickPerson('결재자 선택', []); if (!e) return; S.cmp.line.push({ label: '승인', mode: 'AND', approvers: [e] }); drawLine(); },
     'st-del': b => { S.cmp.line.splice(+b.dataset.i, 1); drawLine(); },

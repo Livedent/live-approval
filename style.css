@@ -838,3 +838,19 @@ body.doc2-open .panel2 { display: flex; }
 /* v0.10.8 출고요청서: 제품 추가 버튼 음영 */
 .btn.rcp-item-add { background: var(--pri-w); border: 1px dashed #b9c8f8; color: var(--pri); font-weight: 600; }
 .btn.rcp-item-add:hover { background: #dfe7ff; }
+
+/* v0.10.9 출고요청서: 결재선 맨 위 (지결과 같은 모양) */
+#sheet.shpx .shpx-hide { display: none !important; }
+@media (min-width: 1100px) {
+  #sheet.expform.shpx { width: min(1240px, 96vw); }
+  #sheet.expform.shpx .pb { grid-template-areas: "guide guide guide" "line line cc" "title title title" "fields fields fields" "files files share"; }
+  #sheet.expform.shpx #c-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.xl-g { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px 8px; border: 1.5px solid #c9d6fb; border-radius: 12px; background: #f4f7ff; }
+.xl-g > small { display: flex; align-items: center; gap: 3px; font-size: 11px; color: var(--pri); font-weight: 700; }
+.xl-g > small .ico { width: 11px; height: 11px; }
+.xl-gi { display: flex; gap: 6px; }
+.xl-gi .xl-n { min-width: 110px; }
+/* 새로운 받는 사람 추가: 초록 음영 */
+.btn[data-a="rcp-add"] { background: #ecfaf2; border: 1px dashed #9fdcbc; color: #138a52; font-weight: 600; }
+.btn[data-a="rcp-add"]:hover { background: #dcf5e7; }

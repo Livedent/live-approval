@@ -1810,16 +1810,16 @@ var Engine = (function () {
     Db.rows('Users').forEach(function (u) { if (u.status === 'active' && u.teamId === c.user.teamId && truthy_(u.isLeader) && leaders.indexOf(u.email) < 0) leaders.push(u.email); });
     return leaders;
   }
-  /** 차례 결재: 1) 담당 부서장(기안자가 부서장이면 생략) 2) 이정호·이재명 한 단계(동시 알림, 둘 다 승인) 3) 최정우 대표. 기안자 본인·앞 단계에 이미 있는 사람은 빠짐 */
+  /** 차례 결재: 1) 담당 부서장(기안자가 부서장이면 생략) 2) 이정호·이재명·최정우 한 단계(동시 알림, 순서 없이 누구나 먼저, 셋 다 승인하면 완료). 기안자 본인·부서장으로 이미 들어간 사람은 빠짐 */
   function shipSeq(c) {
     var mid = shipCfg('shipMid', ['이정호', '이재명']), fin = shipCfg('shipFinal', ['최정우']), seen = {}, out = [];
     seen[c.email] = 1;
     var leader = shipLeader(c).filter(function (e) { return e !== c.email && !shipExcludedRaw(e); })[0];
     if (leader && !shipLeader(c).some(function (e) { return e === c.email; })) { seen[leader] = 1; out.push({ label: '부서장', mode: 'AND', approvers: [leader] }); }
-    var m = mid.filter(function (e) { if (seen[e]) return false; seen[e] = 1; return true; });
-    if (m.length) out.push({ label: '결재', mode: 'AND', approvers: m });
-    var f = fin.filter(function (e) { if (seen[e]) return false; seen[e] = 1; return true; });
-    if (f.length) out.push({ label: '대표', mode: 'AND', approvers: f });
+    var ap = [], labels = [];
+    mid.forEach(function (e) { if (!seen[e]) { seen[e] = 1; ap.push(e); labels.push('결재'); } });
+    fin.forEach(function (e) { if (!seen[e]) { seen[e] = 1; ap.push(e); labels.push('대표'); } });
+    if (ap.length) out.push({ label: '결재', mode: 'AND', approvers: ap, labels: labels });
     return out;
   }
   /** 출고요청서 결재선(자동, 사람별): 기안자의 부서장(결재) → 기본 결재(최형철·이재명·최정우) → 협조(이정호). 같은 사람은 한 번만, 협조로 정한 사람은 항상 협조 */
@@ -3284,6 +3284,12 @@ function upgrade_() {
     if (shp18) Db.update('Forms', shp18, { guide: SHP_GUIDE_SEQ });
     Db.setCfg('formsVersion', 18, '서식 항목 버전 (자동)');
   }
+  // v0.10.7: 출고요청서 안내 문구(이정호·이재명·최정우 동시) — 한 번만
+  if (Number(Db.cfg('formsVersion', 0)) < 19) {
+    var shp19 = Db.one('Forms', 'formId', 'SHP');
+    if (shp19) Db.update('Forms', shp19, { guide: SHP_GUIDE_SEQ });
+    Db.setCfg('formsVersion', 19, '서식 항목 버전 (자동)');
+  }
   // v0.10.3: 결제방식 3가지(계좌이체(국내)·해외이체·카드결제), 카드 = 법인/개인사업장 — 한 번만
   if (Number(Db.cfg('formsVersion', 0)) < 17) {
     var exp17 = Db.one('Forms', 'formId', 'EXP');
@@ -3428,7 +3434,7 @@ var EXP_TYPE_FIELD = { key: 'expType', label: '지출 유형 (업체 = 사업자
  * 입력 칸은 가능한 한 드롭다운으로. type 'combo' = 자주 쓰는 값 드롭다운 + '직접 입력'. list = Options 탭의 목록 이름.
  * def = 새 문서의 기본값, showIf = 조건부 표시.
  */
-var SHP_GUIDE_SEQ = '출고 목적을 고르고, 받는 사람(이름·연락처·주소)을 한 줄로 적은 뒤 그 사람에게 보낼 제품을 고르세요. 사람을 추가하면 새 받는 곳, 같은 사람에게 제품을 더 보내려면 "제품 추가"를 누르세요. 결재선은 자동으로 정해져요: 담당 부서장 → 이정호·이재명(동시) → 최정우 대표 (기안자가 부서장이면 부서장 단계는 생략). 상신하면 발송리스트 시트에 "예정"으로 들어가고 최종 승인되면 "승인"으로 바뀝니다. 내용을 고칠 땐 시트가 아니라 이 문서의 "내용 수정"을 쓰세요.';
+var SHP_GUIDE_SEQ = '출고 목적을 고르고, 받는 사람(이름·연락처·주소)을 한 줄로 적은 뒤 그 사람에게 보낼 제품을 고르세요. 사람을 추가하면 새 받는 곳, 같은 사람에게 제품을 더 보내려면 "제품 추가"를 누르세요. 결재선은 자동으로 정해져요: 담당 부서장 → 이정호·이재명·최정우 대표(동시, 누구나 먼저 결재) (기안자가 부서장이면 부서장 단계는 생략). 상신하면 발송리스트 시트에 "예정"으로 들어가고 최종 승인되면 "승인"으로 바뀝니다. 내용을 고칠 땐 시트가 아니라 이 문서의 "내용 수정"을 쓰세요.';
 var SHP_FIELDS = [
   { key: 'category', label: '출고 목적', type: 'select', options: ['공구 샘플', '영업 샘플', '올리브영·쿠팡 납품', '해외 발송', 'AS 교환', '인플루언서', '기타'], required: true },
   { key: 'reason', label: '구분 상세 (생략 가능)', type: 'text', phBy: { '공구 샘플': '예: 공구 셀러·기간 (포도마미, 12/9~12/11)', '영업 샘플': '예: 영업 대상·내용 (○○몰 입점 제안용)', '올리브영·쿠팡 납품': '예: B2B 출고 내용 (올리브영 정기 발주, PO번호·수량)', '해외 발송': '예: 발송 대상·내용 (에어포스트 입고분)', 'AS 교환': '예: 증상·접수 내용 (전동칫솔 방전불량)', '인플루언서': '예: 인스타 계정·협업 내용' }, ph: '출고 목적에 맞게 적어 주세요 (생략해도 돼요)' },

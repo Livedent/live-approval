@@ -31,6 +31,7 @@ var ROUTES = {
   teams: function () { return Org.publicTeams(); },
   register: function (d, c) { return Org.register(d, c); },
   boot: function (d, c) { var b = Engine.boot(c); if (d.withDash && !b.guest) b.dash = Dash.mine(d, c); return b; },
+  formsUpgrade: function (d, c) { if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다'); var r = upgradeForms14_(); Db.flush(); return r; },
   dbFlush: function (d, c) { if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다'); Db.flush(); return { ok: true }; },
   list: function (d, c) { return Engine.list(d, c); },
   get: function (d, c) { return Engine.getDoc(d.docId, c); },
@@ -169,6 +170,28 @@ function prop_(k) { return PropertiesService.getScriptProperties().getProperty(k
 function nowIso_() { return new Date().toISOString(); }
 function truthy_(v) { return v === true || /^(y|yes|true|1|o)$/i.test(String(v == null ? '' : v).trim()); }
 function esc_(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (ch) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]; }); }
+
+
+/** v0.14 서식 칸 조건: { field, eq: 값 또는 [값...] } / { field, ne: 값 또는 [값...] }. 없으면 true */
+function condOk_(c, data) {
+  if (!c) return true;
+  var v = String((data || {})[c.field] == null ? '' : data[c.field]);
+  if (c.eq !== undefined) return [].concat(c.eq).map(String).indexOf(v) >= 0;
+  if (c.ne !== undefined) return [].concat(c.ne).map(String).indexOf(v) < 0;
+  return true;
+}
+/** 서식 칸이 지금 보이는가 */
+function fieldShown_(fd, data) { return condOk_(fd.showIf, data); }
+/** 서식 칸이 지금 필수인가 (required + optionalIf / reqIf) */
+function fieldReq_(fd, data) {
+  if (fd.reqIf) return condOk_(fd.reqIf, data);
+  return !!fd.required && !(fd.optionalIf && condOk_(fd.optionalIf, data));
+}
+/** 서식 칸 이름 (labelMap = { field, map: { 값: 이름 } }) */
+function fieldLabel_(fd, data) {
+  var m = fd.labelMap; if (!m) return fd.label;
+  var v = String((data || {})[m.field] || ''); return (m.map && m.map[v]) || fd.label;
+}
 
 // ===== Db.gs =====
 /**
@@ -1653,7 +1676,7 @@ var Engine = (function () {
   }
   function boot(c) {
     var guest = isGuest(c.user);
-    var forms = Db.rows('Forms').filter(function (f) { return truthy_(f.active); })
+    var forms = Db.rows('Forms').filter(function (f) { return truthy_(f.active) && formAllowed(f, c); })
       .sort(function (a, b) { return a.order - b.order; })
       .map(function (f) {
         return { formId: f.formId, name: f.name, kind: f.kind, financeCoop: !guest && truthy_(f.financeCoop), attach: f.attach, amountField: f.amountField, guide: guest ? '' : f.guide, fields: f.fields, defaultLine: guest ? [] : f.defaultLine };
@@ -1678,6 +1701,7 @@ var Engine = (function () {
       teams: guest ? [] : Org.teamList().map(function (t) { return { teamId: t.teamId, orgId: t.orgId, name: t.team, driveUrl: t.driveUrl || '' }; }),
       attachFolder: Db.cfg('attachFolderId', '') ? true : false,
       shipSteps: guest ? [] : (shipSeqOn() ? shipSeq(c) : shipLine(c)), shipSeq: !guest && shipSeqOn(), shipFixed: (!guest && shipSeqOn()) ? shipFixed(c) : null,
+      payCeos: (!guest && payAllowed(c)) ? payCeos() : null,
       vis: Org.VIS, defaultVis: Org.defaultVisibility(guest ? 'GUEST' : c.user.orgId, c.user.teamId)
     };
   }
@@ -1769,11 +1793,12 @@ var Engine = (function () {
       if (d.status && x.status !== d.status) return false;
       if (d.orgId && x.orgId !== d.orgId) return false;
       if (d.teamId && x.teamId !== d.teamId) return false;
+      if (d.biz && String((x.data || {}).biz || '') !== String(d.biz)) return false; // v0.13.0 결제 사업장
       var day = String(x.submittedAt || x.createdAt).slice(0, 10);
       if (d.from && day < d.from) return false;
       if (d.to && day > d.to) return false;
       if (who && String(x.authorName || '').replace(/\s+/g, '').toLowerCase().indexOf(who) < 0) return false;
-      if (q) { var dt = x.data || {}; var hay = [x.title, x.docNo, x.authorName, x.formName, x.category, dt.payee, dt.acct, (dt.recipients || []).map(function (r) { return r.rname; }).join(' ')].join(' ').toLowerCase(); if (hay.indexOf(q) < 0) return false; }
+      if (q) { var dt = x.data || {}; var hay = [x.title, x.docNo, x.authorName, x.formName, x.category, dt.payee, dt.acct, dt.biz, (dt.recipients || []).map(function (r) { return r.rname; }).join(' ')].join(' ').toLowerCase(); if (hay.indexOf(q) < 0) return false; }
       return true;
     }).sort(function (a, b) { return String(b.submittedAt || b.createdAt) > String(a.submittedAt || a.createdAt) ? 1 : -1; });
     var off = Number(d.offset || 0), lim = Math.min(Number(d.limit || 100), 500);
@@ -1782,7 +1807,7 @@ var Engine = (function () {
       items: docs.slice(off, off + lim).map(function (x) {
         return {
           docId: x.docId, docNo: x.docNo, formId: x.formId, formName: x.formName, kind: x.kind, title: x.title, authorName: x.authorName, team: Org.teamName(x.teamId) || x.team, org: Org.orgName(x.orgId), visibility: x.visibility,
-          sample: x.source === 'sample', legacy: x.source === 'legacy', amount: x.amount, category: x.category, status: x.status, submittedAt: x.submittedAt, createdAt: x.createdAt, doneAt: x.doneAt,
+          sample: x.source === 'sample', legacy: x.source === 'legacy', biz: String((x.data || {}).biz || ''), amount: x.amount, category: x.category, status: x.status, submittedAt: x.submittedAt, createdAt: x.createdAt, doneAt: x.doneAt,
           line: st(x).slice().sort(function (a, b) { return a.seq - b.seq; }).map(function (r) { return { n: r.approverName, s: r.status, l: r.label, k: truthy_(r.locked) }; })
         };
       }),
@@ -1934,7 +1959,9 @@ var Engine = (function () {
     }).filter(function (s) { return s.approvers.length; });
   }
   /** 지출결의서 제목을 비우면: [구분] 지급처 · 결제분류 · 금액원 */
-  function autoTitle(f, data) {
+  function autoTitle(f, data, c) {
+    if (f.formId === 'DRF') return drfTitle(data, c);
+    if (f.formId === 'PAY') return payTitle(data);
     if (f.formId !== 'EXP') return '';
     var cat = String(data.category || ''), parts = [];
     if (data.payee) parts.push(String(data.payee).trim());
@@ -1944,6 +1971,70 @@ var Engine = (function () {
     else if (a !== '' && a > 0) parts.push(Number(a).toLocaleString('ko-KR') + '원');
     if (!parts.length) return '';
     return (cat && cat !== '일반' ? '[' + cat + '] ' : '') + parts.join(' · ');
+  }
+  function wonTxt(v) { var a = num(v); return a !== '' && a > 0 ? Number(a).toLocaleString('ko-KR') + '원' : ''; }
+  function mmdd(s) { s = String(s || ''); return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(5, 7) + '.' + s.slice(8, 10) : s; }
+  /** v0.14 기안서 템플릿별 자동 제목 (자유 기안은 직접 입력) */
+  function drfTitle(d, c) {
+    var j = function (a) { return a.filter(function (x) { return x != null && String(x).trim() !== ''; }).map(function (x) { return String(x).trim(); }).join(' · '); };
+    var cat = String(d.category || ''), team = (c && c.user && c.user.team) || '', me = (c && c.user && c.user.name) || '';
+    var period = mmdd(d.startDate) + (d.endDate && d.endDate !== d.startDate ? '~' + mmdd(d.endDate) : '');
+    switch (cat) {
+      case '회식': return '[회식] ' + j([team, d.dinDate ? mmdd(d.dinDate) + ' ' + (d.dinPurpose || '회식') : d.dinPurpose, d.dinCount ? d.dinCount + '명' : '', wonTxt(d.amount)]);
+      case '근무변경·휴직·휴가': return '[근무변경] ' + j([d.lvName || me, d.lvType, period]);
+      case '자동이체 신청': return '[자동이체' + (d.atKind && d.atKind !== '신규 등록' ? ' ' + d.atKind : '') + '] ' + j([d.atBiz, d.atPayee, wonTxt(d.amount) ? '월 ' + wonTxt(d.amount) : '', d.atTarget]);
+      case '정기결제 요청': return '[정기결제' + (d.subKind && d.subKind !== '신규' ? ' ' + d.subKind : '') + '] ' + j([d.subSvc, ((d.subCycle || '') + ' ' + (d.subCur === 'USD' && d.subFx ? '$' + d.subFx : wonTxt(d.amount))).trim(), d.subUsers ? d.subUsers + '명' : '']);
+      case '구매·비품·시설': return '[구매] ' + j([d.buyItem, d.buyQty, wonTxt(d.amount)]);
+      case '외근·출장·특근': return '[' + (d.tripType || '외근') + '] ' + j([d.tripPlace, period]);
+      case '월말결산 보고': return '[월말결산] ' + j([d.clMonth, d.clBiz]);
+      case '인감·서류 사용': return '[인감] ' + j([d.sealBiz, d.sealKind, d.sealUse]);
+      case '홍보물품·제휴·기부': return '[홍보물품] ' + j([d.prOrg, d.prEvent, mmdd(d.startDate)]);
+      case '광고·마케팅 집행': return '[광고] ' + j([d.adVendor, d.adChannel, wonTxt(d.amount)]);
+    }
+    return '';
+  }
+  // ---------- v0.14 급여·인센티브 지출결의서 (인사팀 담당자 전용, 대표별로 한 장) ----------
+  var PAY_GROUPS = { '최정우 대표 (라브·강남점·강남기공소)': { ceo: '최정우', biz: ['라브', '강남점', '강남기공소'] }, '송은경 대표 (인천점·인천기공소)': { ceo: '송은경', biz: ['인천점', '인천기공소'] } };
+  function payGroup(data) { return PAY_GROUPS[String((data || {}).ceoGroup || '')] || null; }
+  /** 올릴 수 있는 사람: Config payUsers(이메일·이름, 쉼표)가 있으면 그 사람들, 없으면 Config payTeams(기본 인사팀) 부서원. 최고관리자는 늘 가능 */
+  function payAllowed(c) {
+    var u = c && c.user; if (!u || isGuest(u)) return false;
+    if (has(u, 'admin')) return true;
+    var list = String(Db.cfg('payUsers', '') || '').split(',').map(function (s) { return s.trim(); }).filter(String);
+    if (list.length) return list.indexOf(u.email) >= 0 || list.indexOf(u.name) >= 0;
+    var teams = String(Db.cfg('payTeams', '인사팀') || '').split(',').map(function (s) { return s.trim(); }).filter(String);
+    var tn = String(u.team || Org.teamName(u.teamId) || '').trim();
+    return teams.indexOf(tn) >= 0;
+  }
+  function formAllowed(f, c) { return f.formId !== 'PAY' || payAllowed(c); }
+  function payCeoEmail(name) { var u = Db.rows('Users').filter(function (x) { return x.name === name && x.status === 'active' && !isGuest(x); })[0]; return u ? u.email : ''; }
+  function payCeos() { var o = {}; Object.keys(PAY_GROUPS).forEach(function (k) { o[k] = payCeoEmail(PAY_GROUPS[k].ceo); }); return o; }
+  /** 지급 내역 줄 정리 + 사업장별 합계 */
+  function normalizePay(data) {
+    var rows = Array.isArray(data.payRows) ? data.payRows : [];
+    var keys = ['biz', 'kind', 'name', 'detail', 'amount', 'bank', 'account', 'note'];
+    rows = rows.map(function (r) { r = r || {}; var o = {}; keys.forEach(function (k) { o[k] = String(r[k] == null ? '' : r[k]).trim().slice(0, k === 'detail' || k === 'note' ? 200 : 60); }); o.amount = o.amount.replace(/[^\d-]/g, ''); return o; })
+      .filter(function (r) { return keys.some(function (k) { return r[k]; }); });
+    data.payRows = rows;
+    var tot = {}, sum = 0;
+    rows.forEach(function (r) { var n = Number(r.amount) || 0; sum += n; if (r.biz) tot[r.biz] = (tot[r.biz] || 0) + n; });
+    data.bizTotals = tot; data.amount = sum ? String(sum) : '';
+    data.biz = Object.keys(tot).join(', ');
+    return data;
+  }
+  function payTitle(d) {
+    var g = payGroup(d), m = String(d.payMonth || '').trim();
+    var biz = Object.keys(d.bizTotals || {}).join('·') || (g ? g.biz.join('·') : '');
+    return '[' + (d.payKind || '급여') + '] ' + [m ? m + ' 귀속' : '', biz, wonTxt(d.amount)].filter(String).join(' · ');
+  }
+  /** 결재선: (재무 협조는 서버가 자동) → 추가 결재자 → 묶음 대표 (맨 끝, 고정) */
+  function payLine(line, c, data) {
+    var g = payGroup(data), ceo = g ? payCeoEmail(g.ceo) : '', fin = {}, out = [], seen = {};
+    financeUsers().forEach(function (u) { fin[u.email] = 1; });
+    seen[c.email] = 1; if (ceo) seen[ceo] = 1;
+    (line || []).forEach(function (s) { if (String(s.label || '') === '대표') return; (s.approvers || []).forEach(function (e) { if (!seen[e] && !fin[e]) { seen[e] = 1; out.push({ label: '결재', mode: 'AND', approvers: [e] }); } }); });
+    if (ceo && ceo !== c.email) out.push({ label: '대표', mode: 'AND', approvers: [ceo] });
+    return out;
   }
   /** 지출결의서 지급처 줄 정리: 예전 한 칸 입력(payee·amount…)도 한 줄로 바꾸고, 합계·대표값을 위 칸들(payee·amount·evidence·currency…)에 채운다 */
   var PAY_METHODS = ['계좌이체(국내)', '해외이체', '카드결제'];
@@ -1967,6 +2058,7 @@ var Engine = (function () {
   }
   /** 지출결의서 지급처 줄 정리: 예전 한 칸 입력(payee·amount…)도 한 줄로 바꾸고, 줄마다 결제방식(계좌이체·해외이체·법인카드·개인카드)별로 필요한 칸만 남기며, 합계·대표값을 위 칸들(payee·amount·evidence·currency·payMethod…)에 채운다 */
   function normalizePayees(data) {
+    if (data.biz != null) data.biz = String(data.biz).trim().slice(0, 20); // v0.13.0 결제 사업장 (문서마다 하나)
     var rows = Array.isArray(data.payees) ? data.payees : [];
     rows = rows.map(function (r) {
       r = r || {};
@@ -2010,24 +2102,30 @@ var Engine = (function () {
   }
   function upsert(d, c) {
     var f = form(d.formId), data = d.data || {};
+    if (!formAllowed(f, c)) throw err_('forbidden', '이 서식은 담당자만 올릴 수 있습니다');
     var prev = d.docId ? doc(d.docId) : null;
     if (prev && (prev.author !== c.email || prev.status !== 'draft')) throw err_('forbidden', '임시저장 문서만 수정할 수 있습니다');
     var people = activePeople(c);
     var shp = f.formId === 'SHP';
     if (shp) Ship.normalize(data);
     if ((f.fields || []).some(function (x) { return x.type === 'payees'; })) normalizePayees(data); // 받는 사람 ↔ 품목 줄 맞추기
+    var pay = f.formId === 'PAY';
+    if (pay) normalizePay(data);
     var base = {
-      formId: f.formId, formName: f.name, kind: f.kind, title: shp ? Ship.title(data) : (String(d.title || '').trim() || autoTitle(f, data)).slice(0, 200), data: data,
+      formId: f.formId, formName: f.name, kind: f.kind, title: shp ? Ship.title(data) : (String(d.title || '').trim() || autoTitle(f, data, c)).slice(0, 200), data: data,
       files: Out.checkFiles(d.files || [], c, prev),
       cc: (d.cc || []).filter(function (e) { return people[e] && !(f.formId === 'SHP' && shipExcluded(e)); }), // 출고요청서는 재무팀 제외
       refs: (d.refs || []).slice(0, 10).map(function (r) { return { docId: r.docId, docNo: r.docNo, title: r.title }; }),
-      line: shp ? cleanLine(shipLineOne(c, d.line), c) : cleanLine(f.formId === 'EXP' && expFixedOn() && !isGuest(c.user) ? expLine(d.line, c, d.coop) : d.line, c), amount: f.amountField ? num(data[f.amountField]) : '',
+      line: shp ? cleanLine(shipLineOne(c, d.line), c) : pay ? cleanLine(payLine(d.line, c, data), c) : cleanLine(f.formId === 'EXP' && expFixedOn() && !isGuest(c.user) ? expLine(d.line, c, d.coop) : d.line, c), amount: f.amountField ? num(data[f.amountField]) : '',
       category: String(data.category || ''), updatedAt: nowIso_()
     };
     var canShare = !!Org.seesAll(c.user);
     if (!canShare && !isGuest(c.user)) { d.visibility = ''; d.shareWith = []; } // 공개 범위는 최고관리자·대표·인사팀·재무팀만 바꿈
     if (d.visibility !== undefined || !prev) base.visibility = Org.VIS[d.visibility] ? d.visibility : (isGuest(c.user) ? 'private' : ''); // 빈칸 = 부서·사업장 기본을 따름(나중에 기본을 바꾸면 같이 바뀜)
     if (d.shareWith !== undefined || !prev) base.shareWith = Org.cleanShare(d.shareWith || [], c);
+    // v0.14 급여·인센티브 = 비공개(결재선·참조자 + 재무·인사·대표), 근무변경·휴직 기안 = 기본 비공개
+    if (pay) { base.visibility = 'private'; base.shareWith = []; }
+    else if (f.formId === 'DRF' && data.category === '근무변경·휴직·휴가' && !base.visibility && !(prev && prev.visibility)) base.visibility = 'private';
     if (prev) return Db.update('Docs', prev, base);
     var nd = {
       docId: newId('D'), docNo: '', company: c.user.company || '라브', team: c.user.team || '', author: c.email, authorName: c.user.name,
@@ -2039,7 +2137,7 @@ var Engine = (function () {
   }
   function save(d, c) { return getDoc(upsert(d, c).docId, c); }
 
-  function visible(fd, data) { return !fd.showIf || String(data[fd.showIf.field] || '') === String(fd.showIf.eq); }
+  function visible(fd, data) { return fieldShown_(fd, data); }
   function validate(f, d) {
     var errs = [], data = d.data || {};
     if (!d.title) errs.push('제목');
@@ -2048,8 +2146,7 @@ var Engine = (function () {
       var v = data[fd.key];
       var empty = v == null || String(v).trim() === '' ||
         (Array.isArray(v) && !v.some(function (r) { return r && Object.keys(r).some(function (k) { return String(r[k] || '').trim(); }); }));
-      var optNow = fd.optionalIf && String(data[fd.optionalIf.field] || '') === String(fd.optionalIf.eq);
-      if (fd.required && empty && !optNow) errs.push(fd.label);
+      if (fieldReq_(fd, data) && empty) errs.push(fieldLabel_(fd, data));
       if (!empty && fd.templateReq && typeof v === 'string') {
         fd.templateReq.forEach(function (key) {
           var line = v.split('\n').filter(function (l) { return l.indexOf(key) >= 0; })[0];
@@ -2059,6 +2156,16 @@ var Engine = (function () {
       if (!empty && (fd.type === 'money' || fd.type === 'number') && num(v) === '') errs.push(fd.label + '(숫자)');
     });
     if (f.formId === 'SHP') (data.recipients || []).forEach(function (r, i) { if (!(r.items || []).length) errs.push('받는 사람 ' + (i + 1) + '의 제품'); });
+    if (f.formId === 'PAY') {
+      var pg = payGroup(data);
+      (data.payRows || []).forEach(function (r, i) {
+        var miss = [];
+        if (!r.biz) miss.push('사업장'); else if (pg && pg.biz.indexOf(r.biz) < 0) miss.push('사업장(' + r.biz + '는 이 대표 묶음이 아님)');
+        if (!r.kind) miss.push('구분'); if (!(Number(r.amount) > 0)) miss.push('금액');
+        if (miss.length) errs.push('지급 내역 ' + (i + 1) + '줄(' + miss.join('·') + ')');
+      });
+      if (pg && !payCeoEmail(pg.ceo)) errs.push(pg.ceo + ' 대표 계정(전자결재 사용자)');
+    }
     (f.fields || []).filter(function (x) { return x.type === 'payees'; }).forEach(function (fd) {
       (data[fd.key] || []).forEach(function (r, i) {
         var miss = [];
@@ -2759,15 +2866,15 @@ var Out = (function () {
   }
   function fieldsHtml(form, data) {
     return (form.fields || []).map(function (fd) {
-      if (fd.showIf && String(data[fd.showIf.field] || '') !== String(fd.showIf.eq)) return '';
+      if (!fieldShown_(fd, data)) return '';
       var v = data[fd.key];
       if (fd.type === 'table' || fd.type === 'payees') {
         var cols = fd.columns || [];
         var cell = function (r, cl) { var t = r[cl.key]; if (Array.isArray(t)) t = t.join(', '); if (cl.key === 'amount' && t !== '' && !isNaN(Number(t))) t = Number(t).toLocaleString('ko-KR') + (r.cur && r.cur !== '원화' ? ' ' + r.cur : '원'); return t; };
         var body = (v || []).map(function (r) { return '<tr>' + cols.map(function (cl) { return '<td>' + esc_(cell(r, cl)) + '</td>'; }).join('') + '</tr>'; }).join('');
-        return '<tr><th>' + esc_(fd.label) + '</th><td><table class="in"><tr>' + cols.map(function (cl) { return '<th>' + esc_(cl.label) + '</th>'; }).join('') + '</tr>' + body + '</table></td></tr>';
+        return '<tr><th>' + esc_(fieldLabel_(fd, data)) + '</th><td><table class="in"><tr>' + cols.map(function (cl) { return '<th>' + esc_(cl.label) + '</th>'; }).join('') + '</tr>' + body + '</table></td></tr>';
       }
-      return '<tr><th>' + esc_(fd.label) + '</th><td style="white-space:pre-wrap">' + esc_(fmt(fd, v)) + '</td></tr>';
+      return '<tr><th>' + esc_(fieldLabel_(fd, data)) + '</th><td style="white-space:pre-wrap">' + esc_(fmt(fd, v)) + '</td></tr>';
     }).join('');
   }
   function pdf(d, st, form) {
@@ -3345,6 +3452,7 @@ function upgrade_() {
     if (exp17) Db.update('Forms', exp17, { fields: EXP_FIELDS });
     Db.setCfg('formsVersion', 17, '서식 항목 버전 (자동)');
   }
+  upgradeForms14_(); // v0.14 기안서 템플릿 + 급여·인센티브 서식
   // v0.7.10: 출고요청서 결재 = 최형철·이재명·최정우, 협조 = 이정호 (사용자 요청 2026-12-04) — 한 번만
   if (!Db.cfg('shipCoop', '')) {
     var pick = function (names) { var out = []; names.forEach(function (n) { var u = Db.rows('Users').filter(function (x) { return x.name === n && x.status === 'active'; })[0]; if (u) out.push(u.email); }); return out; };
@@ -3496,6 +3604,111 @@ var SHP_FIELDS = [
 // 발송리스트 시트 '입력 가이드'의 물품명 (드롭다운 선택지로 넣는다. 목록에 없는 이름도 입력할 수 있다)
 var SHIP_PRODUCTS = ["퓨어다이아 치아미백제","퓨어다이아 치아미백제(소프트)","퓨어다이아 치아미백제 기획 세트","퓨어다이아 미백겔 단품","퓨어다이아 미백겔 리필","미백 끝장 세트(올리브영)","퓨어다이아 미백치약","퓨어다이아 미백치약 2개입","퓨어다이아 미백치약(20g)","퓨어다이아 미백치약(20g 5개입)","숨결치약 80g","숨결치약 100g","퓨어브레스 치약","레페티오 펌핑치약","제로워터 고체치약","제로워터 고체치약(120정)","농축가글액","퓨어브레스 오라케어가글","농축가글 키링 10ml","치카퐁(30정)","전동칫솔_그레이","전동칫솔_민트","전동칫솔 추가칫솔모_브라이트모 4개입","전동칫솔 추가칫솔모_데일리모 4개입","전동칫솔 추가칫솔모_딥클린모 4개입","전동칫솔 추가칫솔모_어린이모 4개입","초극세모 칫솔","초극세모 칫솔_민트","초극세모 칫솔_화이트","V컷팅 교정칫솔","V컷팅 교정칫솔_민트","V컷팅 교정칫솔_화이트","어린이 에듀 칫솔_민트","어린이 에듀 칫솔_화이트","어린이 에듀 칫솔 6개입","치간칫솔","오라젯 본체","오라젯 노즐팁 5개입","오라젯 거치대","브리스퍼퓸","키링 스프레이 10ml","퓨어브레스365 구강유산균","퓨어테라피 괄사 혀클리너","혀클리너+버블치약 세트","스펀지 치실","셀프 투스바니쉬(10개입)","셀프 투스바니쉬(5개입)","무타공 칫솔꽂이_그레이","무타공 칫솔꽂이_화이트"];
 
+/**
+ * v0.14 기안서 템플릿 (마이라이브 2년 기안 416건 + 부서별 지출 분석, 2026-12-06 사용자 결정).
+ * 기안 종류를 고르면 그 종류에 필요한 칸만 보인다(showIf). 제목은 비우면 종류별로 자동(Engine.drfTitle), 자유 기안만 직접 입력.
+ * 돈이 나가는 일(급여·세금·자금이동·채용공고 결제 등)은 지출결의서, 출고·샘플·CS 대체품은 출고요청서로 보낸다.
+ * 부서별 노출 순서는 나중에 붙인다(사용자: '분석한 팀들은 나중에 다 갖다 붙일 것').
+ */
+var DRF_COMMON = ['회식', '근무변경·휴직·휴가', '자동이체 신청', '정기결제 요청', '구매·비품·시설', '외근·출장·특근'];
+var DRF_DEPT = ['월말결산 보고', '인감·서류 사용', '홍보물품·제휴·기부', '광고·마케팅 집행'];
+var DRF_FREE = '자유 기안';
+var DRF_BIZ = ['라브', '강남점', '인천점', '강남기공소', '인천기공소', '강남리스', '인천리스', '라이드', '라이브팰리스', '라이유', '라라리스', '라이브바이오'];
+function drfIf_(list) { return { field: 'category', eq: [].concat(list) }; }
+var DRF_FIELDS = [
+  { key: 'category', label: '기안 종류', type: 'select', display: 'chips', required: true, options: DRF_COMMON.concat(DRF_DEPT, [DRF_FREE]),
+    groups: [{ label: '공통', options: DRF_COMMON }, { label: '부서 업무', options: DRF_DEPT }, { label: '', options: [DRF_FREE] }] },
+  // 회식
+  { key: 'dinDate', label: '회식 날짜', type: 'date', required: true, showIf: drfIf_('회식') },
+  { key: 'dinPurpose', label: '목적', type: 'select', required: true, options: ['월 정기 회식', '신규 입사자 환영', '목표 달성', '송년·송별', '프로젝트 마무리', '기타'], showIf: drfIf_('회식') },
+  { key: 'dinCount', label: '인원(명)', type: 'number', required: true, showIf: drfIf_('회식') },
+  { key: 'dinPeople', label: '참석자', type: 'text', required: true, ph: '이름을 쉼표로 (예: 김민주, 장경선, 안준영)', showIf: drfIf_('회식') },
+  { key: 'dinPer', label: '인당 예산(원)', type: 'money', showIf: drfIf_('회식') },
+  { key: 'dinPlace', label: '장소 (생략 가능)', type: 'text', showIf: drfIf_('회식') },
+  // 근무변경·휴직·휴가
+  { key: 'lvType', label: '신청 종류', type: 'select', required: true, options: ['근무시간 변경', '근무일수 변경', '단축근무 (임신기·육아기)', '육아휴직', '출산휴가', '무급휴직·병가', '휴직 연장·일정 변경', '기타'], showIf: drfIf_('근무변경·휴직·휴가') },
+  { key: 'lvName', label: '대상자 (본인이면 비움)', type: 'text', showIf: drfIf_('근무변경·휴직·휴가') },
+  { key: 'lvBefore', label: '변경 전 근무 (요일·시간)', type: 'text', ph: '예: 월~금 09:00~18:00', showIf: drfIf_('근무변경·휴직·휴가') },
+  { key: 'lvAfter', label: '변경 후 근무 (요일·시간)', type: 'text', ph: '예: 월~목 09:00~16:00 (휴직이면 비움)', showIf: drfIf_('근무변경·휴직·휴가') },
+  // 자동이체 신청 (계좌에서 매달 빠져나가는 고정비 등록)
+  { key: 'atKind', label: '신청 구분', type: 'select', display: 'chips', inline: true, required: true, def: '신규 등록', options: ['신규 등록', '금액 변경', '해지'], showIf: drfIf_('자동이체 신청') },
+  { key: 'atBiz', label: '사업장', type: 'select', required: true, options: DRF_BIZ, showIf: drfIf_('자동이체 신청') },
+  { key: 'atPayee', label: '받는 곳', type: 'text', required: true, ph: '예: 인천기숙사 스카이원, KT, 한울엠에스아이', showIf: drfIf_('자동이체 신청') },
+  { key: 'atTarget', label: '대상 (호실·사용자 등)', type: 'text', ph: '예: 라온 510호 / 상담실 업무폰 송예은', showIf: drfIf_('자동이체 신청') },
+  { key: 'atDay', label: '이체일', type: 'text', required: true, ph: '예: 매월 25일', showIf: drfIf_('자동이체 신청') },
+  { key: 'atAcct', label: '받는 계좌 (은행·계좌번호·예금주)', type: 'text', showIf: drfIf_('자동이체 신청') },
+  // 정기결제 요청 (카드로 매달·매년 결제하는 구독·렌탈 등록)
+  { key: 'subKind', label: '신청 구분', type: 'select', display: 'chips', inline: true, required: true, def: '신규', options: ['신규', '플랜 변경', '해지'], showIf: drfIf_('정기결제 요청') },
+  { key: 'subSvc', label: '서비스·업체', type: 'text', required: true, ph: '예: Claude 팀 플랜, 힉스필드, SK매직 정수기 렌탈', showIf: drfIf_('정기결제 요청') },
+  { key: 'subBiz', label: '사업장', type: 'select', required: true, options: DRF_BIZ, showIf: drfIf_('정기결제 요청') },
+  { key: 'subCycle', label: '결제 주기', type: 'select', display: 'chips', inline: true, required: true, def: '매월', options: ['매월', '매년', '한 번'], showIf: drfIf_('정기결제 요청') },
+  { key: 'subCur', label: '통화', type: 'select', display: 'chips', inline: true, def: '원화', options: ['원화', 'USD'], showIf: drfIf_('정기결제 요청') },
+  { key: 'subFx', label: '금액 ($)', type: 'number', reqIf: { field: 'subCur', eq: 'USD' }, showIf: { field: 'subCur', eq: 'USD' } },
+  { key: 'subUsers', label: '사용 인원(명)', type: 'number', showIf: drfIf_('정기결제 요청') },
+  { key: 'subCard', label: '결제 카드 (끝 4자리)', type: 'text', ph: '예: 하나 3485', showIf: drfIf_('정기결제 요청') },
+  // 구매·비품·시설
+  { key: 'buyWhy', label: '구매 사유', type: 'select', display: 'chips', inline: true, required: true, options: ['신규·추가', '고장·교체', '수리·공사', '기타'], showIf: drfIf_('구매·비품·시설') },
+  { key: 'buyItem', label: '품목', type: 'text', required: true, ph: '예: 신규 입사자 PC, 렉 설치, 환풍기', showIf: drfIf_('구매·비품·시설') },
+  { key: 'buyQty', label: '수량', type: 'text', showIf: drfIf_('구매·비품·시설') },
+  { key: 'buyVendor', label: '구매처', type: 'text', showIf: drfIf_('구매·비품·시설') },
+  // 외근·출장·특근
+  { key: 'tripType', label: '구분', type: 'select', display: 'chips', inline: true, required: true, def: '외근', options: ['외근', '출장', '주말·특근'], showIf: drfIf_('외근·출장·특근') },
+  { key: 'tripPlace', label: '방문처·장소', type: 'text', required: true, ph: '예: 바이오에스텍 생산 감리, CJ올리브영 본사', showIf: drfIf_('외근·출장·특근') },
+  { key: 'tripWho', label: '동행자 (생략 가능)', type: 'text', showIf: drfIf_('외근·출장·특근') },
+  { key: 'tripCard', label: '법인카드 반출', type: 'select', display: 'chips', inline: true, def: '불필요', options: ['불필요', '필요'], showIf: drfIf_('외근·출장·특근') },
+  // 월말결산 보고 (재무)
+  { key: 'clMonth', label: '결산 월', type: 'text', required: true, ph: '예: 2026-11', showIf: drfIf_('월말결산 보고') },
+  { key: 'clBiz', label: '사업장', type: 'text', required: true, ph: '예: 라브, 강남점, 강남기공소', showIf: drfIf_('월말결산 보고') },
+  // 인감·서류 사용 (예전 날인신청서)
+  { key: 'sealKind', label: '사용할 것', type: 'select', required: true, options: ['법인인감', '법인명판', '대표 개인인감', '인감증명서 발급', '서류 반출'], showIf: drfIf_('인감·서류 사용') },
+  { key: 'sealBiz', label: '사업장', type: 'select', required: true, options: DRF_BIZ, showIf: drfIf_('인감·서류 사용') },
+  { key: 'sealUse', label: '용도·제출처', type: 'text', required: true, ph: '예: 기업은행 대출 연장 서류, 임대차 계약', showIf: drfIf_('인감·서류 사용') },
+  { key: 'sealDate', label: '사용일', type: 'date', showIf: drfIf_('인감·서류 사용') },
+  // 홍보물품·제휴·기부 (기획실)
+  { key: 'prOrg', label: '기관·단체', type: 'text', required: true, ph: '예: 부평구 주민자치회', showIf: drfIf_('홍보물품·제휴·기부') },
+  { key: 'prEvent', label: '행사명', type: 'text', showIf: drfIf_('홍보물품·제휴·기부') },
+  { key: 'prItems', label: '물품·수량', type: 'text', required: true, ph: '예: 여행용 칫솔치약세트 800개', showIf: drfIf_('홍보물품·제휴·기부') },
+  { key: 'prReceipt', label: '기부금 영수증', type: 'select', display: 'chips', inline: true, def: '불필요', options: ['불필요', '필요'], showIf: drfIf_('홍보물품·제휴·기부') },
+  // 광고·마케팅 집행 (라브·기획실)
+  { key: 'adVendor', label: '업체·인플루언서', type: 'text', required: true, ph: '예: 글로브(대행사), @계정명', showIf: drfIf_('광고·마케팅 집행') },
+  { key: 'adChannel', label: '채널', type: 'select', required: true, options: ['인스타그램', '유튜브', '네이버', '메타 광고', '구글 광고', '틱톡', '올리브영', '블로그·체험단', '오프라인 행사', '기타'], showIf: drfIf_('광고·마케팅 집행') },
+  { key: 'adDeliver', label: '결과물', type: 'text', ph: '예: 릴스 1편 + 2차 활용 3개월', showIf: drfIf_('광고·마케팅 집행') },
+  // 공통 칸 (종류마다 이름·필수가 다름)
+  { key: 'startDate', label: '시작일', type: 'date', showIf: drfIf_(['근무변경·휴직·휴가', '외근·출장·특근', '홍보물품·제휴·기부', '광고·마케팅 집행', DRF_FREE]), reqIf: drfIf_(['근무변경·휴직·휴가', '외근·출장·특근']),
+    labelMap: { field: 'category', map: { '외근·출장·특근': '날짜', '홍보물품·제휴·기부': '행사일', '광고·마케팅 집행': '집행 시작일' } } },
+  { key: 'endDate', label: '종료일', type: 'date', showIf: drfIf_(['근무변경·휴직·휴가', '외근·출장·특근', '광고·마케팅 집행', DRF_FREE]),
+    labelMap: { field: 'category', map: { '외근·출장·특근': '끝나는 날 (하루면 비움)', '광고·마케팅 집행': '집행 종료일' } } },
+  { key: 'amount', label: '예상 금액(원)', type: 'money', showIf: drfIf_(['회식', '자동이체 신청', '정기결제 요청', '구매·비품·시설', '외근·출장·특근', '홍보물품·제휴·기부', '광고·마케팅 집행', DRF_FREE]),
+    reqIf: drfIf_(['회식', '자동이체 신청', '구매·비품·시설', '광고·마케팅 집행']),
+    labelMap: { field: 'category', map: { '회식': '총 예산(원)', '자동이체 신청': '월 금액(원)', '정기결제 요청': '금액(원) (달러면 원화 환산, 생략 가능)', '외근·출장·특근': '예상 경비(원) (생략 가능)', '홍보물품·제휴·기부': '물품 금액(원) (생략 가능)', '광고·마케팅 집행': '집행 금액(원)' } } },
+  { key: 'body', label: '추가 설명 (생략 가능)', type: 'textarea', reqIf: drfIf_(DRF_FREE), labelMap: { field: 'category', map: { '자유 기안': '내용' } },
+    templateBy: { field: 'category', map: { '자유 기안': '■ 목적: \n■ 내용: \n■ 기대 효과: ', '광고·마케팅 집행': '■ 집행 목적·기대 효과: \n■ 진행 방식·일정: ', '월말결산 보고': '■ 결산 요약: \n■ 특이사항: ', '근무변경·휴직·휴가': '■ 사유: ' } } }
+];
+var DRF_GUIDE = '기안 종류를 고르면 필요한 칸만 나와요. 제목은 비우면 종류별로 자동으로 만들어져요(자유 기안만 직접). 돈이 나가는 일(급여·세금·자금이동·구매 대금)은 지출결의서, 제품 출고·샘플·CS 대체품은 출고요청서로 올려 주세요.';
+
+/** v0.14 급여·인센티브 지출결의서: 인사팀 담당자 전용. 대표 묶음마다 한 장(최정우 = 라브·강남점·강남기공소 / 송은경 = 인천점·인천기공소) */
+var PAY_FIELDS = [
+  { key: 'payKind', label: '지급 구분', type: 'select', display: 'chips', required: true, options: ['급여·퇴직연금', '인센티브', '상여', '사업소득'] },
+  { key: 'ceoGroup', label: '대표 묶음', type: 'select', display: 'chips', required: true, options: ['최정우 대표 (라브·강남점·강남기공소)', '송은경 대표 (인천점·인천기공소)'] },
+  { key: 'payMonth', label: '귀속 월', type: 'text', required: true, ph: '예: 2026-11' },
+  { key: 'payDate', label: '지급일', type: 'date', required: true },
+  { key: 'payRows', label: '지급 내역 (사업장별로 한 줄씩, 개인별 인센티브·사업소득은 사람마다 한 줄)', type: 'table', required: true,
+    columns: [
+      { key: 'biz', label: '사업장', optionsBy: { field: 'ceoGroup', map: { '최정우 대표 (라브·강남점·강남기공소)': ['라브', '강남점', '강남기공소'], '송은경 대표 (인천점·인천기공소)': ['인천점', '인천기공소'] } } },
+      { key: 'kind', label: '구분', options: ['급여', '퇴직연금', '사업소득', '인센티브', '상여', '연말정산 환급'] },
+      { key: 'name', label: '받는 사람 (합계면 비움)' },
+      { key: 'detail', label: '내용 (예: 고객만족실 인센·TF)' },
+      { key: 'amount', label: '금액(원)', money: true },
+      { key: 'account', label: '입금 계좌 (은행 · 계좌번호)' },
+      { key: 'note', label: '비고' }
+    ] },
+  { key: 'wdRows', label: '사업장별 출금 통장 (생략 가능)', type: 'table', columns: [{ key: 'biz', label: '사업장', optionsBy: { field: 'ceoGroup', map: { '최정우 대표 (라브·강남점·강남기공소)': ['라브', '강남점', '강남기공소'], '송은경 대표 (인천점·인천기공소)': ['인천점', '인천기공소'] } } }, { key: 'acct', label: '출금 통장 (은행·통장 이름)' }] },
+  { key: 'evidence', label: '증빙', type: 'select', display: 'chips', inline: true, def: '원천세', options: ['원천세', '기타'] },
+  { key: 'payWay', label: '지급 방식', type: 'select', display: 'chips', inline: true, def: '계좌이체', options: ['계좌이체', '세전 지급 후 급여에서 정산'] },
+  { key: 'body', label: '메모 (생략 가능)', type: 'textarea', template: '■ 내용: \n■ 관리시트 링크 (없으면 생략): ' }
+];
+var PAY_GUIDE = '인사팀 담당자 전용 서식이에요. 대표 묶음(최정우: 라브·강남점·강남기공소 / 송은경: 인천점·인천기공소)을 고르고, 그 묶음의 사업장 지급 내역을 한 장에 모두 넣어 한 번에 올려요. 결재선은 재무 협조 → 대표가 자동으로 들어가고, 문서는 결재선·참조자와 재무·인사만 볼 수 있어요. 제목은 비우면 "[구분] 귀속 월 · 사업장 · 합계"로 자동.';
+
 var SEED_FORMS = [
   {
     formId: 'EXP', name: '지출결의서', kind: '지출', active: 'Y', order: 1, financeCoop: 'Y', attach: 'required_unless:evidence=증빙없음', amountField: 'amount',
@@ -3505,14 +3718,14 @@ var SEED_FORMS = [
   },
   {
     formId: 'DRF', name: '기안서', kind: '기안', active: 'Y', order: 2, financeCoop: '', attach: 'optional', amountField: 'amount',
-    guide: '발주 사전승인, 광고·마케팅, 외근·출장, 추가근무, 교육·회식 등.',
-    fields: [
-      { key: 'category', label: '구분', type: 'select', options: ['발주 사전승인', '광고·마케팅', '출고·샘플', 'AI·구독 도구', '교육·회식', '외근·출장', '추가근무', '계약', '기타'], required: true },
-      { key: 'startDate', label: '시작일', type: 'date' },
-      { key: 'endDate', label: '종료일', type: 'date' },
-      { key: 'amount', label: '예상 금액(원)', type: 'money' },
-      { key: 'body', label: '내용', type: 'textarea', required: true }
-    ],
+    guide: DRF_GUIDE,
+    fields: DRF_FIELDS,
+    defaultLine: []
+  },
+  {
+    formId: 'PAY', name: '급여·인센티브 지출결의서', kind: '지출', active: 'Y', order: 4, financeCoop: 'Y', attach: 'optional', amountField: 'amount',
+    guide: PAY_GUIDE,
+    fields: PAY_FIELDS,
     defaultLine: []
   },
   {
@@ -3549,3 +3762,16 @@ var Legacy = (function () {
   return { importRows: importRows, search: search };
 })();
 function importLegacy(rows) { return Legacy.importRows(rows); }
+
+
+/** v0.14 (formsVersion 21): 기안서 템플릿 + 인사팀 '급여·인센티브 지출결의서'. 여러 번 실행해도 안전 (웹앱 관리자 API formsUpgrade 로도 실행) */
+function upgradeForms14_() {
+  if (Number(Db.cfg('formsVersion', 0)) >= 21) return { done: false, version: Number(Db.cfg('formsVersion', 0)) };
+  var drf = Db.one('Forms', 'formId', 'DRF');
+  if (drf) Db.update('Forms', drf, { fields: DRF_FIELDS, guide: DRF_GUIDE });
+  var pay = Db.one('Forms', 'formId', 'PAY'), sp = SEED_FORMS.filter(function (x) { return x.formId === 'PAY'; })[0];
+  if (!pay && sp) Db.insert('Forms', sp);
+  else if (pay) Db.update('Forms', pay, { fields: PAY_FIELDS, guide: PAY_GUIDE });
+  Db.setCfg('formsVersion', 21, '서식 항목 버전 (자동)');
+  return { done: true, version: 21 };
+}

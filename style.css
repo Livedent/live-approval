@@ -1079,3 +1079,17 @@ span.bz-pill.bz-lab:not(.on) { opacity: .55; }
 
 /* v0.13.1 결제 사업장 필터 (문서 찾기 바·목록 도구) */
 @media (max-width: 900px) { .tools #fb { display: none; } .tools.open #fb { display: block; flex: 1 1 45%; } }
+
+/* v0.14 기안서 템플릿 (기안 종류 칩 묶음) + 급여·인센티브 합계 */
+.chipsel.grp { display: flex; flex-direction: column; gap: 8px; align-items: stretch; }
+.chipsel.grp .chipgrp { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.chipsel.grp .chipgrp > small { flex: 0 0 64px; color: var(--mute); font-size: 12px; font-weight: 600; }
+.chipsel.grp .chipgrp > div { display: flex; gap: 6px; flex-wrap: wrap; }
+.paytot { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 10px 12px; margin-top: -4px; background: #f5f7ff; border: 1px solid #dfe5ff; border-radius: 10px; font-size: 13px; }
+.paytot b { font-size: 14px; } .paytot .pt-sum { margin-left: auto; font-weight: 700; } .paytot .pt-sum b { color: var(--pri, #4f5bd5); font-size: 16px; }
+.tbl select { width: 100%; min-width: 0; }
+.g-shp { margin: 0 0 8px; background: #fff7ed; border-color: #fed7aa; color: #9a3412; }
+@media (max-width: 760px) { .chipsel.grp .chipgrp > small { flex-basis: 100%; } }
+.tbl > .trow { grid-template-columns: repeat(var(--n), minmax(0, 1fr)) 36px; }
+.tbl[data-tk=payRows] > .trow { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1.15fr) minmax(0, 1.5fr) minmax(0, .8fr) 36px; }
+@media (max-width: 760px) { .tbl[data-tk=payRows] > .trow { grid-template-columns: 1fr 1fr; } .tbl[data-tk=payRows] > .trow.h { display: none; } }

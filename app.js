@@ -453,7 +453,11 @@
     p.innerHTML = `<div class="placeholder">${icon('file')}<p>문서를 선택하세요</p></div>`;
     markRow();
   }
-  const visible = (fd, data) => !fd.showIf || String(data[fd.showIf.field] || '') === String(fd.showIf.eq);
+  // v0.14 서식 칸 조건 (서버 condOk_ 와 같음): showIf / reqIf / optionalIf = { field, eq: 값|[값] } 또는 { field, ne: 값|[값] }, labelMap = { field, map }
+  const condOk = (c, data) => { if (!c) return true; const v = String((data || {})[c.field] == null ? '' : data[c.field]); if (c.eq !== undefined) return [].concat(c.eq).map(String).includes(v); if (c.ne !== undefined) return ![].concat(c.ne).map(String).includes(v); return true; };
+  const visible = (fd, data) => condOk(fd.showIf, data);
+  const fReq = (fd, data) => fd.reqIf ? condOk(fd.reqIf, data) : !!fd.required && !(fd.optionalIf && condOk(fd.optionalIf, data));
+  const fLabel = (fd, data) => { const m = fd.labelMap; return (m && m.map && m.map[String((data || {})[m.field] || '')]) || fd.label; };
   function fieldView(fd, v) {
     if (v == null || v === '' || (Array.isArray(v) && !v.length)) return '<span class="sub">-</span>';
     if (fd.type === 'money') return '<b>' + won(v) + '</b>';
@@ -468,7 +472,7 @@
     }
     if (fd.type === 'table') {
       const cols = fd.columns || [];
-      return `<table class="mini"><tr>${cols.map(c => `<th>${esc(c.label)}</th>`).join('')}</tr>${v.map(r => `<tr>${cols.map(c => `<td>${esc(r[c.key])}</td>`).join('')}</tr>`).join('')}</table>`;
+      return `<table class="mini"><tr>${cols.map(c => `<th>${esc(c.label)}</th>`).join('')}</tr>${v.map(r => `<tr>${cols.map(c => `<td>${c.money && r[c.key] ? won(r[c.key]) : esc(r[c.key])}</td>`).join('')}</tr>`).join('')}</table>`;
     }
     if (fd.type === 'docref') return v.map(r => `<a href="#/doc/${esc(r.docId)}" data-a="open-rel" data-id="${esc(r.docId)}">${esc(r.docNo)} ${esc(r.title)}</a>`).join('<br>');
     return esc(v);
@@ -508,6 +512,11 @@
       if (dt.category) rows.push(['출고 목적', esc([dt.category, dt.reason].filter(Boolean).join(' · '))]);
       if (rc.length) rows.push(['받는 사람', esc(rc.slice(0, 3).map(r => r.rname).filter(Boolean).join(', ')) + (rc.length > 3 ? ` 외 ${rc.length - 3}명` : '')]);
       if (dt.shipDate || dt.method) rows.push(['출고', esc([dt.shipDate ? dt.shipDate + ' 희망' : '', dt.method].filter(Boolean).join(' · '))]);
+    } else if (d.formId === 'PAY') {
+      if (Number(d.amount)) top = won(d.amount);
+      if (dt.payKind || dt.payMonth) rows.push(['지급', esc([dt.payKind, dt.payMonth ? dt.payMonth + ' 귀속' : '', dt.payDate ? dt.payDate + ' 지급' : ''].filter(Boolean).join(' · '))]);
+      if (dt.ceoGroup) rows.push(['대표 묶음', esc(dt.ceoGroup)]);
+      const bt = dt.bizTotals || {}; if (Object.keys(bt).length) rows.push(['사업장별', Object.keys(bt).map(b => `<div>${esc(b)} <b>${won(bt[b])}</b></div>`).join('')]);
     } else {
       if (Number(d.amount)) top = won(d.amount);
       if (dt.category) rows.push(['구분', esc(dt.category)]);
@@ -523,7 +532,7 @@
     const line = groupSteps(g.steps).map(rows => { const hl = rows.every(r => r.label === rows[0].label) ? rows[0].label : '결재'; return `<div class="stp${rows.some(r => r.status === 'pending') ? ' now' : ''}${rows.length > 2 ? ' wide' : ''}">
         <div class="sl">${esc(hl)}${rows[0].locked === 'Y' ? icon('lock') : ''}${rows.length > 1 ? `<span>· ${rows[0].mode === 'OR' ? '1명' : '전원'}</span>` : ''}</div>
         ${rows.map(r => `<div class="sp s-${r.status}"><b>${esc(r.approverName)}${r.label !== hl ? ` <i class="slb">${esc(r.label)}</i>` : ''}</b><small>${r.status === 'pending' ? '결재 안 함 · ' + (dleft(r.pendingAt) > 0 ? dleft(r.pendingAt) + '일째' : '오늘부터') : (SS[r.status] || r.status)}${r.actedAt ? ' · ' + day(r.actedAt) : ''}</small>${r.comment ? `<q>${esc(r.comment)}</q>` : ''}${!ro && c.undo && d.status === 'progress' && r.status === 'approved' && r.approver === S.boot.me.email && !/^(\[전결\]|자동 승인)/.test(r.comment || '') ? `<button class="btn sm undo-b" data-a="undo">승인 풀기</button>` : ''}</div>`).join('')}</div>`; }).join('');
-    const fields = (d.formId === 'EXP' && (d.data || {}).biz ? `<div class="fv"><dt>결제 사업장</dt><dd>${bizBadge(d.data.biz)}</dd></div>` : '') + (f.fields || []).filter(fd => visible(fd, d.data || {})).map(fd => `<div class="fv"><dt>${esc(fd.label)}</dt><dd>${fd.type === 'recipients' ? rcpView(shpRecips(d.data)) : fieldView(fd, (d.data || {})[fd.key])}</dd></div>`).join('');
+    const fields = (d.formId === 'EXP' && (d.data || {}).biz ? `<div class="fv"><dt>결제 사업장</dt><dd>${bizBadge(d.data.biz)}</dd></div>` : '') + (f.fields || []).filter(fd => visible(fd, d.data || {})).map(fd => `<div class="fv"><dt>${esc(fLabel(fd, d.data || {}))}</dt><dd>${fd.type === 'recipients' ? rcpView(shpRecips(d.data)) : fieldView(fd, (d.data || {})[fd.key])}</dd></div>`).join('');
     const files = (d.files || []).map(x => x.kind === 'link' ? `<div class="file">${icon('clip')}<span>${esc(x.name)} <small>(드라이브 링크)</small></span><a class="btn sm" href="${esc(x.url)}" target="_blank" rel="noopener">열기</a></div>` : `<div class="file">${icon('clip')}<span>${esc(x.name)}</span>${PVOK.test(x.name) ? `<button class="btn sm" data-a="pv" data-f="${esc(x.fileId)}" data-doc="${esc(d.docId)}">미리보기</button>` : ''}<button class="btn sm" data-a="dl" data-f="${esc(x.fileId)}" data-doc="${esc(d.docId)}">받기</button></div>`).join('');
     const acts = [], more = [];
     if (c.edit) acts.push(`<button class="btn bad" data-a="remove">삭제</button>`, `<button class="btn pri" data-a="edit">이어서 작성</button>`);
@@ -758,8 +767,9 @@
     const c = S.cmp, f = formOf(c.formId);
     openSheet(`<div class="ph"><button class="ic" data-a="close-sheet" aria-label="닫기">${icon('x')}</button><span class="chip k-${esc(f.kind)}">${esc(f.kind)}</span><b>${esc(f.name)}</b>${c.editing ? '<small>상신된 문서 내용 수정</small>' : c.docId ? '<small>임시저장 문서</small>' : ''}<span class="grow"></span>${c.docId ? '' : '<button class="btn sm" data-a="new">서식 바꾸기</button>'}</div>
       <div class="pb">
+        ${c.formId === 'DRF' && !c.docId ? '<button type="button" class="btn sm g-shp" data-a="drf-to-shp">제품 출고 · 샘플 · CS 대체품이면 → 출고요청서로 작성</button>' : ''}
         ${f.guide ? `<div class="guide">${esc(c.formId === 'EXP' && S.boot.expFixed ? '결재선은 재무(' + (S.boot.expFixed.finance || []).map(e => person(e).name).join('·') + ') → ' + (S.boot.expFixed.leader ? '부서장 → ' : '') + '최정우 대표가 자동으로 들어가요. 필요하면 가운데에 결재자를, 협조가 필요하면 협조란에 추가하세요(협조자는 대표 결재 전에 함께 승인해요). 발주 건은 사전승인 기안을 참조 문서로 연결하고, 제목은 비우면 자동으로 만들어져요.' : f.guide)}</div>` : ''}
-        <div class="cmp-l"><label class="fl${c.formId === 'EXP' ? '' : ' req'} shp-hide a-title"><span>제목${c.formId === 'EXP' ? ' <small class="sub">(비우면 "지급처 · 결제분류 · 금액"으로 자동)</small>' : ''}</span><input id="c-title" value="${esc(c.title)}" maxlength="200" placeholder="${c.formId === 'EXP' ? '비워 두면 자동으로 만들어져요' : '예: 거래처 / 내용 / 금액'}"></label>
+        <div class="cmp-l"><label class="fl${/^(EXP|PAY|DRF)$/.test(c.formId) ? '' : ' req'} shp-hide a-title"><span>제목${c.formId === 'EXP' ? ' <small class="sub">(비우면 "지급처 · 결제분류 · 금액"으로 자동)</small>' : c.formId === 'DRF' ? ' <small class="sub">(비우면 종류별로 자동 · 자유 기안은 직접 입력)</small>' : c.formId === 'PAY' ? ' <small class="sub">(비우면 "[구분] 귀속 월 · 사업장 · 합계"로 자동)</small>' : ''}</span><input id="c-title" value="${esc(c.title)}" maxlength="200" placeholder="${c.formId === 'EXP' ? '비워 두면 자동으로 만들어져요' : '예: 거래처 / 내용 / 금액'}"></label>
         <div id="c-fields" class="a-fields"></div></div><div class="cmp-r">
         ${c.formId === 'EXP' ? '' : `<section class="blk ed-hide shp-hide a-files"><h4>${c.formId === 'EXP' ? '기타 첨부 <small class="sub">지급처 줄의 [첨부]로 올린 파일도 여기 모여요 · 드라이브 링크</small>' : '첨부'}${f.attach === 'required' ? ' (필수)' : /^required_unless/.test(f.attach) ? ' (증빙 필수, 증빙없음은 제외)' : ''}</h4><div id="c-files" class="files"></div>
           <div style="display:flex;gap:8px;margin-top:8px"><label class="btn sm">${icon('clip')} 파일 추가<input type="file" multiple hidden id="c-file"></label>
@@ -773,7 +783,7 @@
           <div id="c-line"></div></section>
         ${c.formId === 'EXP' && S.boot.expFixed ? '<section class="blk ed-hide shp-hide a-coop"><h4>협조 <em class="opt">선택</em> <small class="sub">대표 결재 바로 앞에서 함께 승인해요</small></h4><div class="chips" id="c-coop"></div></section>' : ''}
         <section class="blk ed-hide a-cc"><h4>참조자 <em class="opt">선택</em></h4><div class="chips" id="c-cc"></div></section>
-        ${S.boot.canShare ? '<section class="blk ed-hide a-share"><h4>공개 범위·공유</h4><div class="chips" id="c-share"></div></section>' : ''}
+        ${S.boot.canShare && c.formId !== 'PAY' ? '<section class="blk ed-hide a-share"><h4>공개 범위·공유</h4><div class="chips" id="c-share"></div></section>' : c.formId === 'PAY' ? '<section class="blk ed-hide a-share"><h4>공개 범위</h4><p class="sub" style="margin:0">비공개 고정 · 결재선·참조자와 재무·인사·대표만 봐요</p></section>' : ''}
       </div></div>
       <div id="c-check" class="cchk"></div>
       <div class="pa">${c.editing ? '<button class="btn" data-a="close-sheet">취소</button><button class="btn pri" data-a="c-edit-save">수정 저장</button>' : '<button class="btn" data-a="c-save">임시저장</button><button class="btn pri" data-a="c-submit">상신</button>'}</div>`);
@@ -941,7 +951,15 @@
         add('제품' + n, (r.items || []).some(it => has(it.name)), `.rcp[data-ri="${i}"] [data-ip=name]`);
       });
       add('출고 희망일', has(d.shipDate), '[data-k=shipDate]');
-    } else return [];
+    } else {
+      const f = formOf(c.formId); if (!f) return [];
+      (f.fields || []).filter(fd => visible(fd, d) && fReq(fd, d)).forEach(fd => {
+        const v = d[fd.key], okv = Array.isArray(v) ? v.some(r => r && Object.values(r).some(x => has(x))) : has(v);
+        add(fLabel(fd, d).replace(/\s*\(.*\)$/, ''), okv, fd.display === 'chips' ? `[data-chip=${fd.key}]` : `[data-k=${fd.key}]`);
+      });
+      if (c.formId === 'DRF' && d.category === '자유 기안') add('제목', has(c.title), '#c-title');
+      if (c.formId === 'PAY') (d.payRows || []).forEach((r, i) => { if (Object.values(r || {}).some(x => has(x)) && !(has(r.biz) && has(r.kind) && Number(String(r.amount || '').replace(/[^\d]/g, '')) > 0)) add('지급 내역 ' + (i + 1) + '줄 (사업장·구분·금액)', false, `[data-k=payRows][data-i="${i}"]`); });
+    }
     return out;
   }
   let chkTimer = 0;
@@ -976,8 +994,8 @@
     const guideLast = c.formId === 'EXP';
     const hasXfer = (c.data.payees || []).some(r => !r.method || r.method === '계좌이체(국내)' || r.method === '계좌이체' || r.method === '해외이체');
     box.innerHTML = (hasType || guideLast ? '' : '<div id="c-guide" class="full"></div>') + (f.fields || []).filter(fd => visible(fd, c.data) && (fd.type !== 'wdacct' || hasXfer))
-      .map(fd => stepHead(c.formId, fd.key) + (c.formId === 'EXP' && fd.key === 'category' ? bizField() : '') + fieldInput(fd, c.data[fd.key]) + (fd.key === 'expType' ? '<div id="c-guide" class="full"></div>' : '')).join('') + (guideLast ? '<div id="c-guide" class="full"></div>' : '');
-    $$('[data-chip]', box).forEach(b => { b.onclick = () => { c.data[b.dataset.chip] = b.dataset.v; drawFields(); }; });
+      .map(fd => stepHead(c.formId, fd.key) + (c.formId === 'EXP' && fd.key === 'category' ? bizField() : '') + fieldInput(fd, c.data[fd.key]) + (fd.key === 'payRows' ? '<div id="pay-tot" class="full paytot"></div>' : '') + (fd.key === 'expType' ? '<div id="c-guide" class="full"></div>' : '')).join('') + (guideLast ? '<div id="c-guide" class="full"></div>' : '');
+    $$('[data-chip]', box).forEach(b => { b.onclick = () => { const pv = c.data[b.dataset.chip]; c.data[b.dataset.chip] = b.dataset.v; chipHook(c, f, b.dataset.chip, pv); drawFields(); }; });
     const bsel = $('#c-biz-sel', box); if (bsel) bsel.onchange = () => setBiz(bsel.value || (isLao() ? '라브' : ''));
     $$('[data-pk]', box).forEach(el => {
       const row = () => c.data.payees[+el.closest('[data-pi]').dataset.pi];
@@ -996,7 +1014,7 @@
       const ev = el.tagName === 'SELECT' ? 'change' : 'input';
       el.addEventListener(ev, () => {
         const fd = f.fields.find(x => x.key === el.dataset.k);
-        if (el.dataset.i != null) { c.data[fd.key][+el.dataset.i][el.dataset.c] = el.value; return; }
+        if (el.dataset.i != null) { c.data[fd.key][+el.dataset.i][el.dataset.c] = el.dataset.tmoney ? el.value.replace(/[^\d]/g, '') : el.value; if (fd.key === 'payRows') drawPayTotal(); return; }
         if (el.dataset.combo) {
           c.other = c.other || {};
           if (el.value === '__other') { c.other[fd.key] = true; c.data[fd.key] = ''; drawFields(); const ci = $(`[data-combo-in][data-k="${fd.key}"]`); if (ci) ci.focus(); return; }
@@ -1013,11 +1031,13 @@
         if (fd.key === f.amountField) drawCalc();
         if (f.fields.some(x => x.showIf && x.showIf.field === fd.key)) drawFields();
       });
+      if (el.dataset.tmoney) el.addEventListener('blur', () => { const n = Number(el.value.replace(/[^\d]/g, '')); if (el.value) el.value = n.toLocaleString('ko-KR'); });
       if (el.dataset.money) el.addEventListener('blur', () => { const n = Number(String(el.value).replace(/[^\d.-]/g, '')); if (el.value && !isNaN(n)) el.value = n.toLocaleString('ko-KR'); });
     });
     $$('[data-rp]', box).forEach(el => { el.oninput = () => { S.cmp.data.recipients[+el.closest('.rcp').dataset.ri][el.dataset.rp] = el.value; }; });
     $$('[data-ip]', box).forEach(el => { el.oninput = el.onchange = () => { S.cmp.data.recipients[+el.closest('.rcp').dataset.ri].items[+el.closest('.rcp-it').dataset.ii][el.dataset.ip] = el.value; }; });
     drawGuide();
+    drawPayTotal();
     stepTag();
   }
   /** 작성 화면 위쪽 가이드: 선택한 지출 유형의 규칙, 체크리스트, 3.3% 계산기, 본문 양식 */
@@ -1047,10 +1067,38 @@
     const r = w33(v);
     el.innerHTML = `<span>3.3% 계산</span><b>세전 ${won(r.g)} → 소득세 ${won(r.tax)} + 지방소득세 ${won(r.loc)} → 실지급 ${won(r.net)}</b>`;
   }
+  /** v0.14 표 칸: 선택지가 있으면 드롭다운(optionsBy = 다른 칸 값에 따라), money = 금액 */
+  function colOpts(c) { if (c.optionsBy) { const m = c.optionsBy.map || {}; return m[String((S.cmp.data || {})[c.optionsBy.field] || '')] || [].concat(...Object.values(m)); } return c.options || null; }
+  function tCell(fd, c, r, i) {
+    const k = esc(fd.key), v = r[c.key] == null ? '' : String(r[c.key]), o = colOpts(c);
+    if (o) return `<select data-k="${k}" data-i="${i}" data-c="${esc(c.key)}"><option value="">${esc(c.label)}</option>${o.map(x => `<option ${x === v ? 'selected' : ''}>${esc(x)}</option>`).join('')}${v && !o.includes(v) ? `<option selected>${esc(v)}</option>` : ''}</select>`;
+    const shown = c.money && v && !isNaN(Number(v.replace(/,/g, ''))) ? Number(v.replace(/,/g, '')).toLocaleString('ko-KR') : v;
+    return `<input data-k="${k}" data-i="${i}" data-c="${esc(c.key)}" value="${esc(shown)}" placeholder="${esc(c.label)}${c.list ? ' ▾' : ''}"${c.list ? ` list="dl-${esc(c.list)}"` : ''}${c.money ? ' inputmode="numeric" data-tmoney="1"' : ''}>`;
+  }
+  /** v0.14 급여·인센티브: 사업장별 합계 */
+  function drawPayTotal() {
+    const el = $('#pay-tot'); if (!el || !S.cmp) return;
+    const by = {}; let sum = 0;
+    (S.cmp.data.payRows || []).forEach(r => { const n = Number(String(r.amount || '').replace(/[^\d]/g, '')) || 0; if (!n) return; sum += n; const b = r.biz || '(사업장 미선택)'; by[b] = (by[b] || 0) + n; });
+    S.cmp.data.amount = sum ? String(sum) : '';
+    el.innerHTML = Object.keys(by).length ? Object.keys(by).map(b => `<span>${esc(b)} <b>${won(by[b])}</b></span>`).join('') + `<span class="pt-sum">합계 <b>${won(sum)}</b></span>` : '<span class="sub">금액을 넣으면 사업장별 합계가 여기 나와요</span>';
+  }
+  /** v0.14 칩을 바꿀 때: 종류별 본문 양식(templateBy) 바꾸기, 급여 서식은 대표 묶음에 맞춰 결재선 */
+  function chipHook(c, f, key, prev) {
+    (f.fields || []).filter(x => x.templateBy && x.templateBy.field === key).forEach(x => {
+      const m = x.templateBy.map || {}, cur = String(c.data[x.key] || '');
+      if (!cur.trim() || cur === (m[prev] || '') || Object.values(m).includes(cur)) c.data[x.key] = m[c.data[key]] || '';
+    });
+    if (c.formId === 'PAY' && key === 'ceoGroup') {
+      const ceo = (S.boot.payCeos || {})[c.data.ceoGroup];
+      c.line = (c.line || []).filter(s => s.label !== '대표'); if (ceo) c.line.push({ label: '대표', mode: 'AND', approvers: [ceo] });
+      try { drawLine(); } catch (e) { /* 결재선 칸이 없으면 무시 */ }
+    }
+  }
   function fieldInput(fd, v) {
     if (fd.labelBy && String(S.cmp.data[fd.labelBy.field] || '') === String(fd.labelBy.eq)) fd = Object.assign({}, fd, { label: fd.labelBy.label });
-    const optNow = fd.optionalIf && String(S.cmp.data[fd.optionalIf.field] || '') === String(fd.optionalIf.eq);
-    const req = (fd.required && !optNow ? ' req' : '') + (/^(textarea|table)$/.test(fd.type) || (fd.type === 'docref' && S.cmp.formId !== 'EXP') || fd.key === 'expType' ? ' full' : ''), k = esc(fd.key);
+    if (fd.labelMap) fd = Object.assign({}, fd, { label: fLabel(fd, S.cmp.data) });
+    const req = (fReq(fd, S.cmp.data) ? ' req' : '') + (/^(textarea|table)$/.test(fd.type) || (fd.type === 'docref' && S.cmp.formId !== 'EXP') || fd.key === 'expType' ? ' full' : ''), k = esc(fd.key);
     if (fd.type === 'combo') {
       const opts = comboOpts(fd), cur = v == null ? '' : String(v), other = !!(S.cmp.other && S.cmp.other[fd.key]) || (cur !== '' && !opts.includes(cur));
       const tn = teamOptCount(fd), ot = `<option value="__other" ${other ? 'selected' : ''}>✎ 직접 입력</option>`, op = o => `<option ${o === cur && !other ? 'selected' : ''}>${esc(o)}</option>`;
@@ -1058,7 +1106,11 @@
       return `<div class="fl${req}"><span>${esc(fd.label)}</span><select data-k="${k}" data-combo="1"><option value="">선택</option>${fd.otherFirst ? ot : ''}${body}${fd.otherFirst ? '' : ot}</select>
         ${other ? `<input class="combo-in" data-k="${k}" data-combo-in="1" value="${esc(cur)}" placeholder="직접 입력 (자주 쓰면 목록에 자동으로 올라가요)">` : ''}</div>`;
     }
-    if (fd.type === 'select' && fd.display === 'chips') return `<div class="fl${req}${fd.inline ? '' : ' full'}"><span>${esc(fd.label)}</span><div class="chipsel" role="radiogroup">${(fd.options || []).map(o => `<button type="button" role="radio" aria-checked="${o === v}" class="${o === v ? 'on' : ''}" data-chip="${k}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div></div>`;
+    if (fd.type === 'select' && fd.display === 'chips') {
+      const btn = o => `<button type="button" role="radio" aria-checked="${o === v}" class="${o === v ? 'on' : ''}" data-chip="${k}" data-v="${esc(o)}">${esc(o)}</button>`;
+      const inner = fd.groups ? fd.groups.map(g => `<div class="chipgrp">${g.label ? `<small>${esc(g.label)}</small>` : ''}<div>${(g.options || []).map(btn).join('')}</div></div>`).join('') : (fd.options || []).map(btn).join('');
+      return `<div class="fl${req}${fd.inline ? '' : ' full'}"><span>${esc(fd.label)}</span><div class="chipsel${fd.groups ? ' grp' : ''}" role="radiogroup">${inner}</div></div>`;
+    }
     if (fd.type === 'select') return `<label class="fl${req}"><span>${esc(fd.label)}</span><select data-k="${k}"><option value="">선택</option>${(fd.options || []).map(o => `<option ${o === v ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>`;
     if (fd.type === 'textarea') return `<label class="fl${req}"><span>${esc(fd.label)}${fd.templateReq ? ` <small class="sub">(${fd.templateReq.map(esc).join(' · ')} 필수)</small>` : ''}</span><textarea data-k="${k}" rows="${fd.template ? 5 : 4}">${esc(v)}</textarea></label>`;
     if (fd.type === 'date') return `<label class="fl${req}"><span>${esc(fd.label)}</span><div class="date-w"><button type="button" class="date-ic" data-a="date-pick" aria-label="달력 열기" tabindex="-1">${icon('cal')}</button><input type="date" data-k="${k}" value="${esc(v)}" max="9999-12-31"></div></label>`;
@@ -1067,10 +1119,10 @@
       const cols = fd.columns || [];
       if (!Array.isArray(S.cmp.data[fd.key]) || !S.cmp.data[fd.key].length) S.cmp.data[fd.key] = [{}];
       const rows = S.cmp.data[fd.key];
-      return `<div class="fl${req}"><span>${esc(fd.label)}</span><div class="tbl" style="--n:${cols.length}">
+      return `<div class="fl${req}"><span>${esc(fd.label)}</span><div class="tbl" data-tk="${k}" style="--n:${cols.length}">
         <div class="trow h">${cols.map(c => `<span>${esc(c.label)}</span>`).join('')}<span></span></div>
         ${cols.filter(c => c.list).map(c => `<datalist id="dl-${esc(c.list)}">${(S.boot.options[c.list] || []).map(o => `<option value="${esc(o)}">`).join('')}</datalist>`).join('')}
-        ${rows.map((r, i) => `<div class="trow">${cols.map(c => `<input data-k="${k}" data-i="${i}" data-c="${esc(c.key)}" value="${esc(r[c.key])}" placeholder="${esc(c.label)}${c.list ? ' ▾' : ''}"${c.list ? ` list="dl-${esc(c.list)}"` : ''}>`).join('')}<button type="button" class="ic" data-a="t-del" data-k="${k}" data-i="${i}" aria-label="줄 삭제">${icon('x')}</button></div>`).join('')}
+        ${rows.map((r, i) => `<div class="trow">${cols.map(c => tCell(fd, c, r, i)).join('')}<button type="button" class="ic" data-a="t-del" data-k="${k}" data-i="${i}" aria-label="줄 삭제">${icon('x')}</button></div>`).join('')}
         <button type="button" class="btn sm" data-a="t-add" data-k="${k}">+ 줄 추가</button></div></div>`;
     }
     if (fd.type === 'wdacct') {
@@ -1815,6 +1867,7 @@
     },
     new: () => { closeDrawer(); formPicker(); },
     'pick-form': b => newCmp(b.dataset.f),
+    'drf-to-shp': () => { if (formOf('SHP')) newCmp('SHP'); },
     csv: () => {
       const head = ['문서번호', '서식', '제목', '기안자', '팀', '금액', '상태', '상신일', '완료일', '결재선'];
       const rows = S.list.map(x => [x.docNo, x.formName, x.title, x.authorName, x.team, x.amount, ST[x.status], day(x.submittedAt), day(x.doneAt), x.line.map(s => s.n + '(' + (SS[s.s] || '') + ')').join(' > ')]);
@@ -2038,7 +2091,7 @@
         if (go2 === null) return;
       }
       if (c.files.some(x => x.uploading)) return toast('파일을 올리는 중입니다', true);
-      if (!c.title.trim() && c.formId !== 'SHP' && c.formId !== 'EXP') return toast('제목을 입력해 주세요', true);
+      if (!c.title.trim() && c.formId !== 'SHP' && c.formId !== 'EXP' && c.formId !== 'PAY' && !(c.formId === 'DRF' && c.data.category && c.data.category !== '자유 기안')) return toast('제목을 입력해 주세요', true);
       if (!c.line.length && !f.financeCoop && c.formId !== 'SHP' && !xFixed()) return toast('결재선을 지정해 주세요', true);
       const g = await run(() => api('submit', cmpPayload()), b);
       if (!g) return;

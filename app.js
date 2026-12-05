@@ -21,6 +21,7 @@
   const ST = { draft: '임시저장', progress: '진행중', done: '완료', rejected: '반려', withdrawn: '회수' };
   const SS = { wait: '대기', pending: '결재 안 함', approved: '승인', rejected: '반려', skipped: '생략', canceled: '취소' };
   const BOXES = [['todo', '결재 대기'], ['progress', '진행중'], ['done', '완료'], ['rejected', '반려·회수'], ['cc', '참조'], ['draft', '임시저장']];
+  const MYBOX = ['progress', 'done', 'rejected', 'draft']; // 폰 하단 탭 '내 문서'에 묶이는 문서함
   const LABELS = ['승인', '합의', '협조', '확인'];
   const TITLES = ['사원', '주임', '대리', '과장', '차장', '부장', '팀장', '부팀장', '실장', '소장', '반장', '대표', '원장'];
   const ROLE_DEFS = [['admin', '최고관리자', '로그인 승인·인원·부서 관리'], ['ceo', '대표', '모든 문서 열람'], ['finance', '재무', '모든 문서 열람, 규칙 편집, 지결 재무 협조'], ['decide', '전결', '결재 차례에 전결 버튼'], ['viewAll', '전체 열람', '모든 문서 열람'], ['editor', '규칙 편집', '규칙·매뉴얼 수정']];
@@ -270,10 +271,10 @@
       <section class="sheet" id="sheet"></section>
       <nav class="tabbar">
         <a href="#/dashboard" data-v="dashboard">${icon('home')}홈</a>
-        <a href="#/box/todo" data-tab="todo">${icon('check')}결재대기<em id="tb-todo"></em></a>
+        <a href="#/box/todo" data-tab="todo">${icon('check')}결재<em id="tb-todo"></em></a>
         <button data-a="new" class="fab" aria-label="문서 작성"><span>${icon('plus')}</span></button>
-        <a href="#/box/progress" data-tab="progress">${icon('clock')}진행중</a>
-        <button data-a="menu">${icon('menu')}더보기</button>
+        <a href="#/box/progress" data-tab="${MYBOX.join(',')}">${icon('file')}내 문서</a>
+        <button data-a="menu">${icon('menu')}메뉴</button>
       </nav>
       <div class="scrim" data-a="scrim"></div>`;
     renderBoxes();
@@ -288,7 +289,7 @@
   function markNav() {
     $$('[data-box]').forEach(a => a.classList.toggle('on', S.view === 'list' && a.dataset.box === S.box));
     $$('[data-v]').forEach(a => a.classList.toggle('on', S.view === a.dataset.v));
-    $$('[data-tab]').forEach(a => a.classList.toggle('on', S.view === 'list' && a.dataset.tab === S.box));
+    $$('[data-tab]').forEach(a => a.classList.toggle('on', S.view === 'list' && a.dataset.tab.split(',').includes(S.box)));
   }
   function closeDrawer() { document.body.classList.remove('drawer'); }
 
@@ -321,12 +322,13 @@
     const recent = G().logs.find(l => isNew(l.at, 7));
     const rg = recent && G().list.find(g => g.guideId === recent.guideId);
     $('#main').innerHTML = `${rg ? `<a class="rulebar" href="#/rules/${esc(rg.guideId)}">${icon('book')}<span><b>최근 바뀐 규칙</b> ${day(recent.at)} · ${esc(rg.title)}: ${esc(recent.note)}</span><i>보기 ›</i></a>` : ''}
-      ${(() => { const l = (S.boot.requests || {}).last; return l && isNew(l.at, 7) ? `<a class="rulebar" href="#/req/${esc(l.reqId)}">${icon('msg')}<span><b>개선 반영</b> ${esc(l.release)} · ${esc(l.title)}</span><i>보기 ›</i></a>` : ''; })()}
+      ${(() => { const l = (S.boot.requests || {}).last; return l && isNew(l.at, 7) ? `<a class="rulebar rb-req" href="#/req/${esc(l.reqId)}">${icon('msg')}<span><b>개선 반영</b> ${esc(l.release)} · ${esc(l.title)}</span><i>보기 ›</i></a>` : ''; })()}
       <div class="tb"><h2>${esc(name)}<small id="cnt"></small></h2><span class="grow"></span>
         ${S.box === 'todo' ? '<button class="btn sm pri" data-a="bulk" id="bulkBtn" disabled>선택 승인</button>' : ''}
-        <button class="btn sm" data-a="csv">${icon('down')} CSV</button></div>
+        <button class="btn sm b-csv" data-a="csv">${icon('down')} CSV</button></div>
+      ${MYBOX.includes(S.box) ? `<nav class="mseg">${MYBOX.map(k => `<a href="#/box/${k}" class="${k === S.box ? 'on' : ''}">${esc((BOXES.find(b => b[0] === k) || [k, k])[1])}</a>`).join('')}</nav>` : ''}
       ${S.boot.guest ? '<p class="hint">게스트 공간입니다. 회사 문서·직원은 보이지 않고, 결재선에는 게스트끼리만 넣을 수 있어요. 혼자 써 보려면 결재선에 본인을 넣으면 자동 승인돼요.</p>' : ''}
-      <div class="tools"><div class="q">${icon('search')}<input id="q" type="search" placeholder="제목, 문서번호, 기안자 검색" value="${esc(S.q)}"></div>
+      <div class="tools"><div class="q">${icon('search')}<input id="q" type="search" placeholder="제목, 문서번호, 기안자 검색" value="${esc(S.q)}"></div><button type="button" class="btn sm mfilt" data-a="mfilt">필터${S.formId || S.fo || S.ft ? ' ●' : ''}</button>
         <select id="ff"><option value="">모든 서식</option>${S.boot.forms.map(f => `<option value="${f.formId}" ${S.formId === f.formId ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select>
         ${(S.boot.orgs || []).length ? `<select id="fo"><option value="">모든 사업장</option>${S.boot.orgs.map(o => `<option value="${o.orgId}" ${S.fo === o.orgId ? 'selected' : ''}>${esc(o.name)}</option>`).join('')}</select>
         <select id="ft"><option value="">모든 부서</option>${S.boot.teams.filter(t => !S.fo || t.orgId === S.fo).map(t => `<option value="${t.teamId}" ${S.ft === t.teamId ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>` : ''}</div>
@@ -601,7 +603,7 @@
   // v0.12.0: 예전엔 _init(데이터|결재선|협조)과 비교값(데이터|결재선)의 모양이 달라 빈 작성창도 늘 '닫을까요?'가 떴음 → 같은 함수로 비교
   const cmpSnap = c => JSON.stringify(c.data) + '|' + JSON.stringify(c.line || []) + '|' + JSON.stringify(c.coop || []) + '|' + JSON.stringify(c.cc || []);
   function cmpDirty() { const c = S.cmp; if (!c || c.docId) return false; return !!(c.title.trim() || c.files.length || cmpSnap(c) !== c._init); }
-  function hideSheet() { $('#sheet').classList.remove('open', 'editing', 'shpform', 'wideform', 'expform', 'shpx'); document.body.classList.remove('sheet-open'); S.cmp = null; }
+  function hideSheet() { $('#sheet').classList.remove('open', 'editing', 'shpform', 'wideform', 'expform', 'shpx', 'picker', 'stepper'); document.body.classList.remove('sheet-open'); S.cmp = null; }
   // byUser = X·바탕 클릭으로 직접 닫음 → 넣어 둔 기록 한 칸을 되돌림. 저장·상신 뒤 닫을 때는 기록만 정리(그 뒤 화면 이동과 충돌하지 않게)
   function closeSheet(byUser) { const had = history.state && history.state.sheet; hideSheet(); if (!had) return; if (byUser) history.back(); else history.replaceState(null, '', location.href); }
   window.addEventListener('popstate', async () => {
@@ -615,9 +617,14 @@
     }
     hideSheet();
   });
+  // v0.12 폰: 서식 고르기는 아래에서 올라오는 짧은 창 (긴 설명 대신 한 줄)
+  const FORM_SHORT = { EXP: '비용 지급 요청 · 영수증은 사진으로 바로 첨부', DRF: '사전승인 · 외근·출장 · 추가근무 · 회식 등', SHP: '제품 출고 · PC에서 쓰는 걸 추천해요' };
+  const isPhone = () => window.innerWidth <= 760;
   function formPicker() {
+    const fs = S.boot.forms.slice().sort((a, b) => isPhone() ? (a.formId === 'SHP') - (b.formId === 'SHP') : 0);
     openSheet(`<div class="ph"><button class="ic" data-a="close-sheet">${icon('x')}</button><b>어떤 문서를 쓸까요?</b></div>
-      <div class="pb"><div class="forms">${S.boot.forms.map(f => `<button class="fcard" data-a="pick-form" data-f="${f.formId}"><span class="chip k-${esc(f.kind)}">${esc(f.kind)}</span><b>${esc(f.name)}</b><small>${esc(f.guide || '')}</small></button>`).join('')}</div></div>`);
+      <div class="pb"><div class="forms">${fs.map(f => `<button class="fcard" data-a="pick-form" data-f="${f.formId}"><span class="chip k-${esc(f.kind)}">${esc(f.kind)}</span><b>${esc(f.name)}</b><small class="fg-l">${esc(f.guide || '')}</small><small class="fg-s">${esc(FORM_SHORT[f.formId] || f.guide || '')}</small></button>`).join('')}</div></div>`);
+    $('#sheet').classList.add('picker');
   }
   const formOf = id => S.boot.forms.find(f => f.formId === id);
   /** 드롭다운 선택지: 서버 목록(많이 쓴 순) 우선, 없으면 서식에 적힌 options */
@@ -712,6 +719,7 @@
       <div id="c-check" class="cchk"></div>
       <div class="pa">${c.editing ? '<button class="btn" data-a="close-sheet">취소</button><button class="btn pri" data-a="c-edit-save">수정 저장</button>' : '<button class="btn" data-a="c-save">임시저장</button><button class="btn pri" data-a="c-submit">상신</button>'}</div>`);
     $('#sheet').classList.toggle('editing', !!c.editing);
+    $('#sheet').classList.remove('picker');
     $('#c-title').oninput = e => { c.title = e.target.value; };
     $('#sheet').classList.toggle('shpform', c.formId === 'SHP');
     $('#sheet').classList.toggle('wideform', c.formId !== 'SHP');
@@ -726,7 +734,56 @@
     const onFiles = e => { addFiles(Array.from(e.target.files)); e.target.value = ''; };
     if ($('#c-file')) { $('#c-file').onchange = onFiles; $('#c-cam').onchange = onFiles; }
     drawFields(); drawFiles(); drawLine(); drawCc(); drawCmpShare(); drawChecklist();
+    stepTag();
   }
+  /**
+   * v0.12 폰 작성 화면 = 한 화면에 한 단계 (지출결의서·기안서). PC·태블릿은 예전처럼 한 장.
+   * 칸마다 data-st(단계 번호)를 붙이고 지금 단계가 아닌 것은 숨긴다. 입력값은 그대로 남아 있어 앞뒤로 자유롭게 오갈 수 있다.
+   */
+  const STEPPER = { EXP: ['기본 정보', '지급처', '내용', '결재선·상신'], DRF: ['기본 정보', '내용·첨부', '결재선·상신'] };
+  function stepTag() {
+    const c = S.cmp, sh = $('#sheet'); if (!c || !sh || !sh.classList.contains('open')) return;
+    const names = STEPPER[c.formId], on = !!names && isPhone() && !c.editing;
+    const pa = $('#sheet > .pa'), sb = pa && $('[data-a=c-submit]', pa);
+    sh.classList.toggle('stepper', on);
+    if (!on) {
+      $$('#sheet .st-hide').forEach(e => e.classList.remove('st-hide'));
+      const n = $('#c-steps'); if (n) n.remove();
+      if (pa) $$('.st-b', pa).forEach(b => b.remove());
+      if (sb) sb.style.display = '';
+      return;
+    }
+    const last = names.length; c.step = Math.min(Math.max(c.step || 1, 1), last);
+    const tag = (el, n) => { if (el && !el.dataset.st) el.dataset.st = n; };
+    tag($('#sheet .pb > .guide'), 1);
+    if (c.formId === 'EXP') {
+      const map = { 2: 1, 3: 2, 4: 3, 5: 3 }; let cur = 1;
+      $$('#c-fields > *').forEach(el => { if (el.dataset.step) cur = map[el.dataset.step] || cur; tag(el, cur); });
+      tag($('#sheet .a-title'), last);
+    } else {
+      tag($('#sheet .a-title'), 1); tag($('#sheet .a-files'), 2);
+      $$('#c-fields > *').forEach(el => tag(el, el.matches('[data-k=body]') || el.querySelector('[data-k=body]') ? 2 : 1));
+    }
+    $$('#sheet .cmp-r > section').forEach(el => tag(el, last));
+    $$('#sheet [data-st]').forEach(el => el.classList.toggle('st-hide', +el.dataset.st !== c.step));
+    const ck = $('#c-check'); if (ck) ck.classList.toggle('st-hide', c.step !== last);
+    const gd = $('#sheet .pb > .guide'); if (gd && !gd.onclick) gd.onclick = () => gd.classList.toggle('open');
+    // 위쪽 단계 표시: 빈 필수 칸이 남은 단계는 주황 점
+    const miss = {}, has = {};
+    cmpChecks().forEach(x => { if (!x.sel) return; const e = $(x.sel), s = e && e.closest('[data-st]'); const n = s ? +s.dataset.st : last; has[n] = 1; if (!x.ok) miss[n] = (miss[n] || 0) + 1; });
+    let nav = $('#c-steps');
+    if (!nav) { nav = document.createElement('div'); nav.id = 'c-steps'; nav.className = 'stepnav'; $('#sheet > .ph').after(nav); }
+    nav.innerHTML = names.map((n, i) => { const k = i + 1, ok = k < c.step && has[k] && !miss[k]; return `<button type="button" class="sn${k === c.step ? ' on' : ''}${ok ? ' done' : ''}${miss[k] && k !== c.step ? ' miss' : ''}" data-a="st-go" data-n="${k}"><span>${ok ? '✓' : k}</span>${esc(n)}</button>`; }).join('<i></i>');
+    if (pa) {
+      if (!$('[data-a=st-prev]', pa)) { pa.insertAdjacentHTML('afterbegin', '<button type="button" class="btn st-b" data-a="st-prev">‹ 이전</button>'); pa.insertAdjacentHTML('beforeend', '<button type="button" class="btn pri st-b" data-a="st-next"></button>'); }
+      const pv = $('[data-a=st-prev]', pa), nx = $('[data-a=st-next]', pa);
+      pv.style.display = c.step > 1 ? '' : 'none';
+      nx.style.display = c.step < last ? '' : 'none'; nx.textContent = c.step < last ? '다음: ' + names[c.step] + ' ›' : '';
+      if (sb) sb.style.display = c.step === last ? '' : 'none';
+    }
+  }
+  function stepGo(n) { if (!S.cmp) return; S.cmp.step = n; stepTag(); const pb = $('#sheet .pb'); if (pb) pb.scrollTop = 0; }
+  window.addEventListener('resize', () => { if (S.cmp) stepTag(); });
   /** 작성 화면 단계 머리말 (어디부터 채우면 되는지 한눈에) */
   const STEP_HEADS = {
     EXP: { category: [2, '기본 정보', '구분 · 결제분류 · 지급 요청일 · 출금계좌'], payees: [3, '지급처 · 결제', '줄마다 결제방식 → 금액 → 증빙 → 첨부 순서로'], body: [4, '내용', '사용 내용을 적어 주세요'], refs: [5, '참조 문서', '선택 · 발주 사전승인 기안 등'] },
@@ -777,6 +834,7 @@
       <div class="cchk-l">${list.map((x, i) => `<button type="button" class="ck-i ${x.ok ? 'ok' : 'no'}" data-a="ck-go" data-i="${i}">${x.ok ? icon('check') : '<span class="dot"></span>'}${esc(x.label)}</button>`).join('')}</div>`;
     box._list = list;
     const sb = $('[data-a=c-submit]'); if (sb) sb.textContent = left ? '상신 (남은 항목 ' + left + ')' : '상신';
+    stepTag();
     // 비어 있는 필수 칸 표시
     $$('#sheet .need').forEach(e => e.classList.remove('need'));
     list.filter(x => !x.ok && x.sel).forEach(x => { const e = $(x.sel); if (e) e.classList.add('need'); });
@@ -831,6 +889,7 @@
     $$('[data-rp]', box).forEach(el => { el.oninput = () => { S.cmp.data.recipients[+el.closest('.rcp').dataset.ri][el.dataset.rp] = el.value; }; });
     $$('[data-ip]', box).forEach(el => { el.oninput = el.onchange = () => { S.cmp.data.recipients[+el.closest('.rcp').dataset.ri].items[+el.closest('.rcp-it').dataset.ii][el.dataset.ip] = el.value; }; });
     drawGuide();
+    stepTag();
   }
   /** 작성 화면 위쪽 가이드: 선택한 지출 유형의 규칙, 체크리스트, 3.3% 계산기, 본문 양식 */
   function drawGuide() {
@@ -1279,9 +1338,10 @@
     const d = S.dash, m = d.me;
     if (S.dtab !== 'cc') S.dtab = 'mine'; // 아래 상자는 내가 올린 문서 / 참조
     const tab = S.dtab;
-    const forms = (S.boot.forms || []).slice().sort((a, b) => (b.formId === 'SHP') - (a.formId === 'SHP'));
+    // PC는 출고요청서가 앞, 폰은 출고요청서를 거의 안 쓰므로 맨 뒤
+    const forms = (S.boot.forms || []).slice().sort((a, b) => isPhone() ? (a.formId === 'SHP') - (b.formId === 'SHP') : (b.formId === 'SHP') - (a.formId === 'SHP'));
     const newBtns = forms.map((f, i) => `<button class="btn sm ${i === 0 ? 'pri' : ''}" data-a="dash-new" data-f="${esc(f.formId)}">+ ${esc(f.name)}</button>`).join('');
-    const k = (key, label, n, sub, cls) => `<button type="button" class="dk ${cls || ''}" data-a="dash-tab" data-t="${key}"><small>${label}</small><b>${n}<i>건</i></b><span>${sub}</span></button>`;
+    const k = (key, label, n, sub, cls, short) => `<button type="button" class="dk ${cls || ''}" data-a="dash-tab" data-t="${key}"><small><span class="lg">${label}</span><span class="sh">${short || label}</span></small><b>${n}<i>건</i></b><span>${sub}</span></button>`;
     const rejN = d.myDocs.filter(x => x.status === 'rejected').length;
     const late = n => n >= 2 ? `<span class="dl-late">대기 ${n}일</span>` : (n === 1 ? '<span class="dl-wait">어제부터</span>' : '<span class="dl-wait">오늘</span>');
     const amt = x => x.amount ? ` · ${won(x.amount)}` : '';
@@ -1322,8 +1382,8 @@
     $('#main').innerHTML = `<div class="tb dash-tb"><h2>${esc(S.boot.me.name)}님, 오늘 할 일<small>${d.reportable ? '회사 전체 현황은 <a href="#/report">결재 현황 리포트</a>에서' : '내 결재 · 내가 올린 문서'}</small></h2><div class="dash-new">${newBtns}</div></div>
       <div class="dk-row">
         ${k('todo', '결재할 문서', m.todo, m.todo ? (m.oldest >= 2 ? '가장 오래된 것 ' + m.oldest + '일째' : '오늘 처리하면 돼요') : '밀린 결재가 없어요', m.todo ? 'hot' : '')}
-        ${k('mine', '내가 올려서 진행 중', m.progress, '누가 남았는지 아래에서 확인', '')}
-        ${k('mine', '반려 · 다시 올릴 것', rejN, '최근 30일', rejN ? 'warn' : '')}
+        ${k('mine', '내가 올려서 진행 중', m.progress, '누가 남았는지 아래에서 확인', '', '내 문서 진행')}
+        ${k('mine', '반려 · 다시 올릴 것', rejN, '최근 30일', rejN ? 'warn' : '', '반려됨')}
       </div>
       <div class="dl-two">
         <section class="dl-box" id="dash-todo"><h3 class="dl-h">결재할 문서 <em>${d.todo.length}</em><a href="#/box/todo">결재 대기함 ›</a></h3>${bulk}${todoRows}</section>
@@ -1735,7 +1795,11 @@
     'f-del': b => { S.cmp.files.splice(+b.dataset.i, 1); drawFiles(); },
     'py-add': () => { S.cmp.data.payees.push(newPayee()); drawFields(); const e = $$('[data-pk=payee]'); if (e.length) e[e.length - 1].focus(); },
     'py-del': b => { const i = +b.dataset.i, rows = S.cmp.data.payees; if (rows.length < 2) return; rows.splice(i, 1); S.cmp.files.forEach(x => { if (x.row === i) x.row = undefined; else if (x.row > i) x.row--; }); drawFields(); drawFiles(); },
-    'ck-go': b => { const it = ($('#c-check')._list || [])[+b.dataset.i]; if (!it || !it.sel) return; const e = $(it.sel); if (!e) return; e.scrollIntoView({ block: 'center', behavior: 'smooth' }); setTimeout(() => { if (e.focus) e.focus(); e.classList.add('flash'); setTimeout(() => e.classList.remove('flash'), 1200); }, 250); },
+    'st-go': b => stepGo(+b.dataset.n),
+    'st-prev': () => stepGo((S.cmp.step || 1) - 1),
+    'st-next': () => stepGo((S.cmp.step || 1) + 1),
+    mfilt: b => b.closest('.tools').classList.toggle('open'),
+    'ck-go': b => { const it = ($('#c-check')._list || [])[+b.dataset.i]; if (!it || !it.sel) return; const e = $(it.sel); if (!e) return; const es = e.closest('[data-st]'); if (es && S.cmp && $('#sheet').classList.contains('stepper') && +es.dataset.st !== S.cmp.step) { S.cmp.step = +es.dataset.st; stepTag(); } e.scrollIntoView({ block: 'center', behavior: 'smooth' }); setTimeout(() => { if (e.focus) e.focus(); e.classList.add('flash'); setTimeout(() => e.classList.remove('flash'), 1200); }, 250); },
     'xl-save': async () => {
       const c = S.cmp, steps = (c.line || []).map(st => ({ label: '결재', mode: 'AND', approvers: st.approvers })).concat((c.coop || []).length ? [{ label: '협조', mode: 'AND', approvers: c.coop }] : []);
       if (!steps.length && !(c.cc || []).length) return toast('추가한 결재자·협조자·참조자가 없어요. 먼저 넣은 뒤 저장해 주세요', true);

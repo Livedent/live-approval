@@ -947,3 +947,75 @@ h4 .opt { font-style: normal; font-size: 11px; font-weight: 600; color: #6b7280;
   .pyc-e span { margin-left: 8px; display: inline-flex; align-items: center; gap: 3px; }
   .pyc-e .ico { width: 12px; height: 12px; }
 }
+
+/* ===== v0.12.1 폰(760px 이하): 작성 단계형 · 하단 탭 · 홈 · 목록 정리 ===== */
+.mseg, .mfilt, .fg-s, .dk .sh { display: none; }
+@media (max-width: 760px) {
+  /* 위 메뉴 버튼은 하단 '메뉴' 탭과 같아서 숨김 */
+  .top [data-a=menu] { display: none; }
+  .top { padding-left: 14px; }
+  /* 홈 */
+  .dash-tb h2 small { display: none; }
+  .dk .lg { display: none; }
+  .dk .sh { display: inline; }
+  .dk small { font-size: 12.5px; white-space: nowrap; }
+  /* 목록: 안내 띠 한 줄, 필터는 버튼 하나로 */
+  .rulebar.rb-req { display: none; }
+  .main > .rulebar { padding: 8px 12px; margin-bottom: 10px; }
+  .main > .rulebar span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
+  .b-csv { display: none; }
+  .tools { flex-wrap: wrap; }
+  .tools .q { flex: 1 1 0; min-width: 0; }
+  .mfilt { display: inline-flex; flex: none; }
+  .tools select { display: none; }
+  .tools.open select { display: block; flex: 1 1 100%; }
+  .mseg { display: flex; gap: 6px; overflow-x: auto; margin: -4px 0 12px; }
+  .mseg a { flex: none; padding: 7px 14px; border-radius: 999px; border: 1px solid var(--line); background: #fff; color: var(--sub); font-size: 13.5px; font-weight: 600; text-decoration: none; }
+  .mseg a.on { background: var(--pri); border-color: var(--pri); color: #fff; }
+  /* 서식 고르기: 아래에서 올라오는 짧은 창 */
+  #sheet.picker { inset: auto 0 0 0; height: auto; max-height: 80vh; border-radius: 18px 18px 0 0; box-shadow: 0 -12px 40px rgba(16, 24, 40, .22); }
+  #sheet.picker .pb { padding: 12px 14px calc(18px + var(--safe-b)); }
+  #sheet.picker .forms { grid-template-columns: 1fr; gap: 8px; }
+  #sheet.picker .fcard { display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: 10px; padding: 14px; }
+  #sheet.picker .fcard .chip { grid-row: 1 / span 2; }
+  #sheet.picker .fcard b { margin: 0; font-size: 16px; }
+  .fg-l { display: none !important; }
+  .fg-s { display: block; font-size: 12.5px; color: var(--sub); }
+  /* 작성 단계형 */
+  #sheet.stepper .st-hide { display: none !important; }
+  #sheet.stepper .stephd, #sheet.stepper .a-line h4 .stepn { display: none; }
+  .stepnav { display: flex; align-items: center; gap: 4px; padding: 8px 10px; border-bottom: 1px solid var(--line); background: #fbfcff; overflow-x: auto; }
+  .stepnav i { flex: 1 1 6px; min-width: 6px; height: 2px; background: var(--line); }
+  .stepnav .sn { flex: none; display: inline-flex; align-items: center; gap: 5px; border: 0; background: none; font: inherit; font-size: 12.5px; color: var(--sub); padding: 4px 2px; cursor: pointer; position: relative; }
+  .stepnav .sn span { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: #e5e7eb; color: #4b5563; font-size: 12px; font-weight: 800; }
+  .stepnav .sn.on { color: #1d2a5a; font-weight: 800; }
+  .stepnav .sn.on span { background: var(--pri); color: #fff; }
+  .stepnav .sn.done span { background: #d1fae5; color: #047857; }
+  .stepnav .sn.miss::after { content: ''; position: absolute; top: 2px; left: 18px; width: 8px; height: 8px; border-radius: 50%; background: #f97316; border: 1.5px solid #fff; }
+  #sheet.stepper .pb > .guide { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; font-size: 12.5px; line-height: 1.5; padding: 8px 12px 0; border-bottom: 8px solid transparent; max-height: calc(3em + 16px); position: relative; }
+  #sheet.stepper .pb > .guide.open { max-height: none; }
+  #sheet.stepper .pb > .guide.open { display: block; }
+  #sheet.stepper > .pa { flex-wrap: nowrap; }
+  #sheet.stepper > .pa .btn { flex: 1 1 0; min-width: 0; min-height: 48px; font-size: 15px; }
+  #sheet.stepper > .pa [data-a=st-next], #sheet.stepper > .pa [data-a=c-submit] { flex: 1.7 1 0; font-weight: 700; }
+  #sheet.stepper > .pa [data-a=st-prev] { flex: 0 0 76px; }
+  #sheet.stepper .cchk { max-height: 30vh; overflow: auto; }
+  /* 지급처 줄: 넓게 한 칸씩, 원화 고정 통화 칸은 숨김 */
+  .py-r { position: relative; }
+  .py-r.m-bank, .py-r.m-card, .py-r.m-plain { grid-template-columns: 1fr 1fr; }
+  .py-r .pc-payee, .py-r .pc-method, .py-r .pc-acct, .py-r .pc-card, .py-r .py-why { grid-column: 1 / -1; }
+  .py-r.m-bank .pc-cur { display: none; }
+  .py-r .py-x { position: absolute; top: 4px; right: 4px; grid-column: auto; }
+  .py-r input, .py-r select { min-height: 44px; font-size: 16px; }
+  .py-att { height: 44px; }
+  /* 결재선: 옆으로 밀지 않고 위에서 아래로 */
+  .xl { flex-direction: column; flex-wrap: nowrap; overflow: visible; align-items: stretch; gap: 2px; }
+  .xl-ar { transform: rotate(90deg); align-self: center; line-height: 1; }
+  .xl-n { min-width: 0; flex-direction: row; align-items: center; gap: 10px; }
+  .xl-n small { min-width: 54px; }
+  .xl-add { min-width: 0; min-height: 46px; }
+  .xl-gi { flex-direction: column; }
+  .xl-gi .xl-n { min-width: 0; }
+  .xl-tools { flex-wrap: wrap; }
+  .xl-tools select { flex: 1 1 100%; height: 40px; }
+}

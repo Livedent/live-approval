@@ -854,3 +854,10 @@ body.doc2-open .panel2 { display: flex; }
 /* 새로운 받는 사람 추가: 초록 음영 */
 .btn[data-a="rcp-add"] { background: #ecfaf2; border: 1px dashed #9fdcbc; color: #138a52; font-weight: 600; }
 .btn[data-a="rcp-add"]:hover { background: #dcf5e7; }
+
+/* v0.11 퇴사자 기록 · 인원 변경 이력 */
+.leftbox { margin-top: 18px; border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; background: #fafbfc; }
+.leftbox summary { cursor: pointer; padding: 4px 0; }
+.lefttbl { width: 100%; margin-top: 8px; font-size: 13px; }
+.lefttbl td, .lefttbl th { padding: 6px 8px; vertical-align: top; }
+.ulog-h { display: flex; align-items: center; gap: 8px; margin-top: 14px; }

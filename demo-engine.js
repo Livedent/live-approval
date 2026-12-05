@@ -47,6 +47,7 @@ var ROUTES = {
   upload: function (d, c) { return Out.upload(d, c); },
   file: function (d, c) { return Out.file(d, c); },
   adminUsers: function (d, c) { return Org.users(c); },
+  userLog: function (d, c) { return Org.userLog(d, c); },
   adminUpdateUser: function (d, c) { return Org.saveUser(d, c); },
   adminBulk: function (d, c) { return Org.bulk(d, c); },
   orgChart: function (d, c) { return Org.chart(c); },
@@ -177,7 +178,11 @@ function esc_(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, functio
  */
 var SCHEMA = {
   // 사용자: company/team은 화면에 보이는 이름(사업장·부서). 실제 연결은 orgId/teamId. roles = admin(최고관리자) ceo(대표) finance(재무) decide(전결) viewAll(전체 열람) editor(규칙 편집) guest
-  Users: ['email', 'name', 'company', 'team', 'title', 'isLeader', 'roles', 'status', 'createdAt', 'updatedAt', 'orgId', 'teamId', 'approvedBy', 'approvedAt', 'notify', 'flowId'],
+  Users: ['email', 'name', 'company', 'team', 'title', 'isLeader', 'roles', 'status', 'createdAt', 'updatedAt', 'orgId', 'teamId', 'approvedBy', 'approvedAt', 'notify', 'flowId',
+    // v0.11 퇴사 기록: 퇴사 처리 때의 사업장·부서·직급을 그대로 남긴다 (나중에 부서 이름이 바뀌거나 없어져도 유지)
+    'leftAt', 'leftBy', 'leftCompany', 'leftOrgId', 'leftTeam', 'leftTeamId', 'leftTitle'],
+  // v0.11 인원 변경 이력 (승인·부서 이동·직급 변경·퇴사·복귀). 지우지 않고 쌓기만 한다
+  UserLog: ['at', 'email', 'name', 'event', 'fromCompany', 'fromTeam', 'fromTeamId', 'toCompany', 'toTeam', 'toTeamId', 'fromTitle', 'toTitle', 'by', 'byName', 'note'],
   // 사업장(조직 단위). defaultVisibility: org(사업장 전체 공개) / team(부서만) / private(결재선·참조·지정 공유만). channel = 알림 기본 채널(flow / gchat / mail)
   Orgs: ['orgId', 'name', 'fullName', 'kind', 'prefix', 'defaultVisibility', 'channel', 'managed', 'order', 'active', 'note'],
   Teams: ['company', 'team', 'parent', 'leaderEmail', 'order', 'teamId', 'orgId', 'code', 'shareTeams', 'visibility', 'active', 'driveUrl', 'driveId'],
@@ -529,12 +534,37 @@ var Org = (function () {
       patch.status = p.status;
       if (p.status === 'active' && u.status !== 'active') { patch.approvedBy = c.email; patch.approvedAt = t; }
     }
-    var oldTeam = u.teamId;
+    var oldTeam = u.teamId, before = { status: u.status, company: u.company, team: u.team, teamId: u.teamId, title: u.title };
+    var after = { status: 'status' in patch ? patch.status : u.status, company: 'company' in patch ? patch.company : u.company, team: 'team' in patch ? patch.team : u.team, teamId: 'teamId' in patch ? patch.teamId : u.teamId, title: 'title' in patch ? patch.title : u.title };
+    // 퇴사: 그때의 사업장·부서·직급을 사용자 행에 남긴다 (부서 정보는 지우지 않음)
+    if (before.status === 'active' && after.status === 'left') {
+      patch.leftAt = t; patch.leftBy = c.email; patch.leftCompany = after.company || before.company; patch.leftOrgId = 'orgId' in patch ? patch.orgId : u.orgId;
+      patch.leftTeam = after.team || before.team; patch.leftTeamId = after.teamId || before.teamId; patch.leftTitle = after.title || before.title;
+    }
     Db.update('Users', u, patch);
+    logUser(u, before, after, c, created);
     if (!holdSync && ('teamId' in patch || 'status' in patch || 'roles' in patch)) { try { Drives.syncUser(Db.one('Users', 'email', email), oldTeam); } catch (e) { console.error('drive sync', e); } }
     if (wasPending && u.status === 'active') Notify.send(u.email, '가입이 승인되었습니다', '이제 라이브 전자결재를 사용할 수 있습니다.', prop_('APP_URL') || '', { skipPrefs: true });
     var o = Db.strip(u); o.roles = roles(u); o.created = created;
     return o;
+  }
+  /** 인원 변경 이력 남기기: 승인·부서 이동·직급 변경·퇴사·복귀·가입 거절 */
+  function logUser(u, b, a, c, created) {
+    var ev = [];
+    if (created) ev.push('인원 추가');
+    if (b.status !== a.status) ev.push(a.status === 'left' ? (b.status === 'pending' ? '가입 거절' : '퇴사') : a.status === 'active' ? (b.status === 'left' ? '복귀' : '승인') : '상태 변경');
+    if (String(b.teamId || '') !== String(a.teamId || '')) ev.push('부서 이동');
+    if (String(b.title || '') !== String(a.title || '')) ev.push('직급 변경');
+    if (!ev.length) return;
+    Db.insert('UserLog', { at: nowIso_(), email: u.email, name: u.name, event: ev.join(' · '), fromCompany: b.company || '', fromTeam: b.team || '', fromTeamId: b.teamId || '', toCompany: a.company || '', toTeam: a.team || '', toTeamId: a.teamId || '',
+      fromTitle: b.title || '', toTitle: a.title || '', by: c.email, byName: (c.user && c.user.name) || '', note: '' });
+  }
+  /** 최고관리자: 인원 변경 이력 (email 주면 그 사람만, 최신순) */
+  function userLog(d, c) {
+    needAdmin(c);
+    var e = String(d.email || '').toLowerCase();
+    var rows = Db.rows('UserLog').filter(function (r) { return !e || r.email === e; }).sort(function (x, y) { return x.at < y.at ? 1 : -1; });
+    return rows.slice(0, Number(d.limit) || 200).map(Db.strip);
   }
   /** 인원 여러 명 한 번에 저장 (인원 관리 '전체 저장'). 한 명이 잘못돼도 나머지는 저장하고 오류만 모아서 돌려준다 */
   function saveUsers(d, c) {
@@ -665,7 +695,7 @@ var Org = (function () {
   return {
     VIS: VIS, roles: roles, has: has, isGuest: isGuest, orgById: orgById, teamById: teamById, orgName: orgName, teamName: teamName, prefixOf: prefixOf,
     defaultVisibility: defaultVisibility, canView: canView, seesAll: seesAll, attachFolderSave: attachFolderSave, saveUsers: saveUsers, cleanShare: cleanShare, shareLabel: shareLabel, chart: chart, publicTeams: publicTeams,
-    users: users, saveUser: saveUser, bulk: bulk, register: register, prefsSave: prefsSave, teamSave: teamSave, orgSave: orgSave, orgList: orgList, teamList: teamList
+    users: users, userLog: userLog, saveUser: saveUser, bulk: bulk, register: register, prefsSave: prefsSave, teamSave: teamSave, orgSave: orgSave, orgList: orgList, teamList: teamList
   };
 })();
 

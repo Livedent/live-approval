@@ -71,7 +71,7 @@
 
   // ---------- API ----------
   // ---------- 처리 중 표시 (모래시계) ----------
-  const READS = new Set(['drivesStatus', 'me', 'boot', 'list', 'get', 'dashboard', 'teams', 'orgChart', 'adminUsers', 'notifyStatus', 'requests', 'req', 'guides', 'file', 'guideLog']);
+  const READS = new Set(['userLog', 'drivesStatus', 'me', 'boot', 'list', 'get', 'dashboard', 'teams', 'orgChart', 'adminUsers', 'notifyStatus', 'requests', 'req', 'guides', 'file', 'guideLog']);
   const HOURGLASS = '<svg class="hg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2h12M6 22h12M7 2v4.5a5 5 0 0 0 2 4L12 12l-3 1.5a5 5 0 0 0-2 4V22M17 2v4.5a5 5 0 0 1-2 4L12 12l3 1.5a5 5 0 0 1 2 4V22"/></svg>';
   const ACT_MSG = { upload: '파일을 올리는 중입니다', file: '파일을 받는 중입니다', submit: '상신하는 중입니다', save: '임시저장하는 중입니다', act: '결재 처리 중입니다', bulkApprove: '일괄 승인 중입니다',
     withdraw: '회수하는 중입니다', remove: '삭제하는 중입니다', comment: '댓글을 올리는 중입니다', addApprover: '결재자를 추가하는 중입니다', shareSet: '공개 범위를 바꾸는 중입니다',
@@ -1316,12 +1316,26 @@
         <select id="bk-leader"><option value="__keep">부서장: 변경 안 함</option><option value="1">부서장으로</option><option value="0">부서장 해제</option></select>
         <select id="bk-status"><option value="__keep">상태: 변경 안 함</option>${STATUS_OPTS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>
         <button class="btn sm pri" data-a="u-apply">선택에 일괄 적용</button><span class="grow"></span>${pend ? `<button class="btn sm" data-a="u-approve-all">대기 ${pend}명 전체 승인</button>` : ''}<button class="btn sm" data-a="u-add">+ 인원 추가</button></div>
-      <div class="ulist" id="ulist"></div><div id="savebar"></div>`;
+      <div class="ulist" id="ulist"></div><div id="savebar"></div>
+      ${leftBlock()}`;
     $('#pf-q').oninput = () => { fl.q = $('#pf-q').value; drawPeopleList(); };
     $('#pf-o').onchange = e => { fl.org = e.target.value; fl.team = ''; drawPeople(); };
     $('#pf-t').onchange = e => { fl.team = e.target.value; drawPeopleList(); };
     $('#pf-s').onchange = e => { fl.st = e.target.value; drawPeopleList(); };
     drawPeopleList();
+  }
+  /** 퇴사자 기록: 퇴사 처리 때의 사업장·부서·직급·날짜 + 인원 변경 이력 */
+  function leftBlock() {
+    const left = (S.org.users || []).filter(u => u.status === 'left' && (u.leftAt || u.approvedAt)).sort((a, b) => String(b.leftAt || '').localeCompare(String(a.leftAt || '')));
+    const d = s => { const t = Date.parse(s); return isNaN(t) ? '' : new Date(t + 9 * 3600e3).toISOString().slice(0, 10); };
+    return `<details class="leftbox" id="leftbox"><summary><b>퇴사자 기록</b> <small class="sub">${left.length}명 · 퇴사 처리 때의 부서가 그대로 남아요</small></summary>
+      ${left.length ? `<table class="mini lefttbl"><tr><th>이름</th><th>퇴사 당시 사업장 · 부서</th><th>직급</th><th>퇴사 처리일</th><th>처리한 사람</th><th></th></tr>${left.map(u => `<tr><td><b>${esc(u.name)}</b><br><small class="sub">${esc(u.email)}</small></td><td>${esc(u.leftCompany || u.company || '')} · ${esc(u.leftTeam || u.team || '-')}</td><td>${esc(u.leftTitle || u.title || '')}</td><td>${esc(d(u.leftAt) || '(기록 전 퇴사)')}</td><td>${esc(u.leftBy ? person(u.leftBy).name : '')}</td><td><button type="button" class="btn sm" data-a="ulog" data-e="${esc(u.email)}">이력</button></td></tr>`).join('')}</table>` : '<p class="sub">아직 퇴사 처리된 사람이 없어요.</p>'}
+      <div class="ulog-h"><b>인원 변경 이력</b> <small class="sub">승인 · 부서 이동 · 직급 변경 · 퇴사 · 복귀</small> <button type="button" class="btn sm" data-a="ulog" data-e="">최근 이력 보기</button></div><div id="ulogbox"></div></details>`;
+  }
+  async function drawUserLog(email) {
+    const rows = await run(() => api('userLog', { email, limit: 100 })); if (!rows) return;
+    const d = s => { const t = Date.parse(s); return isNaN(t) ? '' : new Date(t + 9 * 3600e3).toISOString().replace('T', ' ').slice(0, 16); };
+    $('#ulogbox').innerHTML = rows.length ? `<table class="mini lefttbl"><tr><th>일시</th><th>이름</th><th>변경</th><th>이전 부서 · 직급</th><th>이후 부서 · 직급</th><th>처리</th></tr>${rows.map(r => `<tr><td>${esc(d(r.at))}</td><td>${esc(r.name)}</td><td><b>${esc(r.event)}</b></td><td>${esc([r.fromCompany, r.fromTeam].filter(Boolean).join(' · '))}${r.fromTitle ? ' (' + esc(r.fromTitle) + ')' : ''}</td><td>${esc([r.toCompany, r.toTeam].filter(Boolean).join(' · '))}${r.toTitle ? ' (' + esc(r.toTitle) + ')' : ''}</td><td>${esc(r.byName)}</td></tr>`).join('')}</table>` : '<p class="sub">기록된 이력이 없어요. (이 기능을 넣은 뒤의 변경부터 쌓여요)</p>';
   }
   function drawSaveBar() {
     const n = Object.keys(S.org.edits).length, bar = $('#savebar'); if (!bar) return;
@@ -1730,6 +1744,7 @@
     'rcp-del': b => { S.cmp.data.recipients.splice(+b.dataset.ri, 1); drawFields(); },
     'rcp-item-add': b => { const ri = +b.dataset.ri; S.cmp.data.recipients[ri].items.push({ name: '', qty: '1' }); drawFields(); const e = $$('[data-ip=name]', $$('.rcp')[ri]); if (e.length) e[e.length - 1].focus(); },
     'rcp-item-del': b => { const r = S.cmp.data.recipients[+b.dataset.ri]; if (r.items.length > 1) r.items.splice(+b.dataset.ii, 1); else r.items = [{ name: '', qty: '1' }]; drawFields(); },
+    ulog: b => { const bx = $('#leftbox'); if (bx) bx.open = true; drawUserLog(b.dataset.e || ''); },
     'u-undo': () => { S.org.edits = {}; drawPeopleList(); },
     'u-save-all': async b => {
       const ed = S.org.edits, emails = Object.keys(ed); if (!emails.length) return;

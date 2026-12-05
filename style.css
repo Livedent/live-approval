@@ -1076,3 +1076,6 @@ span.bz-pill.bz-lab:not(.on) { opacity: .55; }
 .bz-warn { display: block; margin-top: 4px; font-size: 12px; color: #c2410c; font-weight: 600; }
 .py-r .py-bzw { grid-column: 1 / -1; margin: 0; }
 @media (max-width: 760px) { .bz-pill { flex: 1 1 28%; justify-content: center; padding: 0 8px; } .bz-row select, .bz-row .bz-more { flex: 1 1 100%; } .bz-pill small { display: none; } }
+
+/* v0.13.1 결제 사업장 필터 (문서 찾기 바·목록 도구) */
+@media (max-width: 900px) { .tools #fb { display: none; } .tools.open #fb { display: block; flex: 1 1 45%; } }

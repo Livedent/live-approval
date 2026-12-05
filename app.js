@@ -320,7 +320,9 @@
   /** 문서 찾기 필터: 검색어(제목·번호·기안자·지급처·받는 사람) · 기안자 · 기간 · 서식 · 사업장 · 부서 · 상태 */
   const kday = (n) => new Date(Date.now() + 9 * 3600e3 - n * 864e5).toISOString().slice(0, 10);
   const PERIODS = [['', '전체 기간'], ['7', '최근 1주'], ['30', '최근 1개월'], ['90', '최근 3개월'], ['y', '올해'], ['ly', '작년'], ['c', '직접 선택']];
-  function resetF() { S.q = ''; S.formId = ''; S.fo = ''; S.ft = ''; S.who = ''; S.per = ''; S.from = ''; S.to = ''; S.fst = ''; }
+  function resetF() { S.q = ''; S.formId = ''; S.fo = ''; S.ft = ''; S.who = ''; S.per = ''; S.from = ''; S.to = ''; S.fst = ''; S.fb = ''; }
+  // v0.13.1 결제 사업장 필터 (지출결의서 data.biz, 서버 배포 59부터)
+  const bizSelect = (attr, cur) => `<select ${attr} title="지출결의서의 결제 사업장"><option value="">모든 결제 사업장</option>${BIZ.map(b => `<option value="${esc(b.id)}" ${cur === b.id ? 'selected' : ''}>${esc(b.id)}</option>`).join('')}</select>`;
   function applyPeriod(p) {
     S.per = p; const y = kday(0).slice(0, 4);
     if (p === '') { S.from = ''; S.to = ''; }
@@ -328,7 +330,7 @@
     else if (p === 'ly') { S.from = (y - 1) + '-01-01'; S.to = (y - 1) + '-12-31'; }
     else if (p !== 'c') { S.from = kday(Number(p)); S.to = ''; }
   }
-  const fActive = () => !!(S.q || S.who || S.from || S.to || S.formId || S.fo || S.ft || S.fst);
+  const fActive = () => !!(S.q || S.who || S.from || S.to || S.formId || S.fo || S.ft || S.fst || S.fb);
   const ALLBOX = ['all', 'alldone', 'allprogress', 'allrejected', 'legacy', 'sample'];
   function filterChips() {
     const ch = [];
@@ -339,6 +341,7 @@
     if (S.fo) ch.push(['fo', '사업장: ' + ((S.boot.orgs.find(o => o.orgId === S.fo) || {}).name || '')]);
     if (S.ft) ch.push(['ft', '부서: ' + ((S.boot.teams.find(t => t.teamId === S.ft) || {}).name || '')]);
     if (S.fst) ch.push(['fst', '상태: ' + (ST[S.fst] || S.fst)]);
+    if (S.fb) ch.push(['fb', '결제 사업장: ' + S.fb]);
     return ch.length ? `<div class="fchips">${ch.map(([k, l]) => `<span class="fchip">${esc(l)}<button type="button" data-a="f-del" data-k="${k}" aria-label="빼기">${icon('x')}</button></span>`).join('')}<button type="button" class="link" data-a="f-reset">필터 모두 지우기</button></div>` : '';
   }
   /** 대시보드 위 '문서 찾기' 바 */
@@ -352,6 +355,7 @@
       <input name="who" placeholder="기안자 이름" class="ds-who">
       <select name="per">${PERIODS.filter(p => p[0] !== 'c').map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>
       <select name="ft" title="내가 열람할 수 있는 문서 안에서만 찾아요"><option value="">${allTeamLabel()}</option>${seeOrgs().map(o => `<optgroup label="${esc(o.name)}">${seeTeams().filter(t => t.orgId === o.orgId).map(t => `<option value="${t.teamId}">${esc(t.name)}</option>`).join('')}</optgroup>`).join('')}</select>
+      ${bizSelect('name="fb"', '')}
       <button class="btn pri" type="submit">찾기</button><p class="ds-scope">${seeAll() ? '전체 열람 권한: 모든 사업장 문서를 찾을 수 있어요' : '내가 볼 수 있는 문서만 찾아요 · 내 사업장 공개 문서, 내가 올렸거나 결재·참조·공유받은 문서'}</p></form>`;
   }
   async function loadList() {
@@ -373,6 +377,7 @@
         <select id="ff"><option value="">모든 서식</option>${S.boot.forms.map(f => `<option value="${f.formId}" ${S.formId === f.formId ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select>
         ${seeOrgs().length > 1 ? `<select id="fo"><option value="">모든 사업장</option>${seeOrgs().map(o => `<option value="${o.orgId}" ${S.fo === o.orgId ? 'selected' : ''}>${esc(o.name)}</option>`).join('')}</select>
         ` : ''}${seeTeams().length ? `<select id="ft"><option value="">${allTeamLabel()}</option>${seeTeams().filter(t => !S.fo || t.orgId === S.fo).map(t => `<option value="${t.teamId}" ${S.ft === t.teamId ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>` : ''}
+        ${bizSelect('id="fb"', S.fb || '')}
         ${ALLBOX.includes(S.box) ? `<select id="fs"><option value="">모든 상태</option>${['progress', 'done', 'rejected', 'withdrawn'].map(k => `<option value="${k}" ${S.fst === k ? 'selected' : ''}>${ST[k] || k}</option>`).join('')}</select>` : ''}</div>
       ${filterChips()}
       <div id="rows" class="rows${S.box === 'todo' ? ' ck' : ''}"><div class="empty"><div class="spin" style="margin:auto"></div></div></div>`;
@@ -386,11 +391,12 @@
     $('#fd1').onchange = e => { S.per = 'c'; S.from = e.target.value; fetchList(); refreshChips(); };
     $('#fd2').onchange = e => { S.per = 'c'; S.to = e.target.value; fetchList(); refreshChips(); };
     if ($('#fs')) $('#fs').onchange = e => { S.fst = e.target.value; loadList(); };
+    if ($('#fb')) $('#fb').onchange = e => { S.fb = e.target.value; loadList(); };
     await fetchList();
   }
   function refreshChips() { const t = $('.tools'); if (!t) return; const old = $('.fchips'); const html = filterChips(); if (old) old.outerHTML = html || '<span class="fchips-x"></span>'; else { const x = $('.fchips-x'); if (x) x.outerHTML = html; else t.insertAdjacentHTML('afterend', html); } const mf = $('.mfilt'); if (mf) mf.textContent = '필터' + (fActive() ? ' ●' : ''); }
   async function fetchList() {
-    const r = await run(() => api('list', { box: S.box, q: S.q || S.who, author: S.who, from: S.from, to: S.to, status: S.fst, formId: S.formId, orgId: S.fo, teamId: S.ft, limit: 300 }));
+    const r = await run(() => api('list', { box: S.box, q: S.q, author: S.who, from: S.from, to: S.to, status: S.fst, formId: S.formId, orgId: S.fo, teamId: S.ft, biz: S.fb, limit: 300 }));
     if (!r) return;
     if (S.who) { const w = S.who.replace(/\s+/g, '').toLowerCase(), small = r.total <= r.items.length; r.items = r.items.filter(i => String(i.authorName || '').replace(/\s+/g, '').toLowerCase().includes(w)); if (small) r.total = r.items.length; } // 서버가 기안자 필터를 아직 모르면 화면에서 거름
     S.list = r.items; S.total = r.total; S.sel.clear(); S.listed = true;
@@ -959,7 +965,7 @@
     if (e.target && e.target.id === 'dsearch') {
       e.preventDefault(); const f = new FormData(e.target);
       resetF(); S.q = String(f.get('q') || '').trim(); S.who = String(f.get('who') || '').trim(); applyPeriod(String(f.get('per') || ''));
-      S.ft = String(f.get('ft') || ''); const tm = S.boot.teams.find(t => t.teamId === S.ft); S.fo = tm ? tm.orgId : '';
+      S.ft = String(f.get('ft') || ''); const tm = S.boot.teams.find(t => t.teamId === S.ft); S.fo = tm ? tm.orgId : ''; S.fb = String(f.get('fb') || '');
       S.keepF = true; S.listed = false; if (location.hash === '#/box/all') { S.box = 'all'; S.keepF = false; loadList(); } else location.hash = '#/box/all';
     }
   });

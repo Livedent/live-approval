@@ -403,7 +403,9 @@
       const detail = r => r.method === '해외이체' ? OVS_FIELDS.concat([['from', '출금계좌']]).filter(o => (r.ovs || {})[o[0]]).map(o => `<div><small class="sub">${esc(o[1])}</small> ${esc(r.ovs[o[0]])}</div>`).join('') : (r.method === '카드결제' || r.method === '법인카드') ? esc(r.card) : /^계좌이체/.test(r.method) ? esc([r.account, r.holder].filter(Boolean).join(' · ')) : '';
       const cell = (r, k) => k === 'amount' ? ((r.cur || '원화') === '원화' ? won(r.amount) : esc(r.cur + ' ' + Number(r.amount || 0).toLocaleString('en-US'))) : k === 'evidence' ? esc(r.evidence) + (r.reason ? `<br><small class="sub">${esc(r.reason)}</small>` : '') : k === 'files' ? esc((r.files || []).join(', ')) : k === 'detail' ? detail(r) : esc(r[k]);
       const ks = [['payee', '지급처'], ['method', '결제방식'], ['detail', '계좌·카드 정보'], ['amount', '금액'], ['evidence', '증빙'], ['files', '첨부']];
-      return `<table class="mini pyv"><tr>${ks.map(k => `<th>${k[1]}</th>`).join('')}</tr>${v.map(r => `<tr>${ks.map(k => `<td>${cell(r, k[0])}</td>`).join('')}</tr>`).join('')}</table>`;
+      // 모바일(1099px 이하)은 표 대신 지급처마다 카드 한 장 (금액이 옆으로 잘리지 않게)
+      const card = r => `<div class="pyc-i"><div class="pyc-h"><b>${esc(r.payee || '-')}</b><b class="pyc-a">${cell(r, 'amount')}</b></div><div class="pyc-m">${esc(r.method || '')}${detail(r) ? ' · ' + detail(r) : ''}</div>${r.evidence || (r.files || []).length ? `<div class="pyc-e">${r.evidence ? '증빙 ' + esc(r.evidence) : ''}${r.reason ? ' (' + esc(r.reason) + ')' : ''}${(r.files || []).length ? `<span>${icon('clip')} ${esc(r.files.join(', '))}</span>` : ''}</div>` : ''}</div>`;
+      return `<table class="mini pyv"><tr>${ks.map(k => `<th>${k[1]}</th>`).join('')}</tr>${v.map(r => `<tr>${ks.map(k => `<td>${cell(r, k[0])}</td>`).join('')}</tr>`).join('')}</table><div class="pyc">${v.map(card).join('')}</div>`;
     }
     if (fd.type === 'table') {
       const cols = fd.columns || [];
@@ -427,6 +429,35 @@
     return Array.from(m.values());
   }
   const PVOK = /\.(png|jpe?g|gif|webp|bmp|pdf|txt)$/i;
+  /** 모바일 문서 맨 위 요약 카드: 무엇을 · 얼마에 · 언제 (결재자가 스크롤 없이 판단하도록) */
+  function docSummary(g) {
+    const d = g.doc, dt = d.data || {}, c = g.can || {}, rows = [];
+    let top = '', topSub = '';
+    const mine = !!c.approve;
+    if (d.formId === 'EXP') {
+      const ps = Array.isArray(dt.payees) ? dt.payees : [];
+      const fx = ps.filter(r => r.cur && r.cur !== '원화' && Number(r.amount)).map(r => r.cur + ' ' + Number(r.amount).toLocaleString('en-US'));
+      top = Number(d.amount) ? won(d.amount) : fx.length ? fx.join(' + ') : '';
+      if (Number(d.amount) && fx.length) topSub = '외화 ' + fx.join(' + ');
+      if (ps.length) rows.push(['지급처', ps.slice(0, 3).map(r => `<div>${esc(r.payee || '-')} <small class="sub">${esc(r.method || '')}${ps.length > 1 ? ' · ' + ((r.cur || '원화') === '원화' ? won(r.amount) : esc(r.cur + ' ' + Number(r.amount || 0).toLocaleString('en-US'))) : ''}</small></div>`).join('') + (ps.length > 3 ? `<div class="sub">외 ${ps.length - 3}곳</div>` : '')]);
+      if (dt.payDate) rows.push(['지급 요청일', esc(dt.payDate)]);
+      if (dt.acct || dt.category) rows.push(['분류', esc([dt.acct, dt.category].filter(Boolean).join(' · '))]);
+    } else if (d.formId === 'SHP') {
+      const rc = shpRecips(dt), n = rc.reduce((a, r) => a + (r.items || []).length, 0), q = rc.reduce((a, r) => a + (r.items || []).reduce((b, i) => b + (Number(i.qty) || 0), 0), 0);
+      top = `받는 사람 ${rc.length}명 · 제품 ${n}종`; if (q) topSub = '총 ' + q + '개';
+      if (dt.category) rows.push(['출고 목적', esc([dt.category, dt.reason].filter(Boolean).join(' · '))]);
+      if (rc.length) rows.push(['받는 사람', esc(rc.slice(0, 3).map(r => r.rname).filter(Boolean).join(', ')) + (rc.length > 3 ? ` 외 ${rc.length - 3}명` : '')]);
+      if (dt.shipDate || dt.method) rows.push(['출고', esc([dt.shipDate ? dt.shipDate + ' 희망' : '', dt.method].filter(Boolean).join(' · '))]);
+    } else {
+      if (Number(d.amount)) top = won(d.amount);
+      if (dt.category) rows.push(['구분', esc(dt.category)]);
+      if (dt.startDate || dt.endDate) rows.push(['기간', esc([dt.startDate, dt.endDate].filter(Boolean).join(' ~ '))]);
+    }
+    const body = String(dt.body || '').replace(/■[^:\n]*:[ \t]*/g, '').replace(/\s+/g, ' ').trim();
+    if (body) rows.push(['내용', `<span class="ms-body">${esc(body.length > 90 ? body.slice(0, 90) + '…' : body)}</span>`]);
+    if (!top && !rows.length && !mine) return '';
+    return `<div class="msum${mine ? ' mine' : ''}">${mine ? '<div class="ms-turn">내 결재 차례예요 · 아래에서 승인/반려</div>' : ''}${top ? `<div class="ms-top"><b>${top}</b>${topSub ? `<small>${esc(topSub)}</small>` : ''}</div>` : ''}${rows.map(r => `<div class="ms-r"><span>${r[0]}</span><div>${r[1]}</div></div>`).join('')}</div>`;
+  }
   function docHtml(g, ro) {
     const d = g.doc, c = ro ? {} : g.can, f = g.form;
     const line = groupSteps(g.steps).map(rows => { const hl = rows.every(r => r.label === rows[0].label) ? rows[0].label : '결재'; return `<div class="stp${rows.some(r => r.status === 'pending') ? ' now' : ''}${rows.length > 2 ? ' wide' : ''}">
@@ -449,12 +480,16 @@
     if (c.decide) decide.push(`<button class="btn" data-a="decide">전결</button>`);
     if (c.approve) decide.push(`<button class="btn pri" data-a="approve">${icon('check')} 승인</button>`);
     if (more.length) acts.push(`<div class="more-w"><button class="btn" data-a="more-toggle">더보기 ▾</button><div class="more-m">${more.join('')}</div></div>`);
+    // 모바일은 결재 버튼을 화면 아래 고정 막대에 (PC는 결재라인 아래 파란 띠 그대로)
+    const mdec = !ro && decide.length ? decide.map(b => b.replace('class="btn', 'class="m-dec btn')).join('') : '';
+    const paHtml = ro || (!acts.length && !mdec) ? '' : `<div class="pa${mdec ? ' has-dec' : ''}${acts.length ? '' : ' pa-monly'}">${acts.join('')}${mdec}</div>`;
     return `
       <div class="ph"><button class="ic" data-a="${ro ? 'close-doc2' : 'close-doc'}" aria-label="닫기">${icon('x')}</button><span class="chip k-${esc(d.kind)}">${esc(d.formName)}</span>
         <span class="badge b-${d.status}">${ST[d.status] || d.status}</span><span class="grow"></span><small>${esc(d.docNo)}</small></div>
       <div class="pb">
         <h2>${esc(d.title || '(제목 없음)')}</h2>
         <div class="meta">${esc(d.authorName)} · ${esc(d.team)} · ${day(d.submittedAt || d.createdAt)}${d.amount !== '' && d.amount != null ? ' · <b>' + won(d.amount) + '</b>' : ''}</div>
+        ${ro || d.status === 'draft' ? '' : docSummary(g)}
         ${g.share ? `<div class="shr"><span class="chip">${icon('shield')} ${esc(g.share.org || '')} · ${esc(g.share.visLabel)}</span>${g.share.with.map(w => `<span class="chip">${esc(w.kind)}: ${esc(w.name)}</span>`).join('')}${c.share ? '<button class="btn sm" data-a="share-edit">공유 설정</button>' : ''}</div>` : ''}
         ${line ? `<div class="line">${line}</div>` : ''}
         ${!ro && decide.length ? `<div class="decide-bar">${c.approve ? '<span class="dz-t">내 결재 차례예요</span>' : '<span class="dz-t">최종 승인 전이라 반려할 수 있어요</span>'}<span class="grow"></span>${decide.join('')}</div>` : ''}
@@ -469,7 +504,7 @@
           ${c.comment ? `<div class="cmt-in"><textarea id="cmt" rows="1" placeholder="댓글 입력"></textarea><button class="btn sm" data-a="comment">등록</button></div>` : ''}` : ''}
         ${g.history.length ? `<details><summary>처리 이력 ${g.history.length}</summary><ul>${g.history.map(h => `<li>${day(h.at)} ${String(h.at).slice(11, 16)} · ${esc(h.actor === 'system' ? '시스템' : person(h.actor).name)} · ${esc(h.action)} ${esc(h.detail)}</li>`).join('')}</ul></details>` : ''}
       </div>
-      ${ro || !acts.length ? '' : `<div class="pa">${acts.join('')}</div>`}`;
+      ${paHtml}`;
   }
   function renderDoc() { $('#panel').innerHTML = docHtml(S.doc, false); }
   /** 연관 문서를 오른쪽에 나란히 (PC). 목록은 잠시 접히고 문서 2개가 반반 */
@@ -485,6 +520,23 @@
   async function afterAct(g, msg, next) {
     if (!g) return;
     S.doc = g; if (g.doc) docCache[g.doc.docId] = { g, t: Date.now() }; renderDoc(); toast(msg);
+    // 모바일: 어디서 열었든 결재하고 나면 다음 결재 문서로 바로 (없으면 다 끝났다고 알림)
+    if (next && window.innerWidth < 1100 && !(S.view === 'list' && S.box === 'todo')) {
+      const r = await apiRun('list', { box: 'todo', limit: 50 }).catch(() => null);
+      if (!r) return;
+      S.boot.counts = r.counts; renderBoxes();
+      const rest = (r.items || []).filter(x => x.docId !== g.doc.docId);
+      if (!rest.length) {
+        toast(msg + ' · 결재할 문서를 모두 처리했어요');
+        if (S.view === 'dashboard') apiRun('dashboard').then(dd => { if (dd && S.view === 'dashboard') { S.dash = dd; S.dsel = new Set(); drawDash(); } }).catch(() => null);
+        else if (S.view === 'list') fetchList();
+        return;
+      }
+      S.box = 'todo'; S.listed = false; S.q = ''; S.formId = '';
+      if (S.view === 'list') loadList();
+      location.hash = '#/doc/' + rest[0].docId;
+      return toast(msg + ' · 다음 문서 (남은 ' + rest.length + '건)');
+    }
     if (S.view !== 'list') return;
     await fetchList();
     // 결재했으면 결재 대기함의 다음 문서를 바로 연다
@@ -546,7 +598,9 @@
     if (!(history.state && history.state.sheet)) history.pushState({ sheet: 1 }, '', location.href);
   }
   /** 작성창에 손댄 내용이 있나 (처음 기본값 그대로면 false) */
-  function cmpDirty() { const c = S.cmp; if (!c || c.docId) return false; return !!(c.title.trim() || c.files.length || (JSON.stringify(c.data) + '|' + JSON.stringify(c.line || [])) !== c._init); }
+  // v0.12.0: 예전엔 _init(데이터|결재선|협조)과 비교값(데이터|결재선)의 모양이 달라 빈 작성창도 늘 '닫을까요?'가 떴음 → 같은 함수로 비교
+  const cmpSnap = c => JSON.stringify(c.data) + '|' + JSON.stringify(c.line || []) + '|' + JSON.stringify(c.coop || []) + '|' + JSON.stringify(c.cc || []);
+  function cmpDirty() { const c = S.cmp; if (!c || c.docId) return false; return !!(c.title.trim() || c.files.length || cmpSnap(c) !== c._init); }
   function hideSheet() { $('#sheet').classList.remove('open', 'editing', 'shpform', 'wideform', 'expform', 'shpx'); document.body.classList.remove('sheet-open'); S.cmp = null; }
   // byUser = X·바탕 클릭으로 직접 닫음 → 넣어 둔 기록 한 칸을 되돌림. 저장·상신 뒤 닫을 때는 기록만 정리(그 뒤 화면 이동과 충돌하지 않게)
   function closeSheet(byUser) { const had = history.state && history.state.sheet; hideSheet(); if (!had) return; if (byUser) history.back(); else history.replaceState(null, '', location.href); }
@@ -628,10 +682,11 @@
         S.cmp.coop = [...new Set(cs)]; S.cmp.line = (S.cmp.line || []).filter(s => s.label !== '협조');
       }
     }
-    S.cmp._init = JSON.stringify(S.cmp.data) + '|' + JSON.stringify(S.cmp.line || []) + '|' + JSON.stringify(S.cmp.coop || []);
     if (formId === 'SHP' && S.cmp.data) { const rr = shpRecips(S.cmp.data); if (rr.length) S.cmp.data.recipients = clone(rr); }
     if (!from && saved) S.cmp.cc = clone(saved.cc || []);
     renderCompose();
+    // 화면을 그리면서 채워지는 기본값(빈 받는 사람 줄 등)까지 포함해서 '처음 상태'로 기억
+    if (S.cmp) S.cmp._init = cmpSnap(S.cmp);
   }
   function renderCompose() {
     const c = S.cmp, f = formOf(c.formId);

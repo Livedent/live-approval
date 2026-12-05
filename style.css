@@ -876,3 +876,28 @@ body.doc2-open .panel2 { display: flex; }
 .side > .btn.pri.wide { min-height: 62px; height: auto; border-radius: 12px; font-size: 15.5px; font-weight: 700; gap: 8px; }
 .side > .btn.pri.wide .ico { width: 20px; height: 20px; }
 .side .dashbtn, .side .rulebtn, .side .reqbtn { min-height: 62px; box-sizing: border-box; }
+
+/* v0.11.3 작성 화면 시각화: 단계 머리말 · 체크리스트 · 빈 필수 칸 · 첨부 버튼 글자 */
+.stepn { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; background: var(--pri); color: #fff; font-size: 12px; font-weight: 800; margin-right: 6px; flex: none; }
+.stephd { display: flex; align-items: center; gap: 4px; margin: 14px 0 2px; padding: 8px 12px; border-radius: 10px; background: linear-gradient(90deg, #eef3ff, #fff 70%); border-left: 4px solid var(--pri); }
+.stephd b { font-size: 14.5px; color: #1d2a5a; }
+.stephd small { margin-left: 8px; color: var(--sub); font-size: 12px; }
+.stephd:first-child { margin-top: 0; }
+h4 .opt { font-style: normal; font-size: 11px; font-weight: 600; color: #6b7280; background: #eef0f3; border-radius: 999px; padding: 1px 8px; margin-left: 4px; vertical-align: 1px; }
+.a-line h4 { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; }
+.cchk { border-top: 1px solid var(--line); background: #fbfcff; padding: 8px 16px 6px; }
+.cchk:empty { display: none; }
+.cchk-h { font-size: 13px; margin-bottom: 6px; } .cchk-h b { color: #b45309; } .cchk-h b.ok { color: #138a52; } .cchk-h small { color: var(--sub); margin-left: 6px; }
+.cchk-l { display: flex; flex-wrap: wrap; gap: 6px; }
+.ck-i { display: inline-flex; align-items: center; gap: 5px; border-radius: 999px; padding: 4px 11px; font: inherit; font-size: 12.5px; cursor: pointer; border: 1px solid; }
+.ck-i.no { background: #fff7ed; border-color: #fdba74; color: #9a3412; font-weight: 600; }
+.ck-i.ok { background: #ecfdf5; border-color: #a7f3d0; color: #047857; }
+.ck-i .ico { width: 13px; height: 13px; }
+.ck-i .dot { width: 8px; height: 8px; border-radius: 50%; background: #f97316; }
+#sheet .need { border-color: #fdba74 !important; background: #fffaf3; }
+#sheet .flash { box-shadow: 0 0 0 3px rgba(47, 91, 234, .45) !important; transition: box-shadow .2s; }
+.pa-b { flex-direction: column; gap: 1px; }
+.pa-b i { font-style: normal; font-size: 10px; font-weight: 700; line-height: 1; }
+.pa-b .ico { width: 15px !important; height: 15px !important; }
+.py-att { height: 40px; }
+#sheet .py-att.need { outline: 2px dashed #fb923c; outline-offset: 3px; border-radius: 10px; background: none; }

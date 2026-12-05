@@ -1019,3 +1019,14 @@ h4 .opt { font-style: normal; font-size: 11px; font-weight: 600; color: #6b7280;
   .xl-tools { flex-wrap: wrap; }
   .xl-tools select { flex: 1 1 100%; height: 40px; }
 }
+
+/* v0.11.4 문서 찾기: 대시보드 검색 바 · 기안자 · 기간 · 상태 필터 · 필터 칩 */
+.dsearch { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 0 0 14px; padding: 10px 12px; background: #fff; border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 1px 2px rgba(16,24,40,.04); }
+.dsearch .q { flex: 1 1 280px; position: relative; } .dsearch .q input { padding-left: 36px; width: 100%; } .dsearch .q .ico { position: absolute; left: 11px; top: 11px; color: var(--mute); }
+.dsearch .ds-who { flex: 0 1 140px; } .dsearch select { flex: 0 1 150px; width: auto; } .dsearch .btn { flex: 0 0 auto; padding: 0 22px; }
+.tools .f-who { flex: 0 1 130px; width: auto; }
+.f-dates { display: none; align-items: center; gap: 4px; } .f-dates.on { display: inline-flex; } .f-dates input { width: 150px; } .f-dates i { color: var(--mute); font-style: normal; }
+.fchips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: -4px 0 12px; }
+.fchip { display: inline-flex; align-items: center; gap: 4px; background: var(--pri-w); color: var(--pri); border-radius: 999px; padding: 3px 4px 3px 10px; font-size: 12.5px; font-weight: 600; }
+.fchip button { border: 0; background: none; padding: 0; width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; color: var(--pri); cursor: pointer; } .fchip .ico { width: 12px; height: 12px; }
+@media (max-width: 900px) { .tools .f-who, .tools #fp, .tools .f-dates { display: none; } .tools.open .f-who, .tools.open #fp { display: block; flex: 1 1 45%; } .tools.open .f-dates.on { display: inline-flex; } .dsearch .ds-who, .dsearch select { flex: 1 1 45%; } }

@@ -311,11 +311,44 @@
     const box = h[0] === 'box' && h[1] ? h[1] : 'todo';
     closePanel();
     if (S.view === 'list' && S.box === box && S.listed) return;
-    S.box = box; S.q = ''; S.formId = '';
+    S.box = box;
+    if (S.keepF) S.keepF = false; else resetF();
     loadList();
   }
 
   // ---------- 목록 ----------
+  /** 문서 찾기 필터: 검색어(제목·번호·기안자·지급처·받는 사람) · 기안자 · 기간 · 서식 · 사업장 · 부서 · 상태 */
+  const kday = (n) => new Date(Date.now() + 9 * 3600e3 - n * 864e5).toISOString().slice(0, 10);
+  const PERIODS = [['', '전체 기간'], ['7', '최근 1주'], ['30', '최근 1개월'], ['90', '최근 3개월'], ['y', '올해'], ['ly', '작년'], ['c', '직접 선택']];
+  function resetF() { S.q = ''; S.formId = ''; S.fo = ''; S.ft = ''; S.who = ''; S.per = ''; S.from = ''; S.to = ''; S.fst = ''; }
+  function applyPeriod(p) {
+    S.per = p; const y = kday(0).slice(0, 4);
+    if (p === '') { S.from = ''; S.to = ''; }
+    else if (p === 'y') { S.from = y + '-01-01'; S.to = ''; }
+    else if (p === 'ly') { S.from = (y - 1) + '-01-01'; S.to = (y - 1) + '-12-31'; }
+    else if (p !== 'c') { S.from = kday(Number(p)); S.to = ''; }
+  }
+  const fActive = () => !!(S.q || S.who || S.from || S.to || S.formId || S.fo || S.ft || S.fst);
+  const ALLBOX = ['all', 'alldone', 'allprogress', 'allrejected', 'legacy', 'sample'];
+  function filterChips() {
+    const ch = [];
+    if (S.q) ch.push(['q', '검색: ' + S.q]);
+    if (S.who) ch.push(['who', '기안자: ' + S.who]);
+    if (S.from || S.to) ch.push(['per', '기간: ' + (S.from || '처음') + ' ~ ' + (S.to || '오늘')]);
+    if (S.formId) ch.push(['formId', '서식: ' + ((formOf(S.formId) || {}).name || S.formId)]);
+    if (S.fo) ch.push(['fo', '사업장: ' + ((S.boot.orgs.find(o => o.orgId === S.fo) || {}).name || '')]);
+    if (S.ft) ch.push(['ft', '부서: ' + ((S.boot.teams.find(t => t.teamId === S.ft) || {}).name || '')]);
+    if (S.fst) ch.push(['fst', '상태: ' + (ST[S.fst] || S.fst)]);
+    return ch.length ? `<div class="fchips">${ch.map(([k, l]) => `<span class="fchip">${esc(l)}<button type="button" data-a="f-del" data-k="${k}" aria-label="빼기">${icon('x')}</button></span>`).join('')}<button type="button" class="link" data-a="f-reset">필터 모두 지우기</button></div>` : '';
+  }
+  /** 대시보드 위 '문서 찾기' 바 */
+  function dashSearch() {
+    return `<form class="dsearch" id="dsearch" autocomplete="off"><div class="q">${icon('search')}<input name="q" type="search" placeholder="문서 찾기 · 제목, 문서번호, 기안자, 지급처"></div>
+      <input name="who" placeholder="기안자 이름" class="ds-who">
+      <select name="per">${PERIODS.filter(p => p[0] !== 'c').map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>
+      <select name="ft"><option value="">모든 부서</option>${(S.boot.orgs || []).map(o => `<optgroup label="${esc(o.name)}">${S.boot.teams.filter(t => t.orgId === o.orgId).map(t => `<option value="${t.teamId}">${esc(t.name)}</option>`).join('')}</optgroup>`).join('')}</select>
+      <button class="btn pri" type="submit">찾기</button></form>`;
+  }
   async function loadList() {
     S.view = 'list'; S.listed = false; markNav();
     const name = ({ sample: '예시 문서', legacy: '복사 문서 (마이라이브에서 복사)', alldone: '전체 결재 완료', allprogress: '전체 진행 중', allrejected: '전체 반려·회수' })[S.box] || (BOXES.find(b => b[0] === S.box) || ['all', '전체 문서'])[1];
@@ -328,20 +361,32 @@
         <button class="btn sm b-csv" data-a="csv">${icon('down')} CSV</button></div>
       ${MYBOX.includes(S.box) ? `<nav class="mseg">${MYBOX.map(k => `<a href="#/box/${k}" class="${k === S.box ? 'on' : ''}">${esc((BOXES.find(b => b[0] === k) || [k, k])[1])}</a>`).join('')}</nav>` : ''}
       ${S.boot.guest ? '<p class="hint">게스트 공간입니다. 회사 문서·직원은 보이지 않고, 결재선에는 게스트끼리만 넣을 수 있어요. 혼자 써 보려면 결재선에 본인을 넣으면 자동 승인돼요.</p>' : ''}
-      <div class="tools"><div class="q">${icon('search')}<input id="q" type="search" placeholder="제목, 문서번호, 기안자 검색" value="${esc(S.q)}"></div><button type="button" class="btn sm mfilt" data-a="mfilt">필터${S.formId || S.fo || S.ft ? ' ●' : ''}</button>
+      <div class="tools"><div class="q">${icon('search')}<input id="q" type="search" placeholder="제목, 문서번호, 기안자, 지급처 검색" value="${esc(S.q)}"></div><button type="button" class="btn sm mfilt" data-a="mfilt">필터${fActive() ? ' ●' : ''}</button>
+        <input id="fw" class="f-who" placeholder="기안자 이름" value="${esc(S.who || '')}">
+        <select id="fp">${PERIODS.map(([v, l]) => `<option value="${v}" ${(S.per || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+        <span class="f-dates${S.per === 'c' ? ' on' : ''}"><input type="date" id="fd1" value="${esc(S.from || '')}"><i>~</i><input type="date" id="fd2" value="${esc(S.to || '')}"></span>
         <select id="ff"><option value="">모든 서식</option>${S.boot.forms.map(f => `<option value="${f.formId}" ${S.formId === f.formId ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select>
         ${(S.boot.orgs || []).length ? `<select id="fo"><option value="">모든 사업장</option>${S.boot.orgs.map(o => `<option value="${o.orgId}" ${S.fo === o.orgId ? 'selected' : ''}>${esc(o.name)}</option>`).join('')}</select>
-        <select id="ft"><option value="">모든 부서</option>${S.boot.teams.filter(t => !S.fo || t.orgId === S.fo).map(t => `<option value="${t.teamId}" ${S.ft === t.teamId ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>` : ''}</div>
+        <select id="ft"><option value="">모든 부서</option>${S.boot.teams.filter(t => !S.fo || t.orgId === S.fo).map(t => `<option value="${t.teamId}" ${S.ft === t.teamId ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>` : ''}
+        ${ALLBOX.includes(S.box) ? `<select id="fs"><option value="">모든 상태</option>${['progress', 'done', 'rejected', 'withdrawn'].map(k => `<option value="${k}" ${S.fst === k ? 'selected' : ''}>${ST[k] || k}</option>`).join('')}</select>` : ''}</div>
+      ${filterChips()}
       <div id="rows" class="rows${S.box === 'todo' ? ' ck' : ''}"><div class="empty"><div class="spin" style="margin:auto"></div></div></div>`;
     let t;
-    $('#q').oninput = e => { clearTimeout(t); t = setTimeout(() => { S.q = e.target.value.trim(); fetchList(); }, 300); };
+    $('#q').oninput = e => { clearTimeout(t); t = setTimeout(() => { S.q = e.target.value.trim(); fetchList(); refreshChips(); }, 300); };
     $('#ff').onchange = e => { S.formId = e.target.value; fetchList(); };
-    if ($('#fo')) { $('#fo').onchange = e => { S.fo = e.target.value; S.ft = ''; loadList(); }; $('#ft').onchange = e => { S.ft = e.target.value; fetchList(); }; }
+    if ($('#fo')) { $('#fo').onchange = e => { S.fo = e.target.value; S.ft = ''; loadList(); }; $('#ft').onchange = e => { S.ft = e.target.value; loadList(); }; }
+    let tw; $('#fw').oninput = e => { clearTimeout(tw); tw = setTimeout(() => { S.who = e.target.value.trim(); fetchList(); refreshChips(); }, 300); };
+    $('#fp').onchange = e => { applyPeriod(e.target.value); loadList(); };
+    $('#fd1').onchange = e => { S.per = 'c'; S.from = e.target.value; fetchList(); refreshChips(); };
+    $('#fd2').onchange = e => { S.per = 'c'; S.to = e.target.value; fetchList(); refreshChips(); };
+    if ($('#fs')) $('#fs').onchange = e => { S.fst = e.target.value; loadList(); };
     await fetchList();
   }
+  function refreshChips() { const t = $('.tools'); if (!t) return; const old = $('.fchips'); const html = filterChips(); if (old) old.outerHTML = html || '<span class="fchips-x"></span>'; else { const x = $('.fchips-x'); if (x) x.outerHTML = html; else t.insertAdjacentHTML('afterend', html); } const mf = $('.mfilt'); if (mf) mf.textContent = '필터' + (fActive() ? ' ●' : ''); }
   async function fetchList() {
-    const r = await run(() => api('list', { box: S.box, q: S.q, formId: S.formId, orgId: S.fo, teamId: S.ft, limit: 300 }));
+    const r = await run(() => api('list', { box: S.box, q: S.q || S.who, author: S.who, from: S.from, to: S.to, status: S.fst, formId: S.formId, orgId: S.fo, teamId: S.ft, limit: 300 }));
     if (!r) return;
+    if (S.who) { const w = S.who.replace(/\s+/g, '').toLowerCase(), small = r.total <= r.items.length; r.items = r.items.filter(i => String(i.authorName || '').replace(/\s+/g, '').toLowerCase().includes(w)); if (small) r.total = r.items.length; } // 서버가 기안자 필터를 아직 모르면 화면에서 거름
     S.list = r.items; S.total = r.total; S.sel.clear(); S.listed = true;
     S.boot.counts = r.counts; renderBoxes(); renderRows();
   }
@@ -350,7 +395,7 @@
     $('#cnt').textContent = ` ${S.total}건`;
     const ck = S.box === 'todo';
     const head = `<div class="rh">${ck ? '<span></span>' : ''}<span>서식 · 번호</span><span>제목</span><span>기안자</span><span style="text-align:right">금액</span><span class="c-line">결재선</span><span style="text-align:right">상태</span></div>`;
-    el.innerHTML = S.list.length ? head + S.list.map(x => rowHtml(x, ck)).join('') : `<div class="empty">${S.box === 'todo' ? '결재할 문서가 없습니다' : '문서가 없습니다'}</div>`;
+    el.innerHTML = S.list.length ? head + S.list.map(x => rowHtml(x, ck)).join('') : `<div class="empty">${fActive() ? '조건에 맞는 문서가 없어요. 위 필터를 바꾸거나 지워 보세요' : S.box === 'todo' ? '결재할 문서가 없습니다' : '문서가 없습니다'}</div>`;
     updateBulk();
   }
   function rowHtml(x, ck) {
@@ -841,6 +886,14 @@
   }
   document.addEventListener('input', e => { if (S.cmp && e.target.closest && e.target.closest('#sheet')) { clearTimeout(chkTimer); chkTimer = setTimeout(drawChecklist, 120); } });
   document.addEventListener('change', e => { if (S.cmp && e.target.closest && e.target.closest('#sheet')) { clearTimeout(chkTimer); chkTimer = setTimeout(drawChecklist, 150); } });
+  document.addEventListener('submit', e => {
+    if (e.target && e.target.id === 'dsearch') {
+      e.preventDefault(); const f = new FormData(e.target);
+      resetF(); S.q = String(f.get('q') || '').trim(); S.who = String(f.get('who') || '').trim(); applyPeriod(String(f.get('per') || ''));
+      S.ft = String(f.get('ft') || ''); const tm = S.boot.teams.find(t => t.teamId === S.ft); S.fo = tm ? tm.orgId : '';
+      S.keepF = true; S.listed = false; if (location.hash === '#/box/all') { S.box = 'all'; S.keepF = false; loadList(); } else location.hash = '#/box/all';
+    }
+  });
   function drawFields() {
     setTimeout(drawChecklist, 30);
     const c = S.cmp, f = formOf(c.formId), box = $('#c-fields');
@@ -1380,6 +1433,7 @@
         : '<div class="dl-empty">최근 30일 참조된 문서가 없어요</div>';
     }
     $('#main').innerHTML = `<div class="tb dash-tb"><h2>${esc(S.boot.me.name)}님, 오늘 할 일<small>${d.reportable ? '회사 전체 현황은 <a href="#/report">결재 현황 리포트</a>에서' : '내 결재 · 내가 올린 문서'}</small></h2><div class="dash-new">${newBtns}</div></div>
+      ${dashSearch()}
       <div class="dk-row">
         ${k('todo', '결재할 문서', m.todo, m.todo ? (m.oldest >= 2 ? '가장 오래된 것 ' + m.oldest + '일째' : '오늘 처리하면 돼요') : '밀린 결재가 없어요', m.todo ? 'hot' : '')}
         ${k('mine', '내가 올려서 진행 중', m.progress, '누가 남았는지 아래에서 확인', '', '내 문서 진행')}
@@ -1799,6 +1853,8 @@
     'st-prev': () => stepGo((S.cmp.step || 1) - 1),
     'st-next': () => stepGo((S.cmp.step || 1) + 1),
     mfilt: b => b.closest('.tools').classList.toggle('open'),
+    'f-del': b => { const k = b.dataset.k; if (k === 'per') { S.per = ''; S.from = ''; S.to = ''; } else if (k === 'fo') { S.fo = ''; S.ft = ''; } else S[k] = ''; loadList(); },
+    'f-reset': () => { resetF(); loadList(); },
     'ck-go': b => { const it = ($('#c-check')._list || [])[+b.dataset.i]; if (!it || !it.sel) return; const e = $(it.sel); if (!e) return; const es = e.closest('[data-st]'); if (es && S.cmp && $('#sheet').classList.contains('stepper') && +es.dataset.st !== S.cmp.step) { S.cmp.step = +es.dataset.st; stepTag(); } e.scrollIntoView({ block: 'center', behavior: 'smooth' }); setTimeout(() => { if (e.focus) e.focus(); e.classList.add('flash'); setTimeout(() => e.classList.remove('flash'), 1200); }, 250); },
     'xl-save': async () => {
       const c = S.cmp, steps = (c.line || []).map(st => ({ label: '결재', mode: 'AND', approvers: st.approvers })).concat((c.coop || []).length ? [{ label: '협조', mode: 'AND', approvers: c.coop }] : []);

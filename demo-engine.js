@@ -1762,7 +1762,7 @@ var Engine = (function () {
       allrejected: function (x) { return (x.status === 'rejected' || x.status === 'withdrawn') && canView(x, st(x), c); }
     };
     if (!filters[box]) throw err_('invalid', '잘못된 문서함입니다');
-    var q = String(d.q || '').trim().toLowerCase();
+    var q = String(d.q || '').trim().toLowerCase(), who = String(d.author || '').replace(/\s+/g, '').toLowerCase();
     var docs = Db.rows('Docs').filter(function (x) {
       if (x.status === 'deleted' || !filters[box](x)) return false;
       if (d.formId && x.formId !== d.formId) return false;
@@ -1772,7 +1772,8 @@ var Engine = (function () {
       var day = String(x.submittedAt || x.createdAt).slice(0, 10);
       if (d.from && day < d.from) return false;
       if (d.to && day > d.to) return false;
-      if (q && [x.title, x.docNo, x.authorName, x.formName, x.category].join(' ').toLowerCase().indexOf(q) < 0) return false;
+      if (who && String(x.authorName || '').replace(/\s+/g, '').toLowerCase().indexOf(who) < 0) return false;
+      if (q) { var dt = x.data || {}; var hay = [x.title, x.docNo, x.authorName, x.formName, x.category, dt.payee, dt.acct, (dt.recipients || []).map(function (r) { return r.rname; }).join(' ')].join(' ').toLowerCase(); if (hay.indexOf(q) < 0) return false; }
       return true;
     }).sort(function (a, b) { return String(b.submittedAt || b.createdAt) > String(a.submittedAt || a.createdAt) ? 1 : -1; });
     var off = Number(d.offset || 0), lim = Math.min(Number(d.limit || 100), 500);

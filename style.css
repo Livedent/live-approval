@@ -861,3 +861,13 @@ body.doc2-open .panel2 { display: flex; }
 .lefttbl { width: 100%; margin-top: 8px; font-size: 13px; }
 .lefttbl td, .lefttbl th { padding: 6px 8px; vertical-align: top; }
 .ulog-h { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
+
+/* v0.11.1 관리자 모드 (최고관리자만) */
+.adminbtn { display: flex; align-items: center; gap: 10px; margin: 10px 12px 0; padding: 10px 12px; border-radius: 12px; background: #1f2937; color: #fff !important; text-decoration: none; }
+.adminbtn .ico { width: 18px; height: 18px; color: #fbbf24; }
+.adminbtn span { display: flex; flex-direction: column; font-weight: 700; font-size: 14px; }
+.adminbtn small { font-weight: 400; font-size: 11px; color: #cbd5e1; }
+.adminbtn em { margin-left: auto; background: #ef4444; color: #fff; font-style: normal; border-radius: 999px; padding: 1px 7px; font-size: 11px; }
+.adminbtn.on, .adminbtn:hover { background: #111827; }
+.tabs.admintabs a.on { border-color: #1f2937; color: #1f2937; }
+.tb h2 .ico { width: 20px; height: 20px; vertical-align: -3px; color: #d97706; }

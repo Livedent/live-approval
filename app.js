@@ -259,7 +259,8 @@
             ${b.guest ? '' : `<a href="#/box/sample" data-box="sample">${icon('book')}예시 문서<small class="nb">작성 참고용</small></a><a href="#/box/legacy" data-box="legacy">${icon('inbox')}복사 문서<small class="nb">마이라이브에서 복사</small></a>`}
             ${b.reportable ? `<a href="#/report" data-v="report">${icon('inbox')}결재 현황 리포트</a>` : ''}
             <a href="#/lines" data-v="lines">${icon('check')}내 결재선</a>
-            ${b.guest ? '' : `<a href="#/org" data-v="org">${icon('org')}조직·인원${b.adminPending ? `<em>${b.adminPending}</em>` : ''}</a>`}</nav>
+            ${b.guest ? '' : `<a href="#/org" data-v="org">${icon('org')}조직도</a>`}</nav>
+          ${isMe('admin') ? `<a class="adminbtn" href="#/admin" data-v="admin">${icon('shield')}<span>관리자 모드<small>최고관리자만 보여요</small></span>${b.adminPending ? `<em>${b.adminPending}</em>` : ''}</a>` : ''}
           <div class="me"><b>${esc(b.me.name)}</b><span>${esc(b.me.company)} · ${esc(b.me.team)} ${esc(b.me.title)}</span><span><button class="link" data-a="logout">로그아웃</button></span></div>
         </aside>
         <main class="main" id="main"></main>
@@ -300,8 +301,8 @@
     if (h[0] === 'doc' && h[1]) { if (S.view !== 'list') loadList(); return openDoc(h[1]); }
     if (h[0] === '' || h[0] === 'dashboard') return renderDashboard();
     if (h[0] === 'report') return S.boot.reportable ? renderReport() : (location.replace('#/dashboard'), null);
-    if (h[0] === 'org') return renderOrg(h[1]);
-    if (h[0] === 'admin') { location.replace('#/org/people'); return; }
+    if (h[0] === 'org') return renderOrg(h[1], false);
+    if (h[0] === 'admin') return isMe('admin') ? renderOrg(h[1] || 'people', true) : (location.replace('#/org'), null);
     if (h[0] === 'rules') return renderRules(h[1]);
     if (h[0] === 'requests') return renderRequests();
     if (h[0] === 'req' && h[1]) { if (S.view === 'requests' && S.rq.loaded) return openReq(h[1]); return renderRequests(h[1]); }
@@ -1249,25 +1250,32 @@
 
   // ---------- 조직·인원 ----------
   // 관리자의 '조직도'는 곧 인원 편집 화면 (드롭다운으로 고르고 전체 저장). 일반 사용자는 보기만.
-  const ORG_TABS = [['chart', '조직도'], ['settings', '부서·공유 설정', 1], ['notify', '알림']];
-  async function renderOrg(tab) {
-    const adm = isMe('admin');
-    if (tab === 'people') tab = 'chart';
-    tab = ORG_TABS.some(t => t[0] === tab && (!t[2] || adm)) ? tab : 'chart';
-    S.view = 'org'; S.org.tab = tab; markNav(); closePanel();
+  /** 일반 화면: 조직도(읽기 전용) · 내 알림 / 관리자 모드(최고관리자만): 인원 관리 · 부서·공유 설정 · 퇴사자·인원 이력 · 알림 연결 상태 */
+  const ORG_TABS = [['chart', '조직도'], ['notify', '내 알림']];
+  const ADMIN_TABS = [['people', '인원 관리 · 승인'], ['settings', '부서·공유 설정'], ['history', '퇴사자 · 인원 이력'], ['notify', '알림 연결 상태']];
+  async function renderOrg(tab, admin) {
+    if (admin === undefined) admin = !!S.org.admin;
+    const adm = admin && isMe('admin');
+    if (admin && !adm) { location.replace('#/org'); return; }
+    S.org.admin = adm;
+    const TABS = adm ? ADMIN_TABS : ORG_TABS;
+    if (!adm && tab === 'people') tab = 'chart';
+    tab = TABS.some(t => t[0] === tab) ? tab : TABS[0][0];
+    if (adm && location.hash !== '#/admin/' + tab) history.replaceState(null, '', '#/admin/' + tab);
+    S.view = adm ? 'admin' : 'org'; S.org.tab = tab; markNav(); closePanel();
     $('#main').innerHTML = '<div class="empty"><div class="spin" style="margin:auto"></div></div>';
     const ch = await run(() => api('orgChart'));
     if (!ch) return;
     S.org.chart = ch;
-    if (adm && tab === 'chart') { const u = await run(() => api('adminUsers')); if (!u) return; S.org.users = u; S.org.edits = {}; S.org.sel = new Set(); }
+    if (adm && (tab === 'people' || tab === 'history')) { const u = await run(() => api('adminUsers')); if (!u) return; S.org.users = u; S.org.edits = {}; S.org.sel = new Set(); }
     S.org.ns = null;
     if (adm && tab === 'notify') S.org.ns = await run(() => api('notifyStatus'));
     if (adm && tab === 'settings') S.org.ds = await run(() => api('drivesStatus'));
     const pend = ch.pending || 0;
-    $('#main').innerHTML = `<div class="tb"><h2>조직·인원<small>${adm && pend ? ' 승인 대기 ' + pend + '명' : ''}</small></h2></div>
-      <div class="tabs">${ORG_TABS.filter(t => !t[2] || adm).map(t => `<a href="#/org/${t[0]}" class="${t[0] === tab ? 'on' : ''}">${t[1]}${t[0] === 'chart' && adm && pend ? `<em>${pend}</em>` : ''}</a>`).join('')}</div>
+    $('#main').innerHTML = `<div class="tb"><h2>${adm ? icon('shield') + ' 관리자 모드' : '조직도'}<small>${adm ? '최고관리자만 들어올 수 있어요' + (pend ? ' · 승인 대기 ' + pend + '명' : '') : '우리 회사 사업장 · 부서 · 구성원'}</small></h2></div>
+      <div class="tabs${adm ? ' admintabs' : ''}">${TABS.map(t => `<a href="#/${adm ? 'admin' : 'org'}/${t[0]}" class="${t[0] === tab ? 'on' : ''}">${t[1]}${t[0] === 'people' && pend ? `<em>${pend}</em>` : ''}</a>`).join('')}</div>
       <div id="orgbody"></div>`;
-    (adm && tab === 'chart' ? drawPeople : ({ chart: drawOrgChart, settings: drawOrgSettings, notify: drawNotify })[tab])();
+    (adm ? ({ people: drawPeople, settings: drawOrgSettings, history: drawHistory, notify: drawNotify })[tab] : ({ chart: drawOrgChart, notify: drawNotify })[tab])();
   }
   /** 사업장(위) → 팀(아래, 가지처럼 수평 연결) 조직도. memberFn으로 구성원 한 줄을 그린다 */
   /** 팀 안에서 직급 높은 사람이 위로: 대표·원장 > 실장·소장 > 부장 > 팀장 > 차장 > 부팀장 > 과장 > 반장 > 대리 > 주임 > 사원, 같으면 부서장 먼저, 퇴사자는 맨 아래 */
@@ -1316,8 +1324,7 @@
         <select id="bk-leader"><option value="__keep">부서장: 변경 안 함</option><option value="1">부서장으로</option><option value="0">부서장 해제</option></select>
         <select id="bk-status"><option value="__keep">상태: 변경 안 함</option>${STATUS_OPTS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>
         <button class="btn sm pri" data-a="u-apply">선택에 일괄 적용</button><span class="grow"></span>${pend ? `<button class="btn sm" data-a="u-approve-all">대기 ${pend}명 전체 승인</button>` : ''}<button class="btn sm" data-a="u-add">+ 인원 추가</button></div>
-      <div class="ulist" id="ulist"></div><div id="savebar"></div>
-      ${leftBlock()}`;
+      <div class="ulist" id="ulist"></div><div id="savebar"></div>`;
     $('#pf-q').oninput = () => { fl.q = $('#pf-q').value; drawPeopleList(); };
     $('#pf-o').onchange = e => { fl.org = e.target.value; fl.team = ''; drawPeople(); };
     $('#pf-t').onchange = e => { fl.team = e.target.value; drawPeopleList(); };
@@ -1328,10 +1335,11 @@
   function leftBlock() {
     const left = (S.org.users || []).filter(u => u.status === 'left' && (u.leftAt || u.approvedAt)).sort((a, b) => String(b.leftAt || '').localeCompare(String(a.leftAt || '')));
     const d = s => { const t = Date.parse(s); return isNaN(t) ? '' : new Date(t + 9 * 3600e3).toISOString().slice(0, 10); };
-    return `<details class="leftbox" id="leftbox"><summary><b>퇴사자 기록</b> <small class="sub">${left.length}명 · 퇴사 처리 때의 부서가 그대로 남아요</small></summary>
+    return `<details class="leftbox" id="leftbox" open><summary><b>퇴사자 기록</b> <small class="sub">${left.length}명 · 퇴사 처리 때의 부서가 그대로 남아요</small></summary>
       ${left.length ? `<table class="mini lefttbl"><tr><th>이름</th><th>퇴사 당시 사업장 · 부서</th><th>직급</th><th>퇴사 처리일</th><th>처리한 사람</th><th></th></tr>${left.map(u => `<tr><td><b>${esc(u.name)}</b><br><small class="sub">${esc(u.email)}</small></td><td>${esc(u.leftCompany || u.company || '')} · ${esc(u.leftTeam || u.team || '-')}</td><td>${esc(u.leftTitle || u.title || '')}</td><td>${esc(d(u.leftAt) || '(기록 전 퇴사)')}</td><td>${esc(u.leftBy ? person(u.leftBy).name : '')}</td><td><button type="button" class="btn sm" data-a="ulog" data-e="${esc(u.email)}">이력</button></td></tr>`).join('')}</table>` : '<p class="sub">아직 퇴사 처리된 사람이 없어요.</p>'}
       <div class="ulog-h"><b>인원 변경 이력</b> <small class="sub">승인 · 부서 이동 · 직급 변경 · 퇴사 · 복귀</small> <button type="button" class="btn sm" data-a="ulog" data-e="">최근 이력 보기</button></div><div id="ulogbox"></div></details>`;
   }
+  function drawHistory() { $('#orgbody').innerHTML = leftBlock(); const bx = $('#leftbox'); if (bx) bx.open = true; drawUserLog(''); }
   async function drawUserLog(email) {
     const rows = await run(() => api('userLog', { email, limit: 100 })); if (!rows) return;
     const d = s => { const t = Date.parse(s); return isNaN(t) ? '' : new Date(t + 9 * 3600e3).toISOString().replace('T', ' ').slice(0, 16); };
@@ -1458,11 +1466,11 @@
   function drawNotify() {
     const me = S.boot.me, n = me.notify || {}, o = S.boot.orgs.find(x => x.orgId === me.orgId) || {}, ns = S.org.ns;
     const chn = { flow: ['flow', '플로우 개인 메시지'], gchat: ['gchat', '구글챗 (공간에서 @멘션)'] }[o.channel];
-    $('#orgbody').innerHTML = `<section class="oc"><h3>내 알림 <small>결재 차례, 결과, 댓글(문의)이 오면 알려 드려요</small></h3>
+    $('#orgbody').innerHTML = `${S.org.admin ? '' : `<section class="oc"><h3>내 알림 <small>결재 차례, 결과, 댓글(문의)이 오면 알려 드려요</small></h3>
         <label class="sw"><input type="checkbox" data-a="n-toggle" data-k="mail" ${n.mail !== false ? 'checked' : ''}> 메일</label>
         ${chn ? `<label class="sw"><input type="checkbox" data-a="n-toggle" data-k="${chn[0]}" ${n[chn[0]] !== false ? 'checked' : ''}> ${chn[1]} <small>(${esc(o.name || '')})</small></label>` : ''}
-        <div style="margin-top:10px"><button class="btn sm" data-a="n-test">나에게 테스트 알림 보내기</button></div></section>
-      ${ns ? `<section class="oc"><h3>연결 상태 <small>최고관리자만 보여요</small></h3>
+        <div style="margin-top:10px"><button class="btn sm" data-a="n-test">나에게 테스트 알림 보내기</button></div></section>`}
+      ${ns ? `<section class="oc"><h3>알림 연결 상태 <small>최고관리자만 보여요</small></h3>
         <div class="ns"><span class="${ns.flow.key && ns.flow.bot ? 'ok' : 'bad'}">플로우 알림봇 ${ns.flow.key && ns.flow.bot ? '연결됨' : '연결 안 됨'}</span>
           ${ns.gchat.map(g => `<span class="${g.hook ? 'ok' : (g.channel === 'gchat' ? 'bad' : '')}">${esc(g.name)} 구글챗 ${g.hook ? '연결됨' : (g.channel === 'gchat' ? '연결 안 됨' : '사용 안 함')}</span>`).join('')}
           <span class="${ns.failed ? 'bad' : 'ok'}">최근 실패 ${ns.failed}건</span></div>

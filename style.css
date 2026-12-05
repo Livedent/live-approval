@@ -1030,3 +1030,8 @@ h4 .opt { font-style: normal; font-size: 11px; font-weight: 600; color: #6b7280;
 .fchip { display: inline-flex; align-items: center; gap: 4px; background: var(--pri-w); color: var(--pri); border-radius: 999px; padding: 3px 4px 3px 10px; font-size: 12.5px; font-weight: 600; }
 .fchip button { border: 0; background: none; padding: 0; width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; color: var(--pri); cursor: pointer; } .fchip .ico { width: 12px; height: 12px; }
 @media (max-width: 900px) { .tools .f-who, .tools #fp, .tools .f-dates { display: none; } .tools.open .f-who, .tools.open #fp { display: block; flex: 1 1 45%; } .tools.open .f-dates.on { display: inline-flex; } .dsearch .ds-who, .dsearch select { flex: 1 1 45%; } }
+
+/* v0.12.4 대시보드 새 문서 버튼 2배 폭, 문서 찾기 범위 안내 */
+.dash-new .btn { min-width: 150px; padding: 0 30px; justify-content: center; font-size: 14px; }
+.dsearch .ds-scope { flex: 1 0 100%; margin: 0; font-size: 12px; color: var(--mute); }
+@media (max-width: 760px) { .dash-new .btn { min-width: 0; flex: 1 1 0; padding: 0 10px; } }

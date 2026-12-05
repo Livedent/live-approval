@@ -342,12 +342,17 @@
     return ch.length ? `<div class="fchips">${ch.map(([k, l]) => `<span class="fchip">${esc(l)}<button type="button" data-a="f-del" data-k="${k}" aria-label="빼기">${icon('x')}</button></span>`).join('')}<button type="button" class="link" data-a="f-reset">필터 모두 지우기</button></div>` : '';
   }
   /** 대시보드 위 '문서 찾기' 바 */
+  // 문서 찾기 부서 목록: 전체 열람(최고관리자·대표·재무·인사)은 모든 사업장, 그 외는 내 사업장 부서만. 결과는 서버 canView 로 한 번 더 거른다
+  const seeAll = () => !!S.boot.canShare;
+  const seeOrgs = () => (S.boot.orgs || []).filter(o => seeAll() || o.orgId === S.boot.me.orgId);
+  const seeTeams = () => (S.boot.teams || []).filter(t => seeAll() || t.orgId === S.boot.me.orgId);
+  const allTeamLabel = () => seeAll() ? '모든 부서 (전체 열람)' : '모든 부서 (내 열람 범위)';
   function dashSearch() {
     return `<form class="dsearch" id="dsearch" autocomplete="off"><div class="q">${icon('search')}<input name="q" type="search" placeholder="문서 찾기 · 제목, 문서번호, 기안자, 지급처"></div>
       <input name="who" placeholder="기안자 이름" class="ds-who">
       <select name="per">${PERIODS.filter(p => p[0] !== 'c').map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>
-      <select name="ft"><option value="">모든 부서</option>${(S.boot.orgs || []).map(o => `<optgroup label="${esc(o.name)}">${S.boot.teams.filter(t => t.orgId === o.orgId).map(t => `<option value="${t.teamId}">${esc(t.name)}</option>`).join('')}</optgroup>`).join('')}</select>
-      <button class="btn pri" type="submit">찾기</button></form>`;
+      <select name="ft" title="내가 열람할 수 있는 문서 안에서만 찾아요"><option value="">${allTeamLabel()}</option>${seeOrgs().map(o => `<optgroup label="${esc(o.name)}">${seeTeams().filter(t => t.orgId === o.orgId).map(t => `<option value="${t.teamId}">${esc(t.name)}</option>`).join('')}</optgroup>`).join('')}</select>
+      <button class="btn pri" type="submit">찾기</button><p class="ds-scope">${seeAll() ? '전체 열람 권한: 모든 사업장 문서를 찾을 수 있어요' : '내가 볼 수 있는 문서만 찾아요 · 내 사업장 공개 문서, 내가 올렸거나 결재·참조·공유받은 문서'}</p></form>`;
   }
   async function loadList() {
     S.view = 'list'; S.listed = false; markNav();
@@ -366,15 +371,16 @@
         <select id="fp">${PERIODS.map(([v, l]) => `<option value="${v}" ${(S.per || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
         <span class="f-dates${S.per === 'c' ? ' on' : ''}"><input type="date" id="fd1" value="${esc(S.from || '')}"><i>~</i><input type="date" id="fd2" value="${esc(S.to || '')}"></span>
         <select id="ff"><option value="">모든 서식</option>${S.boot.forms.map(f => `<option value="${f.formId}" ${S.formId === f.formId ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select>
-        ${(S.boot.orgs || []).length ? `<select id="fo"><option value="">모든 사업장</option>${S.boot.orgs.map(o => `<option value="${o.orgId}" ${S.fo === o.orgId ? 'selected' : ''}>${esc(o.name)}</option>`).join('')}</select>
-        <select id="ft"><option value="">모든 부서</option>${S.boot.teams.filter(t => !S.fo || t.orgId === S.fo).map(t => `<option value="${t.teamId}" ${S.ft === t.teamId ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>` : ''}
+        ${seeOrgs().length > 1 ? `<select id="fo"><option value="">모든 사업장</option>${seeOrgs().map(o => `<option value="${o.orgId}" ${S.fo === o.orgId ? 'selected' : ''}>${esc(o.name)}</option>`).join('')}</select>
+        ` : ''}${seeTeams().length ? `<select id="ft"><option value="">${allTeamLabel()}</option>${seeTeams().filter(t => !S.fo || t.orgId === S.fo).map(t => `<option value="${t.teamId}" ${S.ft === t.teamId ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>` : ''}
         ${ALLBOX.includes(S.box) ? `<select id="fs"><option value="">모든 상태</option>${['progress', 'done', 'rejected', 'withdrawn'].map(k => `<option value="${k}" ${S.fst === k ? 'selected' : ''}>${ST[k] || k}</option>`).join('')}</select>` : ''}</div>
       ${filterChips()}
       <div id="rows" class="rows${S.box === 'todo' ? ' ck' : ''}"><div class="empty"><div class="spin" style="margin:auto"></div></div></div>`;
     let t;
     $('#q').oninput = e => { clearTimeout(t); t = setTimeout(() => { S.q = e.target.value.trim(); fetchList(); refreshChips(); }, 300); };
     $('#ff').onchange = e => { S.formId = e.target.value; fetchList(); };
-    if ($('#fo')) { $('#fo').onchange = e => { S.fo = e.target.value; S.ft = ''; loadList(); }; $('#ft').onchange = e => { S.ft = e.target.value; loadList(); }; }
+    if ($('#fo')) $('#fo').onchange = e => { S.fo = e.target.value; S.ft = ''; loadList(); };
+    if ($('#ft')) $('#ft').onchange = e => { S.ft = e.target.value; loadList(); };
     let tw; $('#fw').oninput = e => { clearTimeout(tw); tw = setTimeout(() => { S.who = e.target.value.trim(); fetchList(); refreshChips(); }, 300); };
     $('#fp').onchange = e => { applyPeriod(e.target.value); loadList(); };
     $('#fd1').onchange = e => { S.per = 'c'; S.from = e.target.value; fetchList(); refreshChips(); };
@@ -1391,8 +1397,9 @@
     const d = S.dash, m = d.me;
     if (S.dtab !== 'cc') S.dtab = 'mine'; // 아래 상자는 내가 올린 문서 / 참조
     const tab = S.dtab;
-    // PC는 출고요청서가 앞, 폰은 출고요청서를 거의 안 쓰므로 맨 뒤
-    const forms = (S.boot.forms || []).slice().sort((a, b) => isPhone() ? (a.formId === 'SHP') - (b.formId === 'SHP') : (b.formId === 'SHP') - (a.formId === 'SHP'));
+    // 순서: 지출결의서 → 기안서 → 출고요청서 (사용자 요청 2026-12-06)
+    const fRank = f => f.formId === 'EXP' ? 0 : f.formId === 'SHP' ? 2 : 1;
+    const forms = (S.boot.forms || []).slice().sort((a, b) => fRank(a) - fRank(b));
     const newBtns = forms.map((f, i) => `<button class="btn sm ${i === 0 ? 'pri' : ''}" data-a="dash-new" data-f="${esc(f.formId)}">+ ${esc(f.name)}</button>`).join('');
     const k = (key, label, n, sub, cls, short) => `<button type="button" class="dk ${cls || ''}" data-a="dash-tab" data-t="${key}"><small><span class="lg">${label}</span><span class="sh">${short || label}</span></small><b>${n}<i>건</i></b><span>${sub}</span></button>`;
     const rejN = d.myDocs.filter(x => x.status === 'rejected').length;

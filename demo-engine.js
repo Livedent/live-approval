@@ -2070,7 +2070,10 @@ var Engine = (function () {
       var bank = method === '계좌이체(국내)';
       var out = { payee: String(r.payee || '').trim().slice(0, 60), method: method, card: method === '카드결제' ? card : '', account: bank ? String(r.account || '').trim().slice(0, 60) : '', holder: bank ? String(r.holder || '').trim().slice(0, 40) : '', ovs: o,
         cur: cur, amount: r.amount == null ? '' : String(r.amount).replace(/[^\d.-]/g, ''), evidence: String(r.evidence || '').trim(), reason: String(r.evidence === '증빙없음' ? (r.reason || '') : '').trim().slice(0, 200), files: Array.isArray(r.files) ? r.files.slice(0, 10).map(String) : [] };
+      // v0.14.1 출금계좌는 지급처 줄마다 (결제방식 → 출금계좌/카드 → 지급처 순서)
+      out.wd = (method === '계좌이체(국내)' || method === '해외이체') ? String(r.wd == null ? (data.wdAcct || '') : r.wd).trim().slice(0, 80) : ''; // 예전 문서(줄에 wd 없음) = 위 칸 값
       out.detail = method === '계좌이체(국내)' ? [out.account, out.holder].filter(Boolean).join(' · ') : method === '카드결제' ? out.card : method === '해외이체' ? ovsText(o) : '';
+      if (out.wd) out.detail = (out.detail ? out.detail + ' / ' : '') + '출금 ' + out.wd;
       return out;
     }).filter(function (r) { return r.payee || r.amount || r.account || r.evidence || r.card || Object.keys(r.ovs).length; });
     if (!rows.length && (data.payee || data.amount || data.fxAmount)) {
@@ -2078,8 +2081,9 @@ var Engine = (function () {
       rows = [{ payee: String(data.payee || '').trim(), method: lm0.method, card: lm0.card, account: String(data.account || '').trim(), holder: String(data.holder || '').trim(), ovs: {}, detail: [String(data.account || '').trim(), String(data.holder || '').trim()].filter(Boolean).join(' · '), cur: fx ? String(data.fxCur || 'USD') : '원화', amount: String(fx ? (data.fxAmount || '') : (data.amount || '')).replace(/[^\d.-]/g, ''), evidence: String(data.evidence || ''), reason: String(data.noEvidenceReason || ''), files: [] }];
     }
     data.payees = rows;
-    if (!rows.some(function (r) { return r.method === '계좌이체(국내)' || r.method === '해외이체'; })) data.wdAcct = ''; // 카드만 있으면 출금계좌 없음
-    else data.wdAcct = String(data.wdAcct || '').trim().slice(0, 80);
+    var xr = rows.filter(function (r) { return r.method === '계좌이체(국내)' || r.method === '해외이체'; });
+    if (!xr.length) data.wdAcct = ''; // 카드만 있으면 출금계좌 없음
+    else data.wdAcct = String((xr.filter(function (r) { return r.wd; })[0] || {}).wd || data.wdAcct || '').trim().slice(0, 80); // 예전 화면·비용 시트 호환 = 첫 출금계좌
     if (!rows.length) return data;
     var krw = 0, fxSum = 0, fxCur = '', ev = '', reasons = [], pms = [];
     rows.forEach(function (r) {
@@ -2166,16 +2170,17 @@ var Engine = (function () {
       });
       if (pg && !payCeoEmail(pg.ceo)) errs.push(pg.ceo + ' 대표 계정(전자결재 사용자)');
     }
+    var wdOn = (f.fields || []).some(function (x) { return x.key === 'wdAcct'; }) && Db.rows('Options').some(function (o) { return o.list === 'wdAcct' && String(o.active) !== 'N'; });
     (f.fields || []).filter(function (x) { return x.type === 'payees'; }).forEach(function (fd) {
       (data[fd.key] || []).forEach(function (r, i) {
         var miss = [];
+        if (wdOn && (r.method === '계좌이체(국내)' || r.method === '해외이체') && !String(r.wd || '').trim()) miss.push('출금계좌');
         if (!r.payee) miss.push('지급처'); if (!(Number(r.amount) > 0)) miss.push('금액'); if (!r.evidence) miss.push('증빙');
         if (r.method === '카드결제' && !r.card) miss.push('카드');
         if (r.method === '해외이체') { var o = r.ovs || {}; if (!o.name) miss.push('수취인'); if (!o.bank) miss.push('수취 은행명'); if (!o.acct) miss.push('계좌번호/IBAN'); if (!o.swift) miss.push('SWIFT'); }
         if (r.evidence === '증빙없음' && !r.reason) miss.push('증빙없음 사유');
         if (miss.length) errs.push('지급처 ' + (i + 1) + '줄(' + miss.join('·') + ')');
       });
-      if ((f.fields || []).some(function (x) { return x.key === 'wdAcct'; }) && Db.rows('Options').some(function (o) { return o.list === 'wdAcct' && String(o.active) !== 'N'; }) && (data[fd.key] || []).some(function (r) { return r.method === '계좌이체(국내)' || r.method === '해외이체'; }) && !String(data.wdAcct || '').trim()) errs.push('출금계좌');
     });
     if (f.formId === 'SHP' && d.orgId !== 'GUEST') {
       // 물품명은 발송리스트 '입력 가이드' B열 이름만 (원가 매칭용)
@@ -2867,6 +2872,7 @@ var Out = (function () {
   function fieldsHtml(form, data) {
     return (form.fields || []).map(function (fd) {
       if (!fieldShown_(fd, data)) return '';
+      if (fd.type === 'wdacct' && (data.payees || []).some(function (r) { return r && r.wd; })) return ''; // v0.14.1 출금계좌는 지급처 줄에
       var v = data[fd.key];
       if (fd.type === 'table' || fd.type === 'payees') {
         var cols = fd.columns || [];

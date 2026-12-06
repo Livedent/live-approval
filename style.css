@@ -1093,3 +1093,25 @@ span.bz-pill.bz-lab:not(.on) { opacity: .55; }
 .tbl > .trow { grid-template-columns: repeat(var(--n), minmax(0, 1fr)) 36px; }
 .tbl[data-tk=payRows] > .trow { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1.15fr) minmax(0, 1.5fr) minmax(0, .8fr) 36px; }
 @media (max-width: 760px) { .tbl[data-tk=payRows] > .trow { grid-template-columns: 1fr 1fr; } .tbl[data-tk=payRows] > .trow.h { display: none; } }
+
+/* v0.14.1 지급처 줄: ① 결제방식 → ② 출금계좌/카드 → ③ 지급처·금액·증빙·첨부 */
+.py-r.v141 { display: block; }
+.py-r.v141 .py-s1 { display: grid; grid-template-columns: 28px 200px minmax(0, 1fr) 28px; gap: 8px; align-items: end; }
+.py-r.v141.has2 .py-s1 { grid-template-columns: 28px 200px minmax(0, 380px) minmax(0, 1fr) 28px; }
+.py-r.v141 .py-no { height: 38px; display: flex; align-items: center; justify-content: center; font-weight: 700; color: #4f5bd5; background: #eef1ff; border-radius: 8px; }
+.py-r.v141 .py-hint { align-self: center; font-size: 12px; color: #9a3412; background: #fff7ed; border: 1px dashed #fdba74; border-radius: 8px; padding: 9px 10px; }
+.py-r.v141 .py-ok { align-self: center; font-size: 12px; color: #15803d; display: flex; align-items: center; gap: 4px; }
+.py-r.v141 .py-ok .ico { width: 14px; height: 14px; }
+.py-r.v141 .py-s1 .py-x { position: static; align-self: center; }
+.py-r.v141 .py-s2 { display: grid; gap: 6px 8px; align-items: end; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); }
+.py-r.v141.m-bank .py-s2 { grid-template-columns: 1.4fr 1.4fr 1fr .6fr 1fr 1.1fr 120px; }
+.py-r.v141.m-card .py-s2, .py-r.v141.m-plain .py-s2 { grid-template-columns: 1.7fr .7fr 1fr 1.1fr 120px; }
+.py-r.v141 .py-ovs, .py-r.v141 .py-why, .py-r.v141 .py-bzw { margin-top: 6px; }
+.py-r.v141 .py-why { width: 100%; }
+@media (max-width: 1099px) {
+  .py-r.v141 .py-s1, .py-r.v141.has2 .py-s1 { grid-template-columns: 28px minmax(0, 1fr) 28px; }
+  .py-r.v141 .py-s1 > :not(.py-no):not(.py-x) { grid-column: 2; }
+  .py-r.v141 .py-s1 .py-x { grid-column: 3; grid-row: 1; position: static; }
+  .py-r.v141.m-bank .py-s2, .py-r.v141.m-card .py-s2, .py-r.v141.m-plain .py-s2 { grid-template-columns: 1fr 1fr; }
+  .py-r.v141 .py-s2 .pc-payee, .py-r.v141 .py-s2 .pc-acct { grid-column: 1 / -1; }
+}

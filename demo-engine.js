@@ -22,6 +22,7 @@ var VERSION = '0.3.0';
 var PUBLIC_ACTIONS = { me: 1, teams: 1, register: 1 };
 // 데이터를 바꾸는 동작은 잠금(LockService) 안에서 실행
 var WRITE_ACTIONS = {
+  payMasterSync: 1, payMasterCreate: 1, payMasterLink: 1,
   register: 1, save: 1, submit: 1, act: 1, bulkApprove: 1, withdraw: 1, addApprover: 1,
   comment: 1, remove: 1, lineSave: 1, lineDelete: 1, adminUpdateUser: 1, adminBulk: 1, teamSave: 1, orgSave: 1, visReset: 1, optionsImport: 1, costRun: 1, legacyImport: 1, cfgSet: 1, attachFolderSave: 1, docEdit: 1, adminUpdateUsers: 1, sampleLoad: 1, sampleClear: 1, notifyMute: 1, shipFlowSet: 1, flowDocSet: 1, mailSet: 1, dbFlush: 1, shipFinanceClean: 1, shipLineSet: 1, notifyUserSet: 1, flowMatch: 1, shipFlowTest: 1, reqFlowTest: 1, legacyCheck: 1, legacyImport: 1, legacyClear: 1, drivesSync: 1, drivesFind: 1, drivesMigrate: 1, drivesDeleteOld: 1, shipCheck: 1, shipResync: 1, shipCleanClosed: 1, shareSet: 1, prefsSave: 1, guideSave: 1, reqSave: 1, reqAct: 1
 };
@@ -31,6 +32,11 @@ var ROUTES = {
   teams: function () { return Org.publicTeams(); },
   register: function (d, c) { return Org.register(d, c); },
   boot: function (d, c) { var b = Engine.boot(c); if (d.withDash && !b.guest) b.dash = Dash.mine(d, c); return b; },
+  payMasterGet: function (d, c) { return PayMaster.get(d, c); },
+  payMasterSync: function (d, c) { return PayMaster.sync(d, c); },
+  payMasterCreate: function (d, c) { return PayMaster.create(d, c); },
+  payMasterLink: function (d, c) { return PayMaster.link(d, c); },
+  payMasterShare: function (d, c) { return PayMaster.share(d, c); },
   formsUpgrade: function (d, c) { if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다'); var r = upgradeForms14_(); Db.flush(); return r; },
   dbFlush: function (d, c) { if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다'); Db.flush(); return { ok: true }; },
   list: function (d, c) { return Engine.list(d, c); },
@@ -1702,6 +1708,7 @@ var Engine = (function () {
       attachFolder: Db.cfg('attachFolderId', '') ? true : false,
       shipSteps: guest ? [] : (shipSeqOn() ? shipSeq(c) : shipLine(c)), shipSeq: !guest && shipSeqOn(), shipFixed: (!guest && shipSeqOn()) ? shipFixed(c) : null,
       payCeos: (!guest && payAllowed(c)) ? payCeos() : null,
+      payMaster: guest ? null : (function () { try { return PayMaster.boot(); } catch (x) { return null; } })(),
       vis: Org.VIS, defaultVis: Org.defaultVisibility(guest ? 'GUEST' : c.user.orgId, c.user.teamId)
     };
   }
@@ -3507,6 +3514,7 @@ function digestJob() {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(20000)) return;
   try { Notify.digestRun(); } finally { lock.releaseLock(); }
+  try { PayMaster.autoSync(); } catch (e) { console.error('payMaster auto', e); } // v0.15 결제수단 시트가 바뀌었으면 자동 반영
 }
 
 function dailyJob() {
@@ -3781,3 +3789,159 @@ function upgradeForms14_() {
   Db.setCfg('formsVersion', 21, '서식 항목 버전 (자동)');
   return { done: true, version: 21 };
 }
+
+
+/**
+ * v0.15 사업장별 결제수단(출금계좌·카드) = 구글시트에서 읽어 온다 (2026-12-06 사용자 요청: 재무 담당자가 시트에 입력 → 전자결재에 자동 매칭).
+ * 시트 탭: '출금계좌' (사업장 · 통장 이름 · 은행 · 계좌번호 · 예금주 · 메모 · 순서 · 사용) / '카드' (사업장 · 카드사 · 끝 4자리 · 구분 · 사용 부서·사람 · 메모 · 순서 · 사용) / '안내'.
+ * 저장: Config payMaster(JSON), payMasterSheetId, payMasterSyncedAt. 출금계좌는 Options wdAcct 목록도 맞춘다(시트에 없는 계좌는 숨김).
+ * 10분마다(digestJob) 시트 수정 시각이 마지막 반영보다 뒤면 자동으로 다시 읽는다. 관리자 모드 '사업장 결제수단' 탭에서 바로 불러오기도 됨.
+ */
+var PayMaster = (function () {
+  var ACC_HEAD = ['사업장', '통장 이름', '은행', '계좌번호', '예금주', '메모', '순서', '사용 (Y/N)'];
+  var CARD_HEAD = ['사업장', '카드사', '끝 4자리', '구분 (법인/개인사업장)', '사용 부서·사람', '메모', '순서', '사용 (Y/N)'];
+  var BIZ_LIST = ['라브', '강남점', '인천점', '강남기공소', '인천기공소', '강남리스', '인천리스', '라이드', '라이브팰리스', '라이유', '라라리스', '라이브바이오', '라이스'];
+  function need(c, finOk) { var u = c.user; if (Org.has(u, 'admin') || (finOk && Org.has(u, 'finance'))) return; throw err_('forbidden', '최고관리자' + (finOk ? '·재무' : '') + '만 할 수 있습니다'); }
+  function str(v) { return String(v == null ? '' : v).replace(/\s+/g, ' ').trim(); }
+  function yes(v) { var t = str(v).toUpperCase(); return t === '' || t === 'Y' || t === 'O' || t === '사용' || t === 'TRUE'; }
+  function data() { try { return JSON.parse(Db.cfg('payMaster', '') || 'null'); } catch (e) { return null; } }
+  function sheetId() { return String(Db.cfg('payMasterSheetId', '') || ''); }
+  function acctLabel(a) { return (a.name + ' (' + [a.bank, a.no].filter(String).join(' ') + ')').slice(0, 60); }
+  function cardLabel(k) { return [k.company, k.last4].filter(String).join(' ') + (k.memo ? ' (' + k.memo + ')' : ''); }
+  function cardValue(k) { return (k.kind === '법인' ? '법인' : '개인') + ' · ' + (k.biz === '라브' ? '' : k.biz + ' ') + [k.company, k.last4].filter(String).join(' ') + (k.memo ? ' (' + k.memo + ')' : ''); }
+  /** 시트 행(머리줄 제외) → 계좌·카드 목록. 오류는 행 번호와 함께 */
+  function parse(accRows, cardRows) {
+    var errs = [], accounts = [], cards = [], seenA = {}, seenC = {};
+    (accRows || []).forEach(function (r, i) {
+      var a = { biz: str(r[0]), name: str(r[1]), bank: str(r[2]), no: str(r[3]), holder: str(r[4]), memo: str(r[5]), order: Number(str(r[6])) || 999, on: yes(r[7]) };
+      if (!a.biz && !a.name && !a.no) return;
+      var n = '출금계좌 ' + (i + 2) + '행';
+      if (!a.on) return;
+      if (!a.biz) { errs.push(n + ': 사업장이 비었어요'); return; }
+      if (!a.no) { errs.push(n + ': 계좌번호가 비었어요'); return; }
+      if (!a.name) a.name = a.biz + ' 계좌';
+      if (BIZ_LIST.indexOf(a.biz) < 0) errs.push(n + ': 처음 보는 사업장 "' + a.biz + '" (그대로 추가했어요)');
+      a.label = acctLabel(a);
+      if (seenA[a.label]) { errs.push(n + ': 같은 계좌가 두 번 있어요 (' + a.label + ')'); return; }
+      seenA[a.label] = 1; delete a.on; accounts.push(a);
+    });
+    (cardRows || []).forEach(function (r, i) {
+      var k = { biz: str(r[0]), company: str(r[1]), last4: str(r[2]).replace(/\D/g, ''), kind: /법인/.test(str(r[3])) ? '법인' : (str(r[3]) ? '개인사업장' : ''), who: str(r[4]), memo: str(r[5]), order: Number(str(r[6])) || 999, on: yes(r[7]) };
+      if (!k.biz && !k.company && !k.last4) return;
+      var n = '카드 ' + (i + 2) + '행';
+      if (!k.on) return;
+      if (!k.biz) { errs.push(n + ': 사업장이 비었어요'); return; }
+      if (k.last4.length !== 4) { errs.push(n + ': 끝 4자리를 숫자 4개로 넣어 주세요'); return; }
+      if (!k.kind) k.kind = k.biz === '라브' ? '법인' : '개인사업장';
+      if (BIZ_LIST.indexOf(k.biz) < 0) errs.push(n + ': 처음 보는 사업장 "' + k.biz + '" (그대로 추가했어요)');
+      k.label = cardLabel(k); k.value = cardValue(k);
+      if (seenC[k.value]) { errs.push(n + ': 같은 카드가 두 번 있어요 (' + k.label + ')'); return; }
+      seenC[k.value] = 1; delete k.on; cards.push(k);
+    });
+    var byOrder = function (a, b) { return (BIZ_LIST.indexOf(a.biz) + 1 || 99) - (BIZ_LIST.indexOf(b.biz) + 1 || 99) || a.order - b.order; };
+    accounts.sort(byOrder); cards.sort(byOrder);
+    return { accounts: accounts, cards: cards, errors: errs };
+  }
+  /** 읽은 결과 저장 + 출금계좌 드롭다운(Options wdAcct) 맞추기 */
+  function apply(p, by) {
+    if (!p.accounts.length && !p.cards.length) throw err_('invalid', '시트에 계좌·카드가 하나도 없어요. 시트를 채운 뒤 다시 불러와 주세요');
+    var t = nowIso_(), have = {}, keep = {}, maxU = 0, add = [];
+    Db.rows('Options').forEach(function (o) { if (o.list === 'wdAcct') { have[o.value] = o; maxU = Math.max(maxU, Number(o.uses) || 0); } });
+    if (p.accounts.length) {
+      p.accounts.forEach(function (a, i) {
+        keep[a.label] = 1; var o = have[a.label];
+        if (o) { if (String(o.active) === 'N' || !truthy_(o.builtin)) Db.update('Options', o, { active: 'Y', builtin: 'Y', updatedAt: t }); }
+        else add.push({ list: 'wdAcct', value: a.label, uses: Math.max(1, maxU - i), builtin: 'Y', active: 'Y', updatedAt: t });
+      });
+      if (add.length) Db.insertMany('Options', add);
+      Object.keys(have).forEach(function (v) { if (!keep[v] && String(have[v].active) !== 'N') Db.update('Options', have[v], { active: 'N', updatedAt: t }); });
+    }
+    var out = { accounts: p.accounts, cards: p.cards, errors: p.errors, syncedAt: t, by: by || 'system' };
+    Db.setCfg('payMaster', JSON.stringify(out), '사업장별 출금계좌·카드 (결제수단 시트에서 자동, 직접 고치지 말 것)');
+    Db.setCfg('payMasterSyncedAt', t, '결제수단 시트 마지막 반영 시각');
+    return out;
+  }
+  function readSheet(id) {
+    var ss = SpreadsheetApp.openById(id), a = ss.getSheetByName('출금계좌'), k = ss.getSheetByName('카드');
+    if (!a && !k) throw err_('invalid', "시트에 '출금계좌'·'카드' 탭이 없어요");
+    var rows = function (sh, n) { if (!sh || sh.getLastRow() < 2) return []; return sh.getRange(2, 1, sh.getLastRow() - 1, n).getValues(); };
+    return parse(rows(a, ACC_HEAD.length), rows(k, CARD_HEAD.length));
+  }
+  function sync(d, c) {
+    if (c) need(c, true);
+    var id = sheetId(); if (!id) throw err_('invalid', '연결된 결제수단 시트가 없어요');
+    var r = apply(readSheet(id), c ? c.user.name : 'system');
+    return status(r);
+  }
+  function autoSync() {
+    var id = sheetId(); if (!id) return null;
+    var last = String(Db.cfg('payMasterSyncedAt', '') || ''), upd = '';
+    try { upd = DriveApp.getFileById(id).getLastUpdated().toISOString(); } catch (e) { return null; }
+    if (last && upd && upd <= last) return null;
+    try { return apply(readSheet(id), 'system'); } catch (e) { Db.setCfg('payMasterError', String(e && e.message || e).slice(0, 300), '결제수단 시트 자동 반영 오류'); return null; }
+  }
+  function status(r) {
+    var id = sheetId(), p = r || data();
+    return { sheetId: id, url: id ? 'https://docs.google.com/spreadsheets/d/' + id + '/edit' : '', data: p, error: String(Db.cfg('payMasterError', '') || ''),
+      finance: Db.rows('Users').filter(function (u) { return u.status === 'active' && Org.has(u, 'finance'); }).map(function (u) { return { email: u.email, name: u.name }; }) };
+  }
+  function get(d, c) { need(c, true); return status(); }
+  /** 시트 만들기: 지금 화면에 있는 계좌·카드로 미리 채워 둔다 (재무 담당자는 고치기만) */
+  function create(d, c) {
+    need(c);
+    if (sheetId() && !d.force) throw err_('invalid', '이미 연결된 시트가 있어요');
+    var ss = SpreadsheetApp.create('라이브 전자결재 · 사업장 결제수단 (출금계좌·카드)');
+    var mk = function (name, head, rows, widths) {
+      var sh = ss.insertSheet(name);
+      sh.getRange(1, 1, 1, head.length).setValues([head]);
+      try { sh.getRange(1, 1, 1, head.length).setFontWeight('bold').setBackground('#eef2ff'); sh.setFrozenRows(1); } catch (e) { /* 서식은 없어도 됨 */ }
+      if (rows.length) sh.getRange(2, 1, rows.length, head.length).setValues(rows.map(function (r) { var o = head.map(function (_, i) { return r[i] == null ? '' : r[i]; }); return o; }));
+      try { (widths || []).forEach(function (w, i) { sh.setColumnWidth(i + 1, w); }); } catch (e) { /* 무시 */ }
+      return sh;
+    };
+    var acc = (d.accounts || []).slice(0, 200).map(function (a, i) { return [str(a.biz), str(a.name), str(a.bank), "'" + str(a.no), '', str(a.memo), i + 1, 'Y']; });
+    var cards = (d.cards || []).slice(0, 300).map(function (k, i) { return [str(k.biz), str(k.company), "'" + str(k.last4), str(k.kind) || (str(k.biz) === '라브' ? '법인' : '개인사업장'), '', str(k.memo), i + 1, 'Y']; });
+    var guide = [['라이브 전자결재 · 사업장 결제수단 시트'], [''], ['1. "출금계좌" 탭: 사업장마다 출금할 통장을 한 줄씩 (통장 이름은 전자결재 목록에 보이는 이름, 예: 라브재무)'], ['2. "카드" 탭: 사업장마다 쓰는 카드를 한 줄씩 (끝 4자리만, 구분 = 법인 또는 개인사업장)'],
+      ['3. 안 쓰는 계좌·카드는 지우지 말고 "사용"을 N으로'], ['4. 순서 = 전자결재 드롭다운에서 위에 보일 순서 (작을수록 위)'], ['5. 고치면 10분 안에 전자결재에 자동 반영돼요 (관리자 모드 > 사업장 결제수단 > 지금 불러오기로 바로 반영도 가능)'], [''],
+      ['사업장 이름 (이대로 써 주세요): ' + BIZ_LIST.join(', ')]];
+    var g = ss.insertSheet('안내'); g.getRange(1, 1, guide.length, 1).setValues(guide);
+    mk('출금계좌', ACC_HEAD, acc, [110, 160, 90, 190, 160, 200, 60, 80]);
+    mk('카드', CARD_HEAD, cards, [110, 90, 90, 160, 160, 200, 60, 80]);
+    try {
+      var bizRule = SpreadsheetApp.newDataValidation().requireValueInList(BIZ_LIST, true).setAllowInvalid(true).build(), yn = SpreadsheetApp.newDataValidation().requireValueInList(['Y', 'N'], true).build();
+      ['출금계좌', '카드'].forEach(function (n) { var sh = ss.getSheetByName(n); sh.getRange(2, 1, 300, 1).setDataValidation(bizRule); sh.getRange(2, 8, 300, 1).setDataValidation(yn); });
+      ss.getSheetByName('카드').getRange(2, 4, 300, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(['법인', '개인사업장'], true).build());
+      ['출금계좌', '카드'].forEach(function (n) { ss.getSheetByName(n).getRange(2, 3, 300, 1).setNumberFormat('@'); });
+      ss.getSheetByName('출금계좌').getRange(2, 4, 300, 1).setNumberFormat('@');
+    } catch (e) { /* 드롭다운은 없어도 됨 */ }
+    var s1 = ss.getSheetByName('Sheet1') || ss.getSheetByName('시트1'); if (s1 && ss.getSheets().length > 1) ss.deleteSheet(s1);
+    try { DriveApp.getFileById(ss.getId()).moveTo(DriveApp.getFolderById(prop_('ROOT_FOLDER_ID'))); } catch (e) { /* 폴더 없으면 내 드라이브 */ }
+    Db.setCfg('payMasterSheetId', ss.getId(), '사업장 결제수단 구글시트 ID');
+    try { apply(readSheet(ss.getId()), c.user.name); } catch (e) { /* 비어 있으면 나중에 */ }
+    return status();
+  }
+  /** 이미 있는 시트 주소를 연결 */
+  function link(d, c) {
+    need(c);
+    var m = String(d.url || '').match(/[-\w]{25,}/); if (!m) throw err_('invalid', '구글시트 주소를 붙여 넣어 주세요');
+    readSheet(m[0]); // 열 수 있는지·탭 이름 확인
+    Db.setCfg('payMasterSheetId', m[0], '사업장 결제수단 구글시트 ID');
+    Db.setCfg('payMasterSyncedAt', '', '결제수단 시트 마지막 반영 시각');
+    return sync({}, c);
+  }
+  /** 재무 담당자(finance 역할)에게 편집 권한 */
+  function share(d, c) {
+    need(c);
+    var id = sheetId(); if (!id) throw err_('invalid', '연결된 시트가 없어요');
+    var emails = (d.emails && d.emails.length ? d.emails : status().finance.map(function (u) { return u.email; })).filter(function (e) { return /@/.test(e); });
+    if (!emails.length) throw err_('invalid', '재무 담당자가 없어요');
+    DriveApp.getFileById(id).addEditors(emails);
+    return { shared: emails };
+  }
+  /** 화면용 (boot): 계좌 이름·사업장, 카드 이름·값·사업장 */
+  function boot() {
+    var p = data(); if (!p) return null;
+    return { accounts: (p.accounts || []).map(function (a) { return { biz: a.biz, label: a.label }; }), cards: (p.cards || []).map(function (k) { return { biz: k.biz, label: k.label, value: k.value, kind: k.kind }; }), syncedAt: p.syncedAt };
+  }
+  return { parse: parse, apply: apply, sync: sync, autoSync: autoSync, get: get, create: create, link: link, share: share, boot: boot, BIZ_LIST: BIZ_LIST };
+})();

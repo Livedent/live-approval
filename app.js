@@ -881,13 +881,27 @@
     { id: '라이스', acct: /^라이스/, cards: [] }
   ];
   const BIZ_MAIN = ['라브', '강남점', '인천점'];
+  // v0.15 결제수단 시트(관리자 모드 > 사업장 결제수단)에서 읽은 값. 계좌·카드 각각 하나라도 있으면 그쪽을 씀
+  const BIZ0 = BIZ.map(b => ({ id: b.id, cards: b.cards.slice() })); // 시트 만들 때 미리 채울 예전 고정 목록
+  const PM = () => (S.boot && S.boot.payMaster) || null;
+  const pmAccts = () => { const p = PM(); return p && (p.accounts || []).length ? p.accounts : null; };
+  const pmCards = () => { const p = PM(); return p && (p.cards || []).length ? p.cards : null; };
+  let pmSynced = null;
+  function syncBizPM() {
+    const p = PM(); if (p === pmSynced) return; pmSynced = p;
+    const pc = pmCards(), pa = pmAccts();
+    BIZ.forEach(b => { const o = BIZ0.find(x => x.id === b.id); b.cards = pc ? pc.filter(k => k.biz === b.id).map(k => k.label) : (o ? o.cards.slice() : b.cards); });
+    [...(pc || []), ...(pa || [])].forEach(x => { if (!BIZ.some(b => b.id === x.biz)) BIZ.push({ id: x.biz, acct: /^\uFFFF/, cards: pc ? pc.filter(k => k.biz === x.biz).map(k => k.label) : [] }); });
+  }
   const isLao = () => (((S.boot || {}).me || {}).orgId || '') !== 'LIVE';
   const bizCls = id => id === '라브' ? 'bz-lab' : /^강남/.test(id) ? 'bz-gn' : /^인천/.test(id) ? 'bz-ic' : 'bz-etc';
   const bizBadge = id => id ? `<span class="bz ${bizCls(id)}">${esc(id)}</span>` : '';
-  const cardVal = (b, c) => (b.id === '라브' ? '법인 · ' : '개인 · ') + c;
-  const acctBiz = a => { const s = String(a || '').trim(), b = BIZ.find(x => x.acct.test(s)); return b ? b.id : ''; };
-  const bizAccts = id => (S.boot.options.wdAcct || []).filter(a => acctBiz(a) === id);
+  const cardVal = (b, c) => { const pc = pmCards(), k = pc && pc.find(x => x.biz === b.id && x.label === c); return k ? k.value : (b.id === '라브' ? '법인 · ' : '개인 · ') + c; };
+  const acctBiz = a => { const s = String(a || '').trim(), pa = pmAccts(), x = pa && pa.find(y => y.label === s); if (x) return x.biz; const b = BIZ.find(y => y.acct.test(s)); return b ? b.id : ''; };
+  const wdList = () => { const pa = pmAccts(); return pa ? pa.map(x => x.label) : (S.boot.options.wdAcct || []); };
+  const bizAccts = id => wdList().filter(a => acctBiz(a) === id);
   function cardBiz(v) {
+    syncBizPM();
     const s = String(v || ''); if (!s) return '';
     const b = BIZ.find(x => x.cards.some(c => cardVal(x, c) === s)); if (b) return b.id;
     if (/^법인 · /.test(s)) return '라브';
@@ -906,6 +920,7 @@
     drawFields();
   }
   function bizField() {
+    syncBizPM();
     const c = S.cmp, cur = c.data.biz || '';
     const opt = list => list.map(x => `<option value="${esc(x.id)}" ${x.id === cur ? 'selected' : ''}>${esc(x.id)}</option>`).join('');
     let row;
@@ -1154,7 +1169,8 @@
       const totTxt = Object.keys(tot).map(k => k === '원화' ? won(tot[k]) : k + ' ' + tot[k].toLocaleString('en-US')).join(' · ');
       const fileChips = pred => { const fl = S.cmp.files.map((x, fi) => [x, fi]).filter(p => pred(p[0])); return fl.length ? `<div class="py-files">${fl.map(([x, fi]) => `<span class="py-fc${x.kind === 'link' ? ' lk' : ''}">${icon(x.kind === 'link' ? 'link' : 'clip')}${x.kind === 'link' ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.name)}</a>` : esc(x.name)}${x.uploading ? ' <small>올리는 중…</small>' : `<button type="button" class="ic" data-a="f-del" data-i="${fi}" aria-label="삭제">${icon('x')}</button>`}</span>`).join('')}</div>` : ''; };
       const lab = (cls, t, inner, star) => `<label class="py-c ${cls}"><small>${t}${star ? ' <i>*</i>' : ''}</small>${inner}</label>`;
-      const wdAll = S.boot.options.wdAcct || [], wdMine = S.boot.options['wdAcct@' + ((S.boot.me || {}).teamId || '')] || [], bizNow = S.cmp.data.biz || '';
+      syncBizPM();
+      const wdAll = wdList(), wdMine = S.boot.options['wdAcct@' + ((S.boot.me || {}).teamId || '')] || [], bizNow = S.cmp.data.biz || '';
       const wdSel = r => {
         const cur = String(r.wd || ''), og = (l, list) => list.length ? `<optgroup label="${esc(l)}">${list.map(o => `<option ${o === cur ? 'selected' : ''}>${esc(o)}</option>`).join('')}</optgroup>` : '';
         // v0.14.2 결제 사업장을 고르면 그 사업장 계좌만 보임 (관리를 같이 할 때만 '다른 사업장 계좌 보기')
@@ -1655,7 +1671,7 @@
   // 관리자의 '조직도'는 곧 인원 편집 화면 (드롭다운으로 고르고 전체 저장). 일반 사용자는 보기만.
   /** 일반 화면: 조직도(읽기 전용) · 내 알림 / 관리자 모드(최고관리자만): 인원 관리 · 부서·공유 설정 · 퇴사자·인원 이력 · 알림 연결 상태 */
   const ORG_TABS = [['chart', '조직도'], ['notify', '내 알림']];
-  const ADMIN_TABS = [['people', '인원 관리 · 승인'], ['settings', '부서·공유 설정'], ['history', '퇴사자 · 인원 이력'], ['notify', '알림 연결 상태']];
+  const ADMIN_TABS = [['people', '인원 관리 · 승인'], ['settings', '부서·공유 설정'], ['pay', '사업장 결제수단'], ['history', '퇴사자 · 인원 이력'], ['notify', '알림 연결 상태']];
   async function renderOrg(tab, admin) {
     if (admin === undefined) admin = !!S.org.admin;
     const adm = admin && isMe('admin');
@@ -1674,11 +1690,12 @@
     S.org.ns = null;
     if (adm && tab === 'notify') S.org.ns = await run(() => api('notifyStatus'));
     if (adm && tab === 'settings') S.org.ds = await run(() => api('drivesStatus'));
+    if (adm && tab === 'pay') S.org.pm = await run(() => api('payMasterGet'));
     const pend = ch.pending || 0;
     $('#main').innerHTML = `<div class="tb"><h2>${adm ? icon('shield') + ' 관리자 모드' : '조직도'}<small>${adm ? '최고관리자만 들어올 수 있어요' + (pend ? ' · 승인 대기 ' + pend + '명' : '') : '우리 회사 사업장 · 부서 · 구성원'}</small></h2></div>
       <div class="tabs${adm ? ' admintabs' : ''}">${TABS.map(t => `<a href="#/${adm ? 'admin' : 'org'}/${t[0]}" class="${t[0] === tab ? 'on' : ''}">${t[1]}${t[0] === 'people' && pend ? `<em>${pend}</em>` : ''}</a>`).join('')}</div>
       <div id="orgbody"></div>`;
-    (adm ? ({ people: drawPeople, settings: drawOrgSettings, history: drawHistory, notify: drawNotify })[tab] : ({ chart: drawOrgChart, notify: drawNotify })[tab])();
+    (adm ? ({ people: drawPeople, settings: drawOrgSettings, pay: drawPay, history: drawHistory, notify: drawNotify })[tab] : ({ chart: drawOrgChart, notify: drawNotify })[tab])();
   }
   /** 사업장(위) → 팀(아래, 가지처럼 수평 연결) 조직도. memberFn으로 구성원 한 줄을 그린다 */
   /** 팀 안에서 직급 높은 사람이 위로: 대표·원장 > 실장·소장 > 부장 > 팀장 > 차장 > 부팀장 > 과장 > 반장 > 대리 > 주임 > 사원, 같으면 부서장 먼저, 퇴사자는 맨 아래 */
@@ -1866,6 +1883,37 @@
       const opt = $('[data-tf=visibility] option[value=""]', r); if (opt) opt.textContent = '사업장 기본대로 (' + VIS_PLAIN[oo.defaultVisibility] + ')';
     });
   }
+  /** v0.15 사업장 결제수단: 구글시트(재무 담당자 입력) → 사업장별 출금계좌·카드 */
+  function drawPay() {
+    const st = S.org.pm || {}, p = st.data, fin = (st.finance || []).map(u => u.name).join('·');
+    const when = p && p.syncedAt ? String(p.syncedAt).replace('T', ' ').slice(0, 16) : '';
+    const byBiz = {};
+    if (p) { (p.accounts || []).forEach(x => (byBiz[x.biz] = byBiz[x.biz] || { a: [], c: [] }).a.push(x)); (p.cards || []).forEach(x => (byBiz[x.biz] = byBiz[x.biz] || { a: [], c: [] }).c.push(x)); }
+    const order = Object.keys(byBiz).sort((x, y) => ((BIZ.findIndex(b => b.id === x) + 1) || 99) - ((BIZ.findIndex(b => b.id === y) + 1) || 99));
+    $('#orgbody').innerHTML = `<p class="hint">사업장마다 쓰는 <b>출금계좌</b>와 <b>카드</b>를 구글시트 하나로 관리해요. 재무 담당자가 시트에 입력하면 <b>10분 안에 자동으로</b> 지출결의서에 반영되고, 결제 사업장을 고르면 그 사업장 계좌·카드만 보여요. 바로 반영하려면 "지금 불러오기"를 누르세요.</p>
+      ${st.sheetId ? `<section class="pm-box"><div class="pm-row"><a class="btn pri" href="${esc(st.url)}" target="_blank" rel="noopener">${icon('link')} 결제수단 시트 열기</a>
+          <button class="btn" data-a="pm-sync">지금 불러오기</button>
+          <button class="btn" data-a="pm-share">재무 담당자에게 편집 권한 주기${fin ? ' (' + esc(fin) + ')' : ''}</button><span class="grow"></span>
+          <small class="sub">${when ? '마지막 반영 ' + esc(when) + ' · ' + esc(p.by || '') : '아직 반영 안 됨'} · 시트를 고치면 10분 안에 자동 반영</small></div>
+          ${st.error ? `<div class="pm-err">자동 반영 오류: ${esc(st.error)}</div>` : ''}
+          ${p && (p.errors || []).length ? `<div class="pm-err"><b>시트에서 고칠 곳 ${p.errors.length}개</b>${p.errors.map(x => `<div>· ${esc(x)}</div>`).join('')}</div>` : ''}</section>`
+        : `<section class="pm-box"><b>아직 연결된 결제수단 시트가 없어요</b>
+          <div class="pm-row"><button class="btn pri" data-a="pm-create">결제수단 시트 만들기</button><small class="sub">지금 전자결재에 있는 계좌·카드로 미리 채워 둬요. 재무 담당자는 고치기·추가만 하면 돼요.</small></div>
+          <div class="pm-row"><input id="pm-url" placeholder="이미 만든 구글시트 주소 붙여 넣기 (탭 이름: 출금계좌, 카드)"><button class="btn" data-a="pm-link">기존 시트 연결</button></div></section>`}
+      ${order.length ? `<table class="mini pm-t"><tr><th>사업장</th><th>출금계좌 (${(p.accounts || []).length})</th><th>카드 (${(p.cards || []).length})</th></tr>${order.map(b => `<tr><td>${bizBadge(b)}</td><td>${byBiz[b].a.map(x => `<div>${esc(x.label)}${x.memo ? ` <small class="sub">${esc(x.memo)}</small>` : ''}</div>`).join('') || '<small class="sub">없음</small>'}</td><td>${byBiz[b].c.map(x => `<div>${esc(x.label)} <small class="sub">${esc(x.kind)}${x.who ? ' · ' + esc(x.who) : ''}</small></div>`).join('') || '<small class="sub">없음</small>'}</td></tr>`).join('')}</table>` : ''}`;
+  }
+  /** 시트를 처음 만들 때 미리 채울 값 = 지금 화면의 출금계좌 목록 + 사업장별 카드 */
+  function pmPrefill() {
+    const accounts = (S.boot.options.wdAcct || []).map(v => { const m = String(v).match(/^(.*?)\s*\((\S+)\s+(.+)\)\s*$/); return m ? { biz: acctBiz(v), name: m[1].trim(), bank: m[2], no: m[3].trim() } : { biz: acctBiz(v), name: String(v), bank: '', no: '' }; }).filter(x => x.biz && x.no);
+    const cards = [];
+    BIZ0.forEach(b => b.cards.forEach(c => {
+      let s = c; [b.id, b.id.replace(/점$/, '')].forEach(p => { if (s.startsWith(p + ' ')) s = s.slice(p.length + 1); });
+      const m = s.match(/^(.*?)\s*(\d{4})\s*(?:\((.*)\))?$/); if (!m) return;
+      cards.push({ biz: b.id, company: m[1].trim(), last4: m[2], memo: (m[3] || '').trim(), kind: b.id === '라브' ? '법인' : '개인사업장' });
+    }));
+    return { accounts, cards };
+  }
+  async function pmDone(r, msg) { if (!r) return; S.org.pm = r; toast(msg); await orgBoot(); pmSynced = null; drawPay(); }
   function drawNotify() {
     const me = S.boot.me, n = me.notify || {}, o = S.boot.orgs.find(x => x.orgId === me.orgId) || {}, ns = S.org.ns;
     const chn = { flow: ['flow', '플로우 개인 메시지'], gchat: ['gchat', '구글챗 (공간에서 @멘션)'] }[o.channel];
@@ -1903,6 +1951,10 @@
     },
     new: () => { closeDrawer(); formPicker(); },
     'pick-form': b => newCmp(b.dataset.f),
+    'pm-create': async b => { const pf = pmPrefill(); await pmDone(await run(() => api('payMasterCreate', pf), b), '시트를 만들었어요 · 계좌 ' + pf.accounts.length + '개, 카드 ' + pf.cards.length + '개를 미리 채웠어요'); },
+    'pm-link': async b => { const u = ($('#pm-url') || {}).value || ''; if (!u.trim()) return toast('시트 주소를 붙여 넣어 주세요', true); await pmDone(await run(() => api('payMasterLink', { url: u.trim() }), b), '시트를 연결하고 불러왔어요'); },
+    'pm-sync': async b => { await pmDone(await run(() => api('payMasterSync', {}), b), '시트에서 불러왔어요'); },
+    'pm-share': async b => { const r = await run(() => api('payMasterShare', {}), b); if (r) toast(r.shared.length + '명에게 편집 권한을 줬어요'); },
     'drf-to-shp': () => { if (formOf('SHP')) newCmp('SHP'); },
     csv: () => {
       const head = ['문서번호', '서식', '제목', '기안자', '팀', '금액', '상태', '상신일', '완료일', '결재선'];

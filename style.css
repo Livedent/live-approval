@@ -1115,3 +1115,10 @@ span.bz-pill.bz-lab:not(.on) { opacity: .55; }
   .py-r.v141.m-bank .py-s2, .py-r.v141.m-card .py-s2, .py-r.v141.m-plain .py-s2 { grid-template-columns: 1fr 1fr; }
   .py-r.v141 .py-s2 .pc-payee, .py-r.v141 .py-s2 .pc-acct { grid-column: 1 / -1; }
 }
+
+/* v0.15 사업장 결제수단 (관리자 모드) */
+.pm-box { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin: 0 0 14px; display: grid; gap: 10px; }
+.pm-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.pm-row input { flex: 1 1 360px; }
+.pm-err { background: #fff7ed; border: 1px solid #fed7aa; color: #9a3412; border-radius: 8px; padding: 8px 10px; font-size: 13px; }
+.pm-t td { vertical-align: top; } .pm-t td div { padding: 2px 0; }

@@ -1127,3 +1127,8 @@ span.bz-pill.bz-lab:not(.on) { opacity: .55; }
 /* v0.15.1 기안서 결재선 = 지출결의서 방식 (왼쪽→오른쪽 고정·추가·협조). 칸은 2열 */
 #sheet.expform.drfx { width: min(1240px, 96vw); }
 #sheet.expform.drfx #c-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+/* v0.15.2: 결제분류 자주 쓰는 5개 버튼 + 더 보기 */
+.chipsel.qc .qc-more { border-style: dashed; color: var(--mute); }
+.qc-sel { margin-top: 8px; }
+

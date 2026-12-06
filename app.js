@@ -250,7 +250,7 @@
       <div class="shell">
         <aside class="side" id="side">
           <div class="brand"><span class="logo sm">LIVE</span>${esc(b.config.appName)}${DEMO ? '<span class="demo">체험</span>' : ''}${b.guest ? '<span class="demo">게스트</span>' : ''}</div>
-          <button class="btn pri wide" data-a="new">${icon('plus')} 문서 작성</button>
+          <button class="btn pri wide" data-a="new">${icon('plus')} 새 문서 고르기</button>
           <a class="dashbtn" href="#/dashboard" data-v="dashboard">${icon('home')}<span>대시보드<small>오늘 할 일 · 내가 올린 문서</small></span><em id="db-todo"></em></a>
           <a class="rulebtn" href="#/rules" data-v="rules">${icon('book')}<span>규칙·매뉴얼<small>지결 작성 기준, 바뀐 규칙</small></span>${(() => { const n = G().list.filter(g => isNew(g.updatedAt)).length; return n ? `<em>NEW ${n}</em>` : ''; })()}</a>
           <a class="reqbtn" href="#/requests" data-v="requests">${icon('msg')}<span>개선 요청<small>불편·수정 요청을 올려 주세요</small></span>${(b.requests && b.requests.open) ? `<em>${b.requests.open}</em>` : ''}</a>
@@ -272,7 +272,7 @@
       <nav class="tabbar">
         <a href="#/dashboard" data-v="dashboard">${icon('home')}홈</a>
         <a href="#/box/todo" data-tab="todo">${icon('check')}결재<em id="tb-todo"></em></a>
-        <button data-a="new" class="fab" aria-label="문서 작성"><span>${icon('plus')}</span></button>
+        <button data-a="new" class="fab" aria-label="새 문서 고르기"><span>${icon('plus')}</span></button>
         <a href="#/box/progress" data-tab="${MYBOX.join(',')}">${icon('file')}내 문서</a>
         <button data-a="menu">${icon('menu')}메뉴</button>
       </nav>
@@ -1017,6 +1017,8 @@
     box.innerHTML = (hasType || guideLast ? '' : '<div id="c-guide" class="full"></div>') + (f.fields || []).filter(fd => visible(fd, c.data) && fd.type !== 'wdacct')
       .map(fd => stepHead(c.formId, fd.key) + (c.formId === 'EXP' && fd.key === 'category' ? bizField() : '') + fieldInput(fd, c.data[fd.key]) + (fd.key === 'payRows' ? '<div id="pay-tot" class="full paytot"></div>' : '') + (fd.key === 'expType' ? '<div id="c-guide" class="full"></div>' : '')).join('') + (guideLast ? '<div id="c-guide" class="full"></div>' : '');
     $$('[data-chip]', box).forEach(b => { b.onclick = () => { const pv = c.data[b.dataset.chip]; c.data[b.dataset.chip] = b.dataset.v; chipHook(c, f, b.dataset.chip, pv); drawFields(); }; });
+    $$('[data-qc]', box).forEach(b => { b.onclick = () => { c.other = c.other || {}; c.other[b.dataset.qc] = false; c.data[b.dataset.qc] = b.dataset.v; drawFields(); }; });
+    $$('[data-qmore]', box).forEach(b => { b.onclick = () => { S.cmp.qmore = !S.cmp.qmore; drawFields(); }; });
     const bsel = $('#c-biz-sel', box); if (bsel) bsel.onchange = () => setBiz(bsel.value || (isLao() ? '라브' : ''));
     $$('[data-pk]', box).forEach(el => {
       const row = () => c.data.payees[+el.closest('[data-pi]').dataset.pi];
@@ -1123,6 +1125,16 @@
     if (fd.labelBy && String(S.cmp.data[fd.labelBy.field] || '') === String(fd.labelBy.eq)) fd = Object.assign({}, fd, { label: fd.labelBy.label });
     if (fd.labelMap) fd = Object.assign({}, fd, { label: fLabel(fd, S.cmp.data) });
     const req = (fReq(fd, S.cmp.data) ? ' req' : '') + (/^(textarea|table)$/.test(fd.type) || (fd.type === 'docref' && S.cmp.formId !== 'EXP') || fd.key === 'expType' ? ' full' : ''), k = esc(fd.key);
+    if (fd.type === 'combo' && fd.key === 'acct') {
+      // 결제분류: 자주 쓰는 5개는 버튼, 나머지는 '더 보기'(드롭다운·직접 입력)
+      const opts = comboOpts(fd), cur = v == null ? '' : String(v), other = !!(S.cmp.other && S.cmp.other[fd.key]) || (cur !== '' && !opts.includes(cur));
+      const top = opts.slice(0, 5), open = !!S.cmp.qmore || other || (cur !== '' && !top.includes(cur));
+      const qb = o => { const on = o === cur && !other; return `<button type="button" role="radio" aria-checked="${on}" class="${on ? 'on' : ''}" data-qc="${k}" data-v="${esc(o)}">${esc(o)}</button>`; };
+      return `<div class="fl${req} full"><span>${esc(fd.label)}</span>
+        <div class="chipsel qc" role="radiogroup">${top.map(qb).join('')}<button type="button" class="qc-more" data-qmore="1" aria-expanded="${open}">${open ? '접기 ▴' : '더 보기 ▾'}</button></div>
+        ${open ? `<select class="qc-sel" data-k="${k}" data-combo="1"><option value="">선택</option>${opts.map(o => `<option ${o === cur && !other ? 'selected' : ''}>${esc(o)}</option>`).join('')}<option value="__other" ${other ? 'selected' : ''}>✎ 직접 입력</option></select>` : ''}
+        ${other ? `<input class="combo-in" data-k="${k}" data-combo-in="1" value="${esc(cur)}" placeholder="직접 입력 (자주 쓰면 목록에 자동으로 올라가요)">` : ''}</div>`;
+    }
     if (fd.type === 'combo') {
       const opts = comboOpts(fd), cur = v == null ? '' : String(v), other = !!(S.cmp.other && S.cmp.other[fd.key]) || (cur !== '' && !opts.includes(cur));
       const tn = teamOptCount(fd), ot = `<option value="__other" ${other ? 'selected' : ''}>✎ 직접 입력</option>`, op = o => `<option ${o === cur && !other ? 'selected' : ''}>${esc(o)}</option>`;

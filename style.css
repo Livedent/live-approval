@@ -1122,3 +1122,8 @@ span.bz-pill.bz-lab:not(.on) { opacity: .55; }
 .pm-row input { flex: 1 1 360px; }
 .pm-err { background: #fff7ed; border: 1px solid #fed7aa; color: #9a3412; border-radius: 8px; padding: 8px 10px; font-size: 13px; }
 .pm-t td { vertical-align: top; } .pm-t td div { padding: 2px 0; }
+
+
+/* v0.15.1 기안서 결재선 = 지출결의서 방식 (왼쪽→오른쪽 고정·추가·협조). 칸은 2열 */
+#sheet.expform.drfx { width: min(1240px, 96vw); }
+#sheet.expform.drfx #c-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }

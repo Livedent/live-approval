@@ -1599,7 +1599,7 @@
     const fRank = f => f.formId === 'EXP' ? 0 : f.formId === 'SHP' ? 2 : 1;
     const forms = (S.boot.forms || []).slice().sort((a, b) => fRank(a) - fRank(b));
     const newBtns0 = forms.map((f, i) => `<button class="btn sm ${i === 0 ? 'pri' : ''}" data-a="dash-new" data-f="${esc(f.formId)}">+ ${esc(f.name)}</button>`).join('');
-    const newBtns = newBtns0 + '<button class="btn sm" data-a="cert-open">+ 재직증명서 신청</button>';
+    const newBtns = newBtns0;
     const k = (key, label, n, sub, cls, short) => `<button type="button" class="dk ${cls || ''}" data-a="dash-tab" data-t="${key}"><small><span class="lg">${label}</span><span class="sh">${short || label}</span></small><b>${n}<i>건</i></b><span>${sub}</span></button>`;
     const rejN = d.myDocs.filter(x => x.status === 'rejected').length;
     const late = n => n >= 2 ? `<span class="dl-late">대기 ${n}일</span>` : (n === 1 ? '<span class="dl-wait">어제부터</span>' : '<span class="dl-wait">오늘</span>');
@@ -2065,7 +2065,6 @@
     },
     approve: async b => { const v = await ask('승인할까요?', { placeholder: '의견 (선택)', ok: '승인' }); if (v === null) return; afterAct(await run(() => api('act', { docId: S.doc.doc.docId, op: 'approve', comment: v }), b), '승인했습니다', true); },
     'dash-new': b => newCmp(b.dataset.f),
-    'cert-open': () => certDialog(),
     'cert-dl': async b => { const r = await run(() => api('certDownload', { reqId: b.dataset.id }), b); if (!r) return; const a = document.createElement('a'); a.href = 'data:application/pdf;base64,' + r.base64; a.download = r.name; document.body.appendChild(a); a.click(); a.remove(); },
     'cert-issue': async b => { if (!confirm('발급 승인하면 PDF가 만들어지고 신청자에게 메일이 가요. 승인할까요?')) return; const r = await run(() => api('certIssue', { reqId: b.dataset.id }), b); if (r) { toast('발급했어요' + (r.hireMissing ? ' (입사일 미입력)' : '')); renderOrg('hr', true); } },
     'dash-tab': b => { const t = b.dataset.t; if (t === 'todo') { const el = $('#dash-todo'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; } S.dtab = t; drawDash(); const el = $('#dash-mine'); if (el && b.classList.contains('dk')) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); },

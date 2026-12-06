@@ -1084,7 +1084,7 @@ var Dash = (function () {
  *  - 시트 연결이 안 되어도 결재는 멈추지 않는다. 실패는 ShipLog 탭에 남긴다.
  */
 var Ship = (function () {
-  var COLS = 15, COL_NO = 14;
+  var COLS = 16, COL_NO = 14, COL_CODE = 16; // 15열 = 송장번호, 16열 = 품번
 
   function enabled(d) { return d && d.formId === 'SHP' && d.orgId !== 'GUEST' && !!Db.cfg('shipSheetId', ''); }
 
@@ -1110,11 +1110,20 @@ var Ship = (function () {
     var gubun = reason ? (cat ? cat + '(' + reason + ')' : reason) : cat;
     var note = clean(data.note), when = clean(data.shipDate);
     if (when) note = (note ? note + ' ' : '') + '[출고희망 ' + when + ']';
-    return (data.items || []).filter(function (r) { return r && clean(r.name); }).map(function (r) {
-      return { name: clean(r.name), qty: qtyOf(r.qty), rname: clean(r.rname), phone: clean(r.phone), addr: clean(r.addr), note: note, gubun: gubun };
+    var prods = products(), byName = {}, byCode = {}, out = [];
+    prods.forEach(function (p) { byName[p.name] = p; if (p.code) byCode[p.code] = p; });
+    (data.items || []).forEach(function (r) {
+      if (!r || !clean(r.name)) return;
+      var base = { qty: qtyOf(r.qty), rname: clean(r.rname), phone: clean(r.phone), addr: clean(r.addr), note: note, gubun: gubun };
+      var p = byName[clean(r.name)], code = p ? p.code : '';
+      if (code && code.indexOf('+') >= 0) {
+        // 세트 품목: 구성품마다 한 줄씩, 각자 품번을 단다
+        code.split('+').forEach(function (c) { var part = byCode[c]; out.push(Object.assign({}, base, { name: part ? part.name : c, code: c })); });
+      } else out.push(Object.assign({}, base, { name: clean(r.name), code: code }));
     });
+    return out;
   }
-  function rowOf(l, status, docNo) { return [l.name, l.qty, '', l.rname, l.phone, '', l.addr, l.note, l.gubun, status, '', '', '', docNo, '']; }
+  function rowOf(l, status, docNo) { return [l.name, l.qty, '', l.rname, l.phone, '', l.addr, l.note, l.gubun, status, '', '', '', docNo, '', l.code || '']; }
 
   /** 문서번호가 N열에 있는 줄 번호들 */
   function findRows(s, docNo) {
@@ -1129,6 +1138,7 @@ var Ship = (function () {
     s.getRange(row, 4, 1, 1).setValue(l.rname);
     s.getRange(row, 5, 1, 1).setNumberFormat('@').setValue(l.phone);
     s.getRange(row, 7, 1, 3).setValues([[l.addr, l.note, l.gubun]]);
+    s.getRange(row, COL_CODE, 1, 1).setValue(l.code || '');
   }
   function copyLook(s, srcRow, dstRow, n) {
     try {
@@ -1209,7 +1219,7 @@ var Ship = (function () {
   var guideHook = null; // 자동 테스트용: function () { return [[A, B], ...] }
   function products(fresh) {
     if (!guideHook && !Db.cfg('shipSheetId', '')) return [];
-    var cache = null, key = 'shipProd2';
+    var cache = null, key = 'shipProd3';
     try { cache = CacheService.getScriptCache(); } catch (e) { cache = null; }
     if (cache && !fresh && !guideHook) { var hit = cache.get(key); if (hit) { try { return JSON.parse(hit); } catch (e) { /* 다시 읽음 */ } } }
     var rows = [];
@@ -1221,18 +1231,18 @@ var Ship = (function () {
         if (!g) g = ss.getSheetByName('입력 가이드');
         if (!g) return [];
         var last = g.getLastRow(); if (last < 1) return [];
-        rows = g.getRange(1, 1, last, 2).getDisplayValues();
+        rows = g.getRange(1, 1, last, 3).getDisplayValues();
       }
     } catch (e) { console.error('ship products: ' + (e && e.message)); return []; }
     var out = [], seen = {}, cat = '', started = false;
     rows.forEach(function (r) {
-      var a = clean(r[0]), b = clean(r[1]);
+      var a = clean(r[0]), b = clean(r[1]), c = clean(r[2]);
       if (/물품명/.test(a)) { started = true; return; }
       if (!started) return;
       if (a && /^\d+\s*\./.test(a)) cat = a.replace(/^\d+\s*\.\s*/, '');
       if (!b || /반드시|아래의|사용해 주세요/.test(b)) return;
       if (seen[b]) return; seen[b] = 1;
-      out.push({ cat: cat || '기타', name: b });
+      out.push({ cat: cat || '기타', name: b, code: c });
     });
     if (cache && out.length && !guideHook) { try { cache.put(key, JSON.stringify(out), 600); } catch (e) { /* 무시 */ } }
     return out;
@@ -1659,8 +1669,8 @@ var Engine = (function () {
     return { finance: financeUsers().map(function (u) { return u.email; }), leader: leader, final: (fin && fin !== c.email && people[fin]) ? fin : '' };
   }
   /** 재무(맨 앞 자동) → 부서장 → 추가 결재자들 → 협조(추가한 협조자 전원 동시 승인, 한 단계) → 최정우 대표. 한 사람은 한 번만 (결재 > 협조 순으로 남김) */
-  function expLine(line, c, coop) {
-    var fx = expFixed(c), skip = {}, out = [], co = [];
+  function expLine(line, c, coop, formId) {
+    var fx = expFixed(c), skip = {}, out = [], co = []; if (formId === 'DRF') fx.finance = []; // 기안서는 재무 협조 자동 없음
     skip[c.email] = 1; fx.finance.forEach(function (e) { skip[e] = 1; }); if (fx.leader) skip[fx.leader] = 1; if (fx.final) skip[fx.final] = 1;
     if (fx.leader) out.push({ label: '부서장', mode: 'AND', approvers: [fx.leader] });
     var cl = (coop || []).slice();
@@ -2127,7 +2137,7 @@ var Engine = (function () {
       files: Out.checkFiles(d.files || [], c, prev),
       cc: (d.cc || []).filter(function (e) { return people[e] && !(f.formId === 'SHP' && shipExcluded(e)); }), // 출고요청서는 재무팀 제외
       refs: (d.refs || []).slice(0, 10).map(function (r) { return { docId: r.docId, docNo: r.docNo, title: r.title }; }),
-      line: shp ? cleanLine(shipLineOne(c, d.line), c) : pay ? cleanLine(payLine(d.line, c, data), c) : cleanLine(f.formId === 'EXP' && expFixedOn() && !isGuest(c.user) ? expLine(d.line, c, d.coop) : d.line, c), amount: f.amountField ? num(data[f.amountField]) : '',
+      line: shp ? cleanLine(shipLineOne(c, d.line), c) : pay ? cleanLine(payLine(d.line, c, data), c) : cleanLine((f.formId === 'EXP' || f.formId === 'DRF') && expFixedOn() && !isGuest(c.user) ? expLine(d.line, c, d.coop, f.formId) : d.line, c), amount: f.amountField ? num(data[f.amountField]) : '',
       category: String(data.category || ''), updatedAt: nowIso_()
     };
     var canShare = !!Org.seesAll(c.user);

@@ -1059,8 +1059,7 @@
       if (el.dataset.money) el.addEventListener('blur', () => { const n = Number(String(el.value).replace(/[^\d.-]/g, '')); if (el.value && !isNaN(n)) el.value = n.toLocaleString('ko-KR'); });
     });
     $$('[data-rp]', box).forEach(el => { el.oninput = () => { S.cmp.data.recipients[+el.closest('.rcp').dataset.ri][el.dataset.rp] = el.value; }; });
-    $$('[data-ipcat]', box).forEach(el => { el.onchange = () => { const sel = el.nextElementSibling; sel.innerHTML = shipProdOptions(el.value, ''); if (sel.onchange) sel.onchange(); }; });
-      $$('[data-ip]', box).forEach(el => { el.oninput = el.onchange = () => { S.cmp.data.recipients[+el.closest('.rcp').dataset.ri].items[+el.closest('.rcp-it').dataset.ii][el.dataset.ip] = el.value; }; });
+    $$('[data-ip]', box).forEach(el => { el.oninput = el.onchange = () => { S.cmp.data.recipients[+el.closest('.rcp').dataset.ri].items[+el.closest('.rcp-it').dataset.ii][el.dataset.ip] = el.value; }; });
     drawGuide();
     drawPayTotal();
     stepTag();
@@ -1807,19 +1806,13 @@
     return '결재선에 들어간 사람과 참조자만';
   }
   // 출고 제품: 발송리스트 '입력 가이드' B열 이름만 고르게 (분류별 묶음). 목록이 없으면 예전처럼 직접 입력
-  // 출고 제품 드롭다운: 1단계 제품카테고리, 2단계 세부제품명 (발송리스트 '입력 가이드' 기준)
-  function shipProdOptions(cat, cur) {
-    const pl = (S.boot && S.boot.shipProducts) || [];
-    const known = pl.some(p => p.name === cur);
-    const items = pl.filter(p => p.cat === cat).map(p => p.name);
-    return `<option value="">${cat ? '제품 선택' : '카테고리를 먼저 고르세요'}</option>${cur && !known ? `<option value="${esc(cur)}" selected>${esc(cur)} (목록에 없음, 다시 골라 주세요)</option>` : ''}${items.map(n => `<option value="${esc(n)}"${n === cur ? ' selected' : ''}>${esc(n)}</option>`).join('')}`;
-  }
+  // 출고 제품 드롭다운: 카테고리별 묶음(optgroup) 한 개 목록에서 바로 고르기
   function shipProdPicker(cur) {
     const pl = (S.boot && S.boot.shipProducts) || [];
     if (!pl.length) return `<input data-ip="name" list="dl-product" placeholder="제품 선택 ▾" value="${esc(cur)}">`;
-    const cats = []; pl.forEach(p => { if (!cats.includes(p.cat)) cats.push(p.cat); });
-    const curCat = (pl.find(p => p.name === cur) || {}).cat || '';
-    return `<select data-ipcat class="ipcat"><option value="">카테고리</option>${cats.map(c => `<option value="${esc(c)}"${c === curCat ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select><select data-ip="name" class="${cur && !curCat ? 'bad' : ''}">${shipProdOptions(curCat, cur)}</select>`;
+    const cats = []; pl.forEach(p => { let g = cats.find(x => x.cat === p.cat); if (!g) cats.push(g = { cat: p.cat, items: [] }); g.items.push(p.name); });
+    const known = pl.some(p => p.name === cur);
+    return `<select data-ip="name" class="${cur && !known ? 'bad' : ''}"><option value="">제품 선택</option>${cur && !known ? `<option value="${esc(cur)}" selected>${esc(cur)} (목록에 없음, 다시 골라 주세요)</option>` : ''}${cats.map(g => `<optgroup label="${esc(g.cat)}">${g.items.map(n => `<option value="${esc(n)}"${n === cur ? ' selected' : ''}>${esc(n)}</option>`).join('')}</optgroup>`).join('')}</select>`;
   }
   function drawOrgSettings() {
     const ch = S.org.chart, allTeams = S.boot.teams || [];

@@ -261,7 +261,7 @@
             ${b.reportable ? `<a href="#/report" data-v="report">${icon('inbox')}결재 현황 리포트</a>` : ''}
             <a href="#/lines" data-v="lines">${icon('check')}내 결재선</a>
             ${b.guest ? '' : `<a href="#/org" data-v="org">${icon('org')}조직도</a>`}</nav>
-          ${isMe('admin') ? `<a class="adminbtn" href="#/admin" data-v="admin">${icon('shield')}<span>관리자 모드<small>최고관리자만 보여요</small></span>${b.adminPending ? `<em>${b.adminPending}</em>` : ''}</a>` : ''}
+          ${(isMe('admin') || S.boot.canHr) ? `<a class="adminbtn" href="#/admin" data-v="admin">${icon('shield')}<span>관리자 모드<small>최고관리자만 보여요</small></span>${b.adminPending ? `<em>${b.adminPending}</em>` : ''}</a>` : ''}
           <div class="me"><b>${esc(b.me.name)}</b><span>${esc(b.me.company)} · ${esc(b.me.team)} ${esc(b.me.title)}</span><span><button class="link" data-a="logout">로그아웃</button></span></div>
         </aside>
         <main class="main" id="main"></main>
@@ -1674,13 +1674,15 @@
   // 관리자의 '조직도'는 곧 인원 편집 화면 (드롭다운으로 고르고 전체 저장). 일반 사용자는 보기만.
   /** 일반 화면: 조직도(읽기 전용) · 내 알림 / 관리자 모드(최고관리자만): 인원 관리 · 부서·공유 설정 · 퇴사자·인원 이력 · 알림 연결 상태 */
   const ORG_TABS = [['chart', '조직도'], ['notify', '내 알림']];
-  const ADMIN_TABS = [['people', '인원 관리 · 승인'], ['settings', '부서·공유 설정'], ['pay', '사업장 결제수단'], ['history', '퇴사자 · 인원 이력'], ['notify', '알림 연결 상태']];
+  const ADMIN_TABS = [['people', '인원 관리 · 승인'], ['settings', '부서·공유 설정'], ['pay', '사업장 결제수단'], ['hr', '인사 정보 · 직인'], ['history', '퇴사자 · 인원 이력'], ['notify', '알림 연결 상태']];
+  const HR_TABS = [['hr', '인사 정보 · 직인']];
   async function renderOrg(tab, admin) {
     if (admin === undefined) admin = !!S.org.admin;
-    const adm = admin && isMe('admin');
+    const hrOnly = !isMe('admin') && !!(S.boot && S.boot.canHr);
+    const adm = admin && (isMe('admin') || hrOnly);
     if (admin && !adm) { location.replace('#/org'); return; }
     S.org.admin = adm;
-    const TABS = adm ? ADMIN_TABS : ORG_TABS;
+    const TABS = adm ? (hrOnly ? HR_TABS : ADMIN_TABS) : ORG_TABS;
     if (!adm && tab === 'people') tab = 'chart';
     tab = TABS.some(t => t[0] === tab) ? tab : TABS[0][0];
     if (adm && location.hash !== '#/admin/' + tab) history.replaceState(null, '', '#/admin/' + tab);
@@ -1694,11 +1696,12 @@
     if (adm && tab === 'notify') S.org.ns = await run(() => api('notifyStatus'));
     if (adm && tab === 'settings') S.org.ds = await run(() => api('drivesStatus'));
     if (adm && tab === 'pay') S.org.pm = await run(() => api('payMasterGet'));
+    if (adm && tab === 'hr') S.org.hr = await run(() => api('hrList'));
     const pend = ch.pending || 0;
     $('#main').innerHTML = `<div class="tb"><h2>${adm ? icon('shield') + ' 관리자 모드' : '조직도'}<small>${adm ? '최고관리자만 들어올 수 있어요' + (pend ? ' · 승인 대기 ' + pend + '명' : '') : '우리 회사 사업장 · 부서 · 구성원'}</small></h2></div>
       <div class="tabs${adm ? ' admintabs' : ''}">${TABS.map(t => `<a href="#/${adm ? 'admin' : 'org'}/${t[0]}" class="${t[0] === tab ? 'on' : ''}">${t[1]}${t[0] === 'people' && pend ? `<em>${pend}</em>` : ''}</a>`).join('')}</div>
       <div id="orgbody"></div>`;
-    (adm ? ({ people: drawPeople, settings: drawOrgSettings, pay: drawPay, history: drawHistory, notify: drawNotify })[tab] : ({ chart: drawOrgChart, notify: drawNotify })[tab])();
+    (adm ? ({ people: drawPeople, settings: drawOrgSettings, pay: drawPay, hr: drawHr, history: drawHistory, notify: drawNotify })[tab] : ({ chart: drawOrgChart, notify: drawNotify })[tab])();
   }
   /** 사업장(위) → 팀(아래, 가지처럼 수평 연결) 조직도. memberFn으로 구성원 한 줄을 그린다 */
   /** 팀 안에서 직급 높은 사람이 위로: 대표·원장 > 실장·소장 > 부장 > 팀장 > 차장 > 부팀장 > 과장 > 반장 > 대리 > 주임 > 사원, 같으면 부서장 먼저, 퇴사자는 맨 아래 */
@@ -1716,6 +1719,39 @@
     const ch = S.org.chart;
     const mem = m => `<div class="oc-m ${m.status === 'pending' ? 'pend' : ''}"><span>${esc(m.name)}${m.isLeader ? ' <i>부서장</i>' : ''}</span><small>${esc(m.title || '')}${m.status === 'pending' ? ' · 승인 대기' : ''}</small></div>`;
     $('#orgbody').innerHTML = ch.orgs.map(o => { const by = {}; o.teams.forEach(t => { by[t.teamId] = t.members; }); return orgTreeHtml(o, mem, by, false); }).join('');
+  }
+  /** v0.16 관리자 모드 '인사 정보 · 직인': 직인 이미지(최고관리자가 직접 올림) + 사람별 입사일·증명서 회사 (재직증명서에 찍힘) */
+  function drawHr() {
+    const d = S.org.hr;
+    if (!d) { $('#orgbody').innerHTML = '<div class="empty">불러오지 못했어요</div>'; return; }
+    const rows = d.people.filter(p => p.status !== 'left').map(p => `<tr><td>${esc(p.name)}</td><td>${esc(p.team || '')}</td><td>${esc(p.title || '')}</td><td><input type="date" class="hr-d" value="${esc(p.hireDate)}"></td><td><select class="hr-c"><option value="">(회사 선택)</option>${(d.companies || []).map(x => `<option value="${esc(x.name)}" ${x.name === p.certCompany ? 'selected' : ''}>${esc(x.name)} (대표 ${esc(x.ceo)})</option>`).join('')}</select></td><td><button class="btn sm hr-save" data-em="${esc(p.email)}">저장</button></td></tr>`).join('');
+    const sealBox = isMe('admin') ? `<section class="card" style="padding:14px;margin-bottom:14px">
+        <h3>직인 이미지 ${d.sealReady ? '<small style="color:#0a7">등록됨</small>' : '<small style="color:#c50">아직 없음</small>'}</h3>
+        <p class="hint">PNG 또는 JPG, 2MB 이하. 배경이 투명한 PNG를 권장해요. 재직증명서 승인 뒤 자동으로 찍혀요.</p>
+        <input type="file" id="seal-file" accept="image/png,image/jpeg"> <button class="btn pri sm" id="seal-up">직인 올리기</button>
+      </section>` : '';
+    $('#orgbody').innerHTML = `${sealBox}
+      <section class="card" style="padding:14px">
+        <h3>인사 정보 · 입사일</h3>
+        <p class="hint">입사일이 없으면 재직증명서에 '미입력'으로 찍혀요. 값을 지우고 저장하면 비워져요.</p>
+        <div class="tblwrap"><table class="tbl"><thead><tr><th>이름</th><th>부서</th><th>직급</th><th>입사일</th><th>증명서 회사</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+      </section>`;
+    const sb = $('#seal-up');
+    if (sb) sb.onclick = async () => {
+      const f = $('#seal-file').files[0];
+      if (!f) { alert('파일을 고른 뒤 올려 주세요'); return; }
+      if (f.size > 2 * 1024 * 1024) { alert('2MB 이하 이미지만 올릴 수 있어요'); return; }
+      const dataUrl = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f); });
+      const ok = await run(() => api('sealUpload', { dataUrl }));
+      if (ok) { S.org.hr.sealReady = true; drawHr(); }
+    };
+    document.querySelectorAll('.hr-save').forEach(b => b.onclick = async () => {
+      const tr = b.closest('tr');
+      const hd = tr.querySelector('.hr-d').value;
+      const cc = tr.querySelector('.hr-c').value;
+      const ok = await run(() => api('hrSet', { email: b.dataset.em, hireDate: hd, certCompany: cc }));
+      if (ok) { b.textContent = '저장됨'; setTimeout(() => { b.textContent = '저장'; }, 1200); }
+    });
   }
   // 권한은 자주 쓰는 조합을 드롭다운 하나로 고른다 (여러 개를 따로 체크하지 않음)
   const roleKey = r => (Array.isArray(r) ? r : String(r || '').split(',')).map(x => String(x).trim()).filter(Boolean).sort().join(',');

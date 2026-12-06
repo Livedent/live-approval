@@ -1586,7 +1586,8 @@
     // 순서: 지출결의서 → 기안서 → 출고요청서 (사용자 요청 2026-12-06)
     const fRank = f => f.formId === 'EXP' ? 0 : f.formId === 'SHP' ? 2 : 1;
     const forms = (S.boot.forms || []).slice().sort((a, b) => fRank(a) - fRank(b));
-    const newBtns = forms.map((f, i) => `<button class="btn sm ${i === 0 ? 'pri' : ''}" data-a="dash-new" data-f="${esc(f.formId)}">+ ${esc(f.name)}</button>`).join('');
+    const newBtns0 = forms.map((f, i) => `<button class="btn sm ${i === 0 ? 'pri' : ''}" data-a="dash-new" data-f="${esc(f.formId)}">+ ${esc(f.name)}</button>`).join('');
+    const newBtns = newBtns0 + '<button class="btn sm" data-a="cert-open">+ 재직증명서 신청</button>';
     const k = (key, label, n, sub, cls, short) => `<button type="button" class="dk ${cls || ''}" data-a="dash-tab" data-t="${key}"><small><span class="lg">${label}</span><span class="sh">${short || label}</span></small><b>${n}<i>건</i></b><span>${sub}</span></button>`;
     const rejN = d.myDocs.filter(x => x.status === 'rejected').length;
     const late = n => n >= 2 ? `<span class="dl-late">대기 ${n}일</span>` : (n === 1 ? '<span class="dl-wait">어제부터</span>' : '<span class="dl-wait">오늘</span>');
@@ -1695,7 +1696,7 @@
     if (adm && tab === 'notify') S.org.ns = await run(() => api('notifyStatus'));
     if (adm && tab === 'settings') S.org.ds = await run(() => api('drivesStatus'));
     if (adm && tab === 'pay') S.org.pm = await run(() => api('payMasterGet'));
-    if (adm && tab === 'hr') S.org.hr = await run(() => api('hrList'));
+    if (adm && tab === 'hr') { S.org.hr = await run(() => api('hrList')); S.org.cq = await run(() => api('certQueue')); }
     const pend = ch.pending || 0;
     $('#main').innerHTML = `<div class="tb"><h2>${adm ? icon('shield') + ' 관리자 모드' : '조직도'}<small>${adm ? '최고관리자만 들어올 수 있어요' + (pend ? ' · 승인 대기 ' + pend + '명' : '') : '우리 회사 사업장 · 부서 · 구성원'}</small></h2></div>
       <div class="tabs${adm ? ' admintabs' : ''}">${TABS.map(t => `<a href="#/${adm ? 'admin' : 'org'}/${t[0]}" class="${t[0] === tab ? 'on' : ''}">${t[1]}${t[0] === 'people' && pend ? `<em>${pend}</em>` : ''}</a>`).join('')}</div>
@@ -1720,6 +1721,45 @@
     $('#orgbody').innerHTML = ch.orgs.map(o => { const by = {}; o.teams.forEach(t => { by[t.teamId] = t.members; }); return orgTreeHtml(o, mem, by, false); }).join('');
   }
   /** v0.16 관리자 모드 '인사 정보 · 직인': 직인 이미지(최고관리자가 직접 올림) + 사람별 입사일·증명서 회사 (재직증명서에 찍힘) */
+  /** v0.17 인사팀 '재직증명서 신청' 접수함: 접수된 것 먼저. 발급 승인 한 번이면 PDF 생성 + 신청자에게 메일 */
+  function certQueueHtml() {
+    const q = S.org.cq;
+    if (!q) return '';
+    const waiting = q.list.filter(r => r.status === '접수').length;
+    const rows = q.list.map(r => `<tr><td>${esc(r.requesterName)}</td><td>${esc(r.company || '')} ${esc(r.team || '')}</td><td>${esc(r.purpose)}</td><td>${esc(r.recipient)}</td><td>${esc(String(r.createdAt || '').slice(0, 10))}</td><td>${r.status === '접수' ? `<button class="btn pri sm" data-a="cert-issue" data-id="${esc(r.reqId)}">발급 승인</button>` : `<small>발급 · ${esc(r.issuedByName)} · ${esc(String(r.issuedAt || '').slice(0, 10))}</small>`}</td></tr>`).join('');
+    return `<section class="card" style="padding:14px;margin-bottom:14px">
+      <h3>재직증명서 신청 접수 ${waiting ? `<small style="color:#c50">${waiting}건 대기</small>` : '<small>대기 없음</small>'}</h3>
+      <p class="hint">신청 내용만 보여요. 발급 승인을 누르면 직인이 찍힌 PDF가 만들어지고 신청자에게 메일이 가요.</p>
+      ${q.list.length ? `<div class="tblwrap"><table class="tbl"><thead><tr><th>신청자</th><th>소속</th><th>용도</th><th>제출처</th><th>신청일</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="hint">접수된 신청이 없어요.</p>'}
+    </section>`;
+  }
+
+  /** v0.17 재직증명서 신청 창: 용도·제출처만 적는다. 내 신청에서 발급된 PDF를 받는다 */
+  async function certDialog() {
+    const mine = await run(() => api('certMine'));
+    if (!mine) return;
+    const st = r => r.status === '발급완료' ? `<span class="badge ok">발급 완료</span> <button class="btn sm" data-a="cert-dl" data-id="${esc(r.reqId)}">PDF 받기</button>` : '<span class="badge">접수됨 · 발급 대기</span>';
+    const list = mine.list.length ? '<ul style="list-style:none;padding:0;margin:0">' + mine.list.map(r => `<li style="padding:8px 0;border-top:1px solid #eee"><b>${esc(r.purpose)}</b> · ${esc(r.recipient)}<br><small>${esc(String(r.createdAt || '').slice(0, 10))} 신청</small> ${st(r)}</li>`).join('') + '</ul>' : '<p class="hint">아직 신청한 내역이 없어요.</p>';
+    const dlg = $('#dlg');
+    dlg.innerHTML = `<div style="min-width:min(92vw,480px);padding:4px">
+      <h3 style="margin:0 0 4px">재직증명서 신청</h3>
+      <p class="hint" style="margin:0 0 12px">용도와 제출처만 적으면 인사팀에 접수돼요. 발급되면 여기서 PDF를 받을 수 있어요.</p>
+      <label style="display:block;margin-bottom:8px">용도<br><input id="cert-purpose" maxlength="100" placeholder="예: 은행 대출 신청용" style="width:100%"></label>
+      <label style="display:block;margin-bottom:8px">제출처<br><input id="cert-recipient" maxlength="100" placeholder="예: 국민은행 강남지점" style="width:100%"></label>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin:12px 0"><button type="button" class="btn" id="cert-close">닫기</button><button type="button" class="btn pri" id="cert-go">신청하기</button></div>
+      <h4 style="margin:12px 0 6px">내 신청</h4>
+      ${list}
+    </div>`;
+    if (typeof dlg.showModal === 'function') dlg.showModal(); else dlg.setAttribute('open', '');
+    $('#cert-close').onclick = () => dlg.close ? dlg.close() : dlg.removeAttribute('open');
+    $('#cert-go').onclick = async () => {
+      const p = $('#cert-purpose').value.trim(), rc = $('#cert-recipient').value.trim();
+      if (!p || !rc) { alert('용도와 제출처를 적어 주세요'); return; }
+      const ok = await run(() => api('certRequest', { purpose: p, recipient: rc }));
+      if (ok) { toast('신청했어요. 인사팀이 발급하면 여기서 받을 수 있어요'); certDialog(); }
+    };
+  }
+
   function drawHr() {
     const d = S.org.hr;
     if (!d) { $('#orgbody').innerHTML = '<div class="empty">불러오지 못했어요</div>'; return; }
@@ -1729,7 +1769,8 @@
         <p class="hint">PNG 또는 JPG, 2MB 이하. 배경이 투명한 PNG를 권장해요. 재직증명서 승인 뒤 자동으로 찍혀요.</p>
         <input type="file" id="seal-file" accept="image/png,image/jpeg"> <button class="btn pri sm" id="seal-up">직인 올리기</button>
       </section>` : '';
-    $('#orgbody').innerHTML = `${sealBox}
+    const cqBox = certQueueHtml();
+    $('#orgbody').innerHTML = `${cqBox}${sealBox}
       <section class="card" style="padding:14px">
         <h3>인사 정보 · 입사일</h3>
         <p class="hint">입사일이 없으면 재직증명서에 '미입력'으로 찍혀요. 값을 지우고 저장하면 비워져요.</p>
@@ -2012,6 +2053,9 @@
     },
     approve: async b => { const v = await ask('승인할까요?', { placeholder: '의견 (선택)', ok: '승인' }); if (v === null) return; afterAct(await run(() => api('act', { docId: S.doc.doc.docId, op: 'approve', comment: v }), b), '승인했습니다', true); },
     'dash-new': b => newCmp(b.dataset.f),
+    'cert-open': () => certDialog(),
+    'cert-dl': async b => { const r = await run(() => api('certDownload', { reqId: b.dataset.id }), b); if (!r) return; const a = document.createElement('a'); a.href = 'data:application/pdf;base64,' + r.base64; a.download = r.name; document.body.appendChild(a); a.click(); a.remove(); },
+    'cert-issue': async b => { if (!confirm('발급 승인하면 PDF가 만들어지고 신청자에게 메일이 가요. 승인할까요?')) return; const r = await run(() => api('certIssue', { reqId: b.dataset.id }), b); if (r) { toast('발급했어요' + (r.hireMissing ? ' (입사일 미입력)' : '')); renderOrg('hr', true); } },
     'dash-tab': b => { const t = b.dataset.t; if (t === 'todo') { const el = $('#dash-todo'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; } S.dtab = t; drawDash(); const el = $('#dash-mine'); if (el && b.classList.contains('dk')) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); },
     'dash-ck': b => { const id = b.dataset.id; if (b.checked) S.dsel.add(id); else S.dsel.delete(id); drawDash(); },
     'dash-ckall': b => { const shp = S.dash.todo.filter(isShp); S.dsel = new Set(b.checked ? shp.map(x => x.docId) : []); drawDash(); },

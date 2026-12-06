@@ -900,7 +900,7 @@
     c.data.biz = id || ''; c.bizOpen = false;
     if (id) {
       if (acctBiz(c.data.wdAcct) !== id) c.data.wdAcct = bizAccts(id)[0] || '';
-      (c.data.payees || []).forEach(r => { if (/^계좌이체|해외이체/.test(r.method) && r.wd && acctBiz(r.wd) !== id) r.wd = bizAccts(id)[0] || ''; });
+      (c.data.payees || []).forEach(r => { r.wdAll = false; r.cardAll = false; if (/^계좌이체|해외이체/.test(r.method) && r.wd && acctBiz(r.wd) !== id) r.wd = bizAccts(id)[0] || ''; });
       (c.data.payees || []).forEach(r => { if (r.method === '카드결제' && r.card && cardBiz(r.card) !== id) r.card = ''; });
     }
     drawFields();
@@ -1005,7 +1005,9 @@
     $$('[data-pk]', box).forEach(el => {
       const row = () => c.data.payees[+el.closest('[data-pi]').dataset.pi];
       el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', () => {
-        const r = row(); r[el.dataset.pk] = el.dataset.pk === 'amount' ? el.value.replace(/[^\d.]/g, '') : el.value;
+        const r = row();
+        if (/^__(all|own)c?$/.test(el.value)) { if (el.dataset.pk === 'wd') r.wdAll = el.value === '__all'; else r.cardAll = el.value === '__allc'; drawFields(); return; }
+        r[el.dataset.pk] = el.dataset.pk === 'amount' ? el.value.replace(/[^\d.]/g, '') : el.value;
         if (el.dataset.pk === 'method' && /^계좌이체|해외이체/.test(r.method) && !r.wd) { const pi = +el.closest('[data-pi]').dataset.pi, prev = (c.data.payees || []).slice(0, pi).reverse().find(x => x.wd); r.wd = prev ? prev.wd : (c.data.biz ? bizAccts(c.data.biz)[0] || '' : (c.data.wdAcct || '')); }
         if (el.dataset.pk === 'method') { if (r.method === '계좌이체(국내)') r.cur = '원화'; else if (r.method === '해외이체' && (!r.cur || r.cur === '원화')) r.cur = 'USD'; if (r.method !== '카드결제') r.card = ''; }
         if (el.tagName === 'SELECT') drawFields();
@@ -1155,9 +1157,14 @@
       const wdAll = S.boot.options.wdAcct || [], wdMine = S.boot.options['wdAcct@' + ((S.boot.me || {}).teamId || '')] || [], bizNow = S.cmp.data.biz || '';
       const wdSel = r => {
         const cur = String(r.wd || ''), og = (l, list) => list.length ? `<optgroup label="${esc(l)}">${list.map(o => `<option ${o === cur ? 'selected' : ''}>${esc(o)}</option>`).join('')}</optgroup>` : '';
-        const body = bizNow ? og(bizNow + ' 계좌', wdAll.filter(x => acctBiz(x) === bizNow)) + og('다른 사업장 계좌 (관리를 같이 할 때만)', wdAll.filter(x => acctBiz(x) !== bizNow))
-          : og('우리 부서 자주 쓰는 계좌', wdMine) + og(wdMine.length ? '전체 계좌' : '출금계좌', wdAll.filter(x => !wdMine.includes(x)));
-        return `<select data-pk="wd"><option value="">출금계좌 선택</option>${cur && !wdAll.includes(cur) ? `<option selected>${esc(cur)}</option>` : ''}${body}</select>`;
+        // v0.14.2 결제 사업장을 고르면 그 사업장 계좌만 보임 (관리를 같이 할 때만 '다른 사업장 계좌 보기')
+        const own = bizNow ? wdAll.filter(x => acctBiz(x) === bizNow) : [], oth = bizNow ? wdAll.filter(x => acctBiz(x) !== bizNow) : [];
+        const curOth = cur && oth.includes(cur);
+        let body;
+        if (bizNow && own.length && !r.wdAll) body = own.map(o => `<option ${o === cur ? 'selected' : ''}>${esc(o)}</option>`).join('') + (curOth ? og('다른 사업장 계좌 (지금 선택)', [cur]) : '') + (oth.length ? `<option value="__all">＋ 다른 사업장 계좌 보기 (관리를 같이 할 때만)</option>` : '');
+        else if (bizNow) body = og(bizNow + ' 계좌', own) + og('다른 사업장 계좌 (관리를 같이 할 때만)', oth) + (own.length ? `<option value="__own">← ${esc(bizNow)} 계좌만 보기</option>` : '');
+        else body = og('우리 부서 자주 쓰는 계좌', wdMine) + og(wdMine.length ? '전체 계좌' : '출금계좌', wdAll.filter(x => !wdMine.includes(x)));
+        return `<select data-pk="wd"><option value="">${bizNow ? (own.length ? esc(bizNow) + ' 계좌 선택' : esc(bizNow) + ' 등록 계좌 없음 · 아래에서 선택') : '출금계좌 선택'}</option>${cur && !wdAll.includes(cur) ? `<option selected>${esc(cur)}</option>` : ''}${body}</select>`;
       };
       const rowHtml = (r, i) => {
         const m = methods.includes(r.method) ? r.method : '', fx = m === '해외이체', bank = m === '계좌이체(국내)', corp = m === '카드결제', xfer = bank || fx;
@@ -1168,7 +1175,12 @@
         const biz = S.cmp.data.biz || '', ownB = biz ? BIZ.find(b => b.id === biz) : null, cb = corp && r.card && biz ? cardBiz(r.card) : '';
         const allCards = BIZ.flatMap(b => b.cards.map(c => cardVal(b, c)));
         const cOpt = (b, c, other) => { const cv = cardVal(b, c); return `<option value="${esc(cv)}" ${cv === r.card ? 'selected' : ''}>${esc(other && b.id === '라브' ? '[라브] ' + c : c)}</option>`; };
-        const cardSel = `<select data-pk="card"><option value="">${ownB ? (ownB.cards.length ? esc(biz) + ' 카드 선택' : esc(biz) + ' 등록 카드 없음 · 아래에서 선택') : '카드 선택 (사업장별)'}</option>${r.card && !allCards.includes(r.card) ? `<option selected>${esc(r.card)}</option>` : ''}${ownB ? (ownB.cards.length ? `<optgroup label="${esc(biz)} 카드">${ownB.cards.map(c => cOpt(ownB, c)).join('')}</optgroup>` : '') + `<optgroup label="다른 사업장 카드 (관리를 같이 할 때만)">${BIZ.filter(b => b !== ownB).flatMap(b => b.cards.map(c => cOpt(b, c, true))).join('')}</optgroup>` : BIZ.filter(b => b.cards.length).map(b => `<optgroup label="${esc(b.id)}${b.id === '라브' ? ' (법인)' : ''}">${b.cards.map(c => cOpt(b, c)).join('')}</optgroup>`).join('')}</select>`;
+        const othCards = ownB ? BIZ.filter(b => b !== ownB).flatMap(b => b.cards.map(c => cOpt(b, c, true))).join('') : '';
+        const cardOnlyOwn = ownB && ownB.cards.length && !r.cardAll, curOthCard = cardOnlyOwn && r.card && allCards.includes(r.card) && cardBiz(r.card) !== biz;
+        const cardSel = `<select data-pk="card"><option value="">${ownB ? (ownB.cards.length ? esc(biz) + ' 카드 선택' : esc(biz) + ' 등록 카드 없음 · 아래에서 선택') : '카드 선택 (사업장별)'}</option>${r.card && !allCards.includes(r.card) ? `<option selected>${esc(r.card)}</option>` : ''}${
+          cardOnlyOwn ? ownB.cards.map(c => cOpt(ownB, c)).join('') + (curOthCard ? `<optgroup label="다른 사업장 카드 (지금 선택)"><option selected value="${esc(r.card)}">${esc(r.card)}</option></optgroup>` : '') + '<option value="__allc">＋ 다른 사업장 카드 보기 (관리를 같이 할 때만)</option>'
+          : ownB ? (ownB.cards.length ? `<optgroup label="${esc(biz)} 카드">${ownB.cards.map(c => cOpt(ownB, c)).join('')}</optgroup>` : '') + `<optgroup label="다른 사업장 카드 (관리를 같이 할 때만)">${othCards}</optgroup>` + (ownB.cards.length ? `<option value="__ownc">← ${esc(biz)} 카드만 보기</option>` : '')
+          : BIZ.filter(b => b.cards.length).map(b => `<optgroup label="${esc(b.id)}${b.id === '라브' ? ' (법인)' : ''}">${b.cards.map(c => cOpt(b, c)).join('')}</optgroup>`).join('')}</select>`;
         const needWd = xfer && wdAll.length > 0, ready = !!m && (corp ? !!r.card : needWd ? !!r.wd : true), wb = needWd && r.wd && bizNow ? acctBiz(r.wd) : '';
         const hint = !m ? '① 결제방식을 먼저 고르세요 · 고르면 다음 칸이 나와요' : !ready ? (corp ? '② 카드를 고르면 지급처 · 금액 칸이 나와요' : '② 출금계좌를 고르면 지급처 · 금액 칸이 나와요') : '';
         return `<div class="py-r v141 ${bank ? 'm-bank' : corp ? 'm-card' : m ? 'm-plain' : 'm-none'}${needWd || corp ? ' has2' : ''}" data-pi="${i}">
@@ -1300,7 +1312,7 @@
     (f.fields || []).forEach(fd => {
       if ((fd.type === 'money' || fd.type === 'number') && data[fd.key] != null) data[fd.key] = String(data[fd.key]).replace(/[^\d.-]/g, '');
       if (fd.type === 'table' && Array.isArray(data[fd.key])) data[fd.key] = data[fd.key].filter(r => Object.values(r).some(v => String(v || '').trim()));
-      if (fd.type === 'payees' && Array.isArray(data[fd.key])) data[fd.key] = data[fd.key].map((r, i) => Object.assign({}, r, { amount: String(r.amount || '').replace(/[^\d.]/g, ''), files: S.cmp.files.filter(x => x.row === i && (x.fileId || x.url)).map(x => x.name) }));
+      if (fd.type === 'payees' && Array.isArray(data[fd.key])) data[fd.key] = data[fd.key].map((r, i) => Object.assign({}, r, { wdAll: undefined, cardAll: undefined, amount: String(r.amount || '').replace(/[^\d.]/g, ''), files: S.cmp.files.filter(x => x.row === i && (x.fileId || x.url)).map(x => x.name) }));
       if (fd.type === 'recipients' && Array.isArray(data[fd.key])) data[fd.key] = data[fd.key].map(r => ({ rname: String(r.rname || '').trim(), phone: String(r.phone || '').trim(), addr: String(r.addr || '').trim(), items: (r.items || []).filter(i => String(i.name || '').trim()).map(i => ({ name: String(i.name).trim(), qty: String(i.qty || '1').replace(/[^\d]/g, '') || '1' })) })).filter(r => r.rname || r.phone || r.addr || r.items.length);
     });
     // v0.14.1 위 칸 출금계좌 = 첫 계좌이체·해외이체 줄의 출금계좌 (서버·비용 시트 호환)

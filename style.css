@@ -1140,5 +1140,5 @@ span.bz-pill.bz-lab:not(.on) { opacity: .55; }
 /* v0.18.1 대시보드 첫 화면: 결재 승인 전 문서 전체 */
 #dash-wait { margin-bottom: 12px; }
 #dash-wait .dl-scroll { max-height: 460px; overflow-y: auto; }
-#dash-wait .dl-pn { color: #b45309; font-weight: 600; }
+#dash-wait .dl-pn { display: inline; font-size: inherit; color: #b45309; font-weight: 600; }
 @media (max-width: 760px) { #dash-wait .dl-scroll { max-height: none; } }

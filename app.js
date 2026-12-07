@@ -745,6 +745,8 @@
   };
   const teamOptCount = fd => fd.byTeam ? (S.boot.options[fd.list + '@' + ((S.boot.me || {}).teamId || '')] || []).length : 0;
   function newCmp(formId, from) {
+    // v0.17.1 재직증명서: 결재 문서가 아니라 용도·제출처만 적는 신청 창 (제목·발급 부수·첨부·결재선 없음, 인사팀 누구나 발급)
+    if (formId === 'CRT' && !from) { certDialog(); return; }
     const f = formOf(formId);
     if (!f) return toast('서식을 찾을 수 없습니다', true);
     const saved = S.boot.lines.find(l => l.formId === formId);
@@ -1753,9 +1755,10 @@
     const st = r => r.status === '발급완료' ? `<span class="badge ok">발급 완료</span> <button class="btn sm" data-a="cert-dl" data-id="${esc(r.reqId)}">PDF 받기</button>` : '<span class="badge">접수됨 · 발급 대기</span>';
     const list = mine.list.length ? '<ul style="list-style:none;padding:0;margin:0">' + mine.list.map(r => `<li style="padding:8px 0;border-top:1px solid #eee"><b>${esc(r.purpose)}</b> · ${esc(r.recipient)}<br><small>${esc(String(r.createdAt || '').slice(0, 10))} 신청</small> ${st(r)}</li>`).join('') + '</ul>' : '<p class="hint">아직 신청한 내역이 없어요.</p>';
     const dlg = $('#dlg');
+    if (dlg.open && dlg.close) dlg.close();
     dlg.innerHTML = `<div style="min-width:min(92vw,480px);padding:4px">
       <h3 style="margin:0 0 4px">재직증명서 신청</h3>
-      <p class="hint" style="margin:0 0 12px">용도와 제출처만 적으면 인사팀에 접수돼요. 발급되면 여기서 PDF를 받을 수 있어요.</p>
+      <p class="hint" style="margin:0 0 12px">용도와 제출처만 적으면 인사팀에 접수돼요. 결재선은 없고, 인사팀 누구나 먼저 승인하면 직인이 찍힌 PDF가 메일로 가고 여기서도 받을 수 있어요.</p>
       <label style="display:block;margin-bottom:8px">용도<br><input id="cert-purpose" maxlength="100" placeholder="예: 은행 대출 신청용" style="width:100%"></label>
       <label style="display:block;margin-bottom:8px">제출처<br><input id="cert-recipient" maxlength="100" placeholder="예: 국민은행 강남지점" style="width:100%"></label>
       <div style="display:flex;gap:8px;justify-content:flex-end;margin:12px 0"><button type="button" class="btn" id="cert-close">닫기</button><button type="button" class="btn pri" id="cert-go">신청하기</button></div>

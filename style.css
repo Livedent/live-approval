@@ -1132,3 +1132,7 @@ span.bz-pill.bz-lab:not(.on) { opacity: .55; }
 .chipsel.qc .qc-more { border-style: dashed; color: var(--mute); }
 .qc-sel { margin-top: 8px; }
 
+
+/* v0.18 외근·출장·특근 기안: 인사팀 참조 필수 칩 */
+.pchip.fixed { padding: 0 10px; background: #eef2f7; color: var(--ink, #1f2937); }
+.cc-hint { flex-basis: 100%; font-size: 12px; color: var(--sub); margin-top: 2px; }

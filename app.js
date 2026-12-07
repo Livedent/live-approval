@@ -1017,7 +1017,7 @@
     const hasXfer = (c.data.payees || []).some(r => !r.method || r.method === '계좌이체(국내)' || r.method === '계좌이체' || r.method === '해외이체');
     box.innerHTML = (hasType || guideLast ? '' : '<div id="c-guide" class="full"></div>') + (f.fields || []).filter(fd => visible(fd, c.data) && fd.type !== 'wdacct')
       .map(fd => stepHead(c.formId, fd.key) + (c.formId === 'EXP' && fd.key === 'category' ? bizField() : '') + fieldInput(fd, c.data[fd.key]) + (fd.key === 'payRows' ? '<div id="pay-tot" class="full paytot"></div>' : '') + (fd.key === 'expType' ? '<div id="c-guide" class="full"></div>' : '')).join('') + (guideLast ? '<div id="c-guide" class="full"></div>' : '');
-    $$('[data-chip]', box).forEach(b => { b.onclick = () => { const pv = c.data[b.dataset.chip]; c.data[b.dataset.chip] = b.dataset.v; chipHook(c, f, b.dataset.chip, pv); drawFields(); }; });
+    $$('[data-chip]', box).forEach(b => { b.onclick = () => { const pv = c.data[b.dataset.chip]; c.data[b.dataset.chip] = b.dataset.v; chipHook(c, f, b.dataset.chip, pv); drawFields(); if (b.dataset.chip === 'category') drawCc(); }; });
     $$('[data-qc]', box).forEach(b => { b.onclick = () => { c.other = c.other || {}; c.other[b.dataset.qc] = false; c.data[b.dataset.qc] = b.dataset.v; drawFields(); }; });
     $$('[data-qmore]', box).forEach(b => { b.onclick = () => { S.cmp.qmore = !S.cmp.qmore; drawFields(); }; });
     const bsel = $('#c-biz-sel', box); if (bsel) bsel.onchange = () => setBiz(bsel.value || (isLao() ? '라브' : ''));
@@ -1057,6 +1057,7 @@
         if (fd.key === 'category' && f.fields.some(x => x.phBy)) drawFields();
         if (fd.key === f.amountField) drawCalc();
         if (f.fields.some(x => x.showIf && x.showIf.field === fd.key)) drawFields();
+        if (fd.key === 'category') drawCc(); // 외근·출장·특근 = 인사팀 참조 필수
       });
       if (el.dataset.tmoney) el.addEventListener('blur', () => { const n = Number(el.value.replace(/[^\d]/g, '')); if (el.value) el.value = n.toLocaleString('ko-KR'); });
       if (el.dataset.money) el.addEventListener('blur', () => { const n = Number(String(el.value).replace(/[^\d.-]/g, '')); if (el.value && !isNaN(n)) el.value = n.toLocaleString('ko-KR'); });
@@ -1336,8 +1337,23 @@
     $('#c-line').innerHTML = cards.join('') + `<button type="button" class="btn sm" data-a="st-add">+ 결재 단계 추가</button>`;
     $$('[data-sl]', $('#c-line')).forEach(el => { el.onchange = () => { steps[+el.dataset.sl].label = el.value; }; });
   }
+  // v0.18 외근·출장·특근 기안 = 인사팀 실무자 참조 필수 (서버 boot.tripCc, 서버가 다시 붙임)
+  function tripCcFixed() {
+    const c = S.cmp; if (!c || c.formId !== 'DRF' || (c.data || {}).category !== '외근·출장·특근') return [];
+    const me = S.boot && S.boot.me && S.boot.me.email;
+    return ((S.boot && S.boot.tripCc) || []).filter(e => e !== me);
+  }
   function drawCc() {
-    $('#c-cc').innerHTML = S.cmp.cc.map(e => `<span class="pchip">${esc(person(e).name)}<button type="button" data-a="cc-del" data-e="${esc(e)}">${icon('x')}</button></span>`).join('') + '<button type="button" class="pchip add" data-a="cc-add">+ 참조자</button>';
+    const box = $('#c-cc'); if (!box || !S.cmp) return;
+    const c = S.cmp, fx = tripCcFixed();
+    c.cc = c.cc || [];
+    c.ccAuto = (c.ccAuto || []).filter(e => { if (fx.includes(e)) return true; c.cc = c.cc.filter(x => x !== e); return false; }); // 외근에서 다른 종류로 바꾸면 자동으로 넣은 참조자는 뺀다
+    fx.forEach(e => { if (!c.cc.includes(e)) { c.cc.push(e); c.ccAuto.push(e); } });
+    box.innerHTML = c.cc.map(e => fx.includes(e)
+      ? `<span class="pchip fixed" title="외근·출장·특근 기안은 인사팀 참조 필수">${esc(person(e).name)}<i class="role">필수</i></span>`
+      : `<span class="pchip">${esc(person(e).name)}<button type="button" data-a="cc-del" data-e="${esc(e)}">${icon('x')}</button></span>`).join('')
+      + '<button type="button" class="pchip add" data-a="cc-add">+ 참조자</button>'
+      + (fx.length ? '<div class="cc-hint">외근·출장·특근 기안은 인사팀 참조가 자동으로 들어가요 (뺄 수 없음)</div>' : '');
   }
   function cmpPayload() {
     const c = S.cmp, f = formOf(c.formId), data = clone(c.data);

@@ -1637,6 +1637,13 @@
         <a class="dl-main" href="#/doc/${esc(x.docId)}"><b>${esc(x.title || '(제목 없음)')}</b>
           <div class="dl-meta">${chip(x)}${x.mine ? '<span class="dl-role">내가 올림</span>' : ''}${x.iApproved ? '<span class="dl-ok">내가 결재</span>' : ''}<span>기안 ${esc(x.authorName)}${amt(x)}</span><span class="dl-done">${day(x.doneAt)} 완료</span></div></a></div>`).join('')
       : '<div class="dl-empty">최근 2주 동안 결재 완료된 문서가 없어요</div>';
+    // 맨 위: 결재 승인 전 문서 전체 (내가 볼 수 있는 진행 중 문서, 사용자 요청 2026-12-07)
+    const wl = d.waiting || [];
+    const waitRows = wl.length ? wl.map(x => `<div class="dl-row"><span></span>
+        <a class="dl-main" href="#/doc/${esc(x.docId)}"><b>${esc(x.title || '(제목 없음)')}</b>
+          <div class="dl-meta">${chip(x)}${x.myTurn ? '<span class="dl-role">내 차례</span>' : ''}${x.mine ? '<span class="dl-role">내가 올림</span>' : ''}<span>기안 ${esc(x.authorName)}${x.team ? ' · ' + esc(x.team) : ''}${amt(x)}</span><span>남은 결재: <b class="dl-pn">${(x.pending || []).map(p => esc(p.name) + (p.label && p.label !== '결재' && p.label !== '승인' ? '(' + esc(p.label) + ')' : '')).join(', ') || '-'}</b></span>${late(x.days)}${(x.approved || []).length ? `<span class="dl-ok">승인함: ${x.approved.map(esc).join(', ')}</span>` : ''}${x.submittedAt ? `<span>${day(x.submittedAt)} 상신</span>` : ''}</div></a>
+        <div class="dl-act">${x.myTurn ? `<a class="btn sm pri" href="#/doc/${esc(x.docId)}">결재하기</a>` : ''}</div></div>`).join('')
+      : '<div class="dl-empty">결재 승인 전인 문서가 없어요</div>';
     // 아래: 내가 올린 문서 / 참조
     let body = '';
     if (tab === 'mine') {
@@ -1663,6 +1670,7 @@
         ${k('mine', '내가 올려서 진행 중', m.progress, '누가 남았는지 아래에서 확인', '', '내 문서 진행')}
         ${k('mine', '반려 · 다시 올릴 것', rejN, '최근 30일', rejN ? 'warn' : '', '반려됨')}
       </div>
+      <section class="dl-box" id="dash-wait"><h3 class="dl-h">결재 승인 전 문서 <small>진행 중 전체 · 오래 기다린 순</small><em>${d.waitingTotal != null ? d.waitingTotal : wl.length}</em><a href="#/box/allprogress">전체 진행 중 ›</a></h3><div class="dl-scroll">${waitRows}</div></section>
       <div class="dl-two">
         <section class="dl-box" id="dash-todo"><h3 class="dl-h">결재할 문서 <em>${d.todo.length}</em><a href="#/box/todo">결재 대기함 ›</a></h3>${bulk}${todoRows}</section>
         <section class="dl-box" id="dash-done"><h3 class="dl-h">결재 완료된 문서 <small>최근 2주</small><em class="g">${(d.done || []).length}</em><a href="#/box/alldone">전체 보기 ›</a></h3>${doneRows}</section>

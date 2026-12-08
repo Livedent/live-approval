@@ -666,6 +666,35 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
       if (o.input !== false) ($('textarea', d) || $('.ask-in', d)).focus();
     });
   }
+  // v0.18.4 출고요청서 내 주소록: 자주 보내는 곳(저장) + 최근 보낸 곳(내가 올린 출고요청서)
+  function addrPicker(ri) {
+    const a = S.boot.addrs || {}, sv = a.saved || [], rc = a.recent || [];
+    if (!sv.length && !rc.length) return '';
+    const cut = s => { s = String(s || ''); return s.length > 24 ? s.slice(0, 24) + '…' : s; };
+    return `<select class="rcp-pick" data-ri="${ri}" style="max-width:260px" aria-label="주소록에서 불러오기"><option value="">주소록에서 불러오기</option>`
+      + (sv.length ? `<optgroup label="★ 자주 보내는 곳">${sv.map((x, i) => `<option value="s${i}">${esc(x.label)}${x.label !== x.rname ? ' · ' + esc(x.rname) : ''} · ${esc(cut(x.addr))}</option>`).join('')}</optgroup>` : '')
+      + (rc.length ? `<optgroup label="최근 보낸 곳">${rc.map((x, i) => `<option value="r${i}">${esc(x.rname)} · ${esc(cut(x.addr))}</option>`).join('')}</optgroup>` : '')
+      + (sv.length ? '<option value="m">자주 보내는 곳 관리 (이름 바꾸기·지우기)</option>' : '') + '</select>';
+  }
+  function addrManage() {
+    const d = $('#dlg');
+    const sv = (S.boot.addrs || {}).saved || [];
+    d.innerHTML = `<div class="dlg"><h3>자주 보내는 곳</h3><p class="sub">나만 보이는 주소록이에요. 많이 보낸 곳이 위로 올라와요.</p>
+      <div class="plist">${sv.length ? sv.map(x => `<div style="display:flex;gap:6px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)"><div style="flex:1;min-width:0"><b>${esc(x.label)}</b><div class="sub">${esc(x.rname)}${x.phone ? ' · ' + esc(x.phone) : ''}</div><div class="sub">${esc(x.addr)}</div></div><button type="button" class="btn sm" data-ren="${esc(x.addrId)}">이름 바꾸기</button><button type="button" class="btn sm bad" data-del="${esc(x.addrId)}">지우기</button></div>`).join('') : '<div class="empty">저장한 곳이 없어요</div>'}</div>
+      <div class="row-btn"><button type="button" class="btn" data-x="1">닫기</button></div></div>`;
+    d.onclose = null;
+    d.onclick = async e => {
+      const t = e.target.closest('button'); if (!t) return;
+      if (t.dataset.x) { d.close(); if (S.cmp) drawFields(); return; }
+      const x = sv.find(z => z.addrId === (t.dataset.ren || t.dataset.del)); if (!x) return;
+      if (t.dataset.del) { const a = await run(() => api('addrDelete', { addrId: x.addrId }), t); if (a) { S.boot.addrs = a; toast(x.label + ' 을(를) 지웠어요'); addrManage(); } return; }
+      d.close();
+      const v = await ask('이름 바꾸기', { line: true, value: x.label, placeholder: '예: 강남 사무실', ok: '저장' });
+      if (v !== null && v !== x.label) { const a = await run(() => api('addrSave', { addrId: x.addrId, label: v, rname: x.rname, phone: x.phone, addr: x.addr })); if (a) S.boot.addrs = a; }
+      addrManage();
+    };
+    if (!d.open) d.showModal();
+  }
   function pickPerson(title, exclude) {
     return new Promise(res => {
       const d = $('#dlg'), ex = exclude || [];
@@ -1095,6 +1124,8 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
       if (el.dataset.money) el.addEventListener('blur', () => { const n = Number(String(el.value).replace(/[^\d.-]/g, '')); if (el.value && !isNaN(n)) el.value = n.toLocaleString('ko-KR'); });
     });
     $$('[data-rp]', box).forEach(el => { el.oninput = () => { S.cmp.data.recipients[+el.closest('.rcp').dataset.ri][el.dataset.rp] = el.value; }; });
+    // v0.18.4 내 주소록에서 고르면 이름·연락처·주소를 채운다
+    $$('.rcp-pick', box).forEach(el => { el.onchange = () => { const v = el.value, ri = +el.dataset.ri; el.value = ''; if (!v) return; if (v === 'm') return addrManage(); const a = S.boot.addrs || {}, x = v[0] === 's' ? (a.saved || [])[+v.slice(1)] : (a.recent || [])[+v.slice(1)]; if (!x) return; Object.assign(S.cmp.data.recipients[ri], { rname: x.rname, phone: x.phone, addr: x.addr }); drawFields(); toast((x.label || x.rname) + ' 주소를 넣었어요'); }; });
     $$('[data-ip]', box).forEach(el => { el.oninput = el.onchange = () => { S.cmp.data.recipients[+el.closest('.rcp').dataset.ri].items[+el.closest('.rcp-it').dataset.ii][el.dataset.ip] = el.value; }; });
     drawGuide();
     drawPayTotal();
@@ -1281,7 +1312,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     if (fd.type === 'recipients') {
       const rc = Array.isArray(S.cmp.data[fd.key]) && S.cmp.data[fd.key].length ? S.cmp.data[fd.key] : (S.cmp.data[fd.key] = [{ rname: '', phone: '', addr: '', items: [{ name: '', qty: '1' }] }]);
       return `<div class="fl full req"><span>${esc(fd.label)}</span><datalist id="dl-product">${(S.boot.options.product || []).map(o => `<option value="${esc(o)}">`).join('')}</datalist>
-        ${rc.map((r, ri) => `<div class="rcp" data-ri="${ri}"><div class="rcp-h"><b>받는 사람 ${ri + 1}</b>${rc.length > 1 ? `<button type="button" class="ic" data-a="rcp-del" data-ri="${ri}" aria-label="받는 사람 삭제">${icon('x')}</button>` : ''}</div>
+        ${rc.map((r, ri) => `<div class="rcp" data-ri="${ri}"><div class="rcp-h"><b>받는 사람 ${ri + 1}</b><span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end">${addrPicker(ri)}<button type="button" class="btn sm" data-a="addr-save" data-ri="${ri}" title="이 받는 사람을 자주 보내는 곳에 저장 (나만 보임)">☆ 자주 보내는 곳 저장</button>${rc.length > 1 ? `<button type="button" class="ic" data-a="rcp-del" data-ri="${ri}" aria-label="받는 사람 삭제">${icon('x')}</button>` : ''}</span></div>
           <div class="rcp-line"><input data-rp="rname" placeholder="받는 사람" value="${esc(r.rname)}"><input data-rp="phone" inputmode="tel" placeholder="연락처 (010-0000-0000)" value="${esc(r.phone)}"><input data-rp="addr" placeholder="주소 (상세주소까지)" value="${esc(r.addr)}"></div>
           <div class="rcp-items">${(r.items || []).map((it, ii) => `<div class="rcp-it" data-ii="${ii}">${shipProdPicker(it.name)}<input data-ip="qty" class="q" inputmode="numeric" placeholder="수량" value="${esc(it.qty)}"><button type="button" class="ic" data-a="rcp-item-del" data-ri="${ri}" data-ii="${ii}" aria-label="제품 삭제">${icon('x')}</button></div>`).join('')}
             <button type="button" class="btn sm rcp-item-add" data-a="rcp-item-add" data-ri="${ri}">+ ${esc(r.rname || '이 사람')}에게 제품 추가</button></div></div>`).join('')}
@@ -2368,6 +2399,14 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     },
     'm-more': b => { b.closest('.mrow').classList.toggle('open'); },
     'rcp-add': () => { S.cmp.data.recipients.push({ rname: '', phone: '', addr: '', items: [{ name: '', qty: '1' }] }); drawFields(); const e = $$('.rcp [data-rp=rname]'); if (e.length) e[e.length - 1].focus(); },
+    'addr-save': async b => {
+      const r = S.cmp.data.recipients[+b.dataset.ri] || {};
+      if (!String(r.rname || '').trim() || !String(r.addr || '').trim()) return toast('받는 사람 이름과 주소를 먼저 넣어 주세요', true);
+      const v = await ask('자주 보내는 곳으로 저장', { text: `${r.rname}${r.phone ? ' · ' + r.phone : ''} · ${r.addr}. 다음 출고요청서부터 '주소록에서 불러오기'로 바로 넣을 수 있어요. 나만 보여요.`, line: true, placeholder: '저장할 이름 (예: 강남 사무실)', value: r.rname, ok: '저장' });
+      if (v === null) return;
+      const a = await run(() => api('addrSave', { label: v, rname: r.rname, phone: r.phone, addr: r.addr }), b);
+      if (a) { S.boot.addrs = a; drawFields(); toast('자주 보내는 곳에 저장했어요'); }
+    },
     'rcp-del': b => { S.cmp.data.recipients.splice(+b.dataset.ri, 1); drawFields(); },
     'rcp-item-add': b => { const ri = +b.dataset.ri; S.cmp.data.recipients[ri].items.push({ name: '', qty: '1' }); drawFields(); const e = $$('[data-ip=name]', $$('.rcp')[ri]); if (e.length) e[e.length - 1].focus(); },
     'rcp-item-del': b => { const r = S.cmp.data.recipients[+b.dataset.ri]; if (r.items.length > 1) r.items.splice(+b.dataset.ii, 1); else r.items = [{ name: '', qty: '1' }]; drawFields(); },

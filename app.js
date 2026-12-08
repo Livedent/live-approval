@@ -16,7 +16,11 @@
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const won = n => (n === '' || n == null || isNaN(Number(n))) ? '' : Number(n).toLocaleString('ko-KR') + '원';
-  const day = s => String(s || '').slice(0, 10);
+  // 서버 시각은 UTC ISO(…Z)로 저장됨 → 한국 시간으로 바꿔 보여 준다 (v0.18.3, 2026-12-08: 예전엔 UTC 날짜만 잘라서 오전 9시 전 상신이 전날로 보이고 시간이 없었음)
+const kst = s => { const v = String(s || ''); if (!/T\d{2}:\d{2}/.test(v) || !/(Z|[+-]\d{2}:?\d{2})$/.test(v)) return ''; const t = Date.parse(v); return isNaN(t) ? '' : new Date(t + 9 * 3600e3).toISOString(); };
+const day = s => { const k = kst(s); return k ? k.slice(0, 10) : String(s || '').slice(0, 10); };
+const dtm = s => { const k = kst(s); return k ? k.slice(0, 10) + ' ' + k.slice(11, 16) : String(s || '').slice(0, 16).replace('T', ' '); };
+const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.source === 'sample'));
   const clone = o => JSON.parse(JSON.stringify(o));
   const ST = { draft: '임시저장', progress: '진행중', done: '완료', rejected: '반려', withdrawn: '회수' };
   const SS = { wait: '대기', pending: '결재 안 함', approved: '승인', rejected: '반려', skipped: '생략', canceled: '취소' };
@@ -419,7 +423,7 @@
       <div class="c-who">${esc(x.authorName)}<small>${esc(x.org ? x.org + ' · ' : '')}${esc(x.team)}</small></div>
       <div class="c-amt">${won(x.amount)}</div>
       <div class="c-line">${line}</div>
-      <div class="c-st"><span class="badge b-${x.status}">${ST[x.status] || x.status}</span><small>${day(x.submittedAt || x.createdAt)}</small></div></div>`;
+      <div class="c-st"><span class="badge b-${x.status}">${ST[x.status] || x.status}</span><small>${isCopy(x) ? day(x.submittedAt || x.createdAt) : dtm(x.submittedAt || x.createdAt)}</small></div></div>`;
   }
   function updateBulk() { const b = $('#bulkBtn'); if (b) { b.disabled = !S.sel.size; b.textContent = S.sel.size ? `선택 승인 (${S.sel.size})` : '선택 승인'; } }
   function markRow() { $$('.row').forEach(r => r.classList.toggle('on', !!S.doc && r.dataset.doc === S.doc.doc.docId)); }
@@ -531,7 +535,7 @@
     const d = g.doc, c = ro ? {} : g.can, f = g.form;
     const line = groupSteps(g.steps).map(rows => { const hl = rows.every(r => r.label === rows[0].label) ? rows[0].label : '결재'; return `<div class="stp${rows.some(r => r.status === 'pending') ? ' now' : ''}${rows.length > 2 ? ' wide' : ''}">
         <div class="sl">${esc(hl)}${rows[0].locked === 'Y' ? icon('lock') : ''}${rows.length > 1 ? `<span>· ${rows[0].mode === 'OR' ? '1명' : '전원'}</span>` : ''}</div>
-        ${rows.map(r => `<div class="sp s-${r.status}"><b>${esc(r.approverName)}${r.label !== hl ? ` <i class="slb">${esc(r.label)}</i>` : ''}</b><small>${r.status === 'pending' ? '결재 안 함 · ' + (dleft(r.pendingAt) > 0 ? dleft(r.pendingAt) + '일째' : '오늘부터') : (SS[r.status] || r.status)}${r.actedAt ? ' · ' + day(r.actedAt) : ''}</small>${r.comment ? `<q>${esc(r.comment)}</q>` : ''}${!ro && c.undo && d.status === 'progress' && r.status === 'approved' && r.approver === S.boot.me.email && !/^(\[전결\]|자동 승인)/.test(r.comment || '') ? `<button class="btn sm undo-b" data-a="undo">승인 풀기</button>` : ''}</div>`).join('')}</div>`; }).join('');
+        ${rows.map(r => `<div class="sp s-${r.status}"><b>${esc(r.approverName)}${r.label !== hl ? ` <i class="slb">${esc(r.label)}</i>` : ''}</b><small>${r.status === 'pending' ? '결재 안 함 · ' + (dleft(r.pendingAt) > 0 ? dleft(r.pendingAt) + '일째' : '오늘부터') : (SS[r.status] || r.status)}${r.actedAt ? ' · ' + (isCopy(d) ? day(r.actedAt) : dtm(r.actedAt)) : ''}</small>${r.comment ? `<q>${esc(r.comment)}</q>` : ''}${!ro && c.undo && d.status === 'progress' && r.status === 'approved' && r.approver === S.boot.me.email && !/^(\[전결\]|자동 승인)/.test(r.comment || '') ? `<button class="btn sm undo-b" data-a="undo">승인 풀기</button>` : ''}</div>`).join('')}</div>`; }).join('');
     const fields = (d.formId === 'EXP' && (d.data || {}).biz ? `<div class="fv"><dt>결제 사업장</dt><dd>${bizBadge(d.data.biz)}</dd></div>` : '') + (f.fields || []).filter(fd => visible(fd, d.data || {}) && !(fd.type === 'wdacct' && ((d.data || {}).payees || []).some(r => r && r.wd))).map(fd => `<div class="fv"><dt>${esc(fLabel(fd, d.data || {}))}</dt><dd>${fd.type === 'recipients' ? rcpView(shpRecips(d.data)) : fieldView(fd, (d.data || {})[fd.key])}</dd></div>`).join('');
     const files = (d.files || []).map(x => x.kind === 'link' ? `<div class="file">${icon('clip')}<span>${esc(x.name)} <small>(드라이브 링크)</small></span><a class="btn sm" href="${esc(x.url)}" target="_blank" rel="noopener">열기</a></div>` : `<div class="file">${icon('clip')}<span>${esc(x.name)}</span>${PVOK.test(x.name) ? `<button class="btn sm" data-a="pv" data-f="${esc(x.fileId)}" data-doc="${esc(d.docId)}">미리보기</button>` : ''}<button class="btn sm" data-a="dl" data-f="${esc(x.fileId)}" data-doc="${esc(d.docId)}">받기</button></div>`).join('');
     const acts = [], more = [];
@@ -558,7 +562,7 @@
         <span class="badge b-${d.status}">${ST[d.status] || d.status}</span><span class="grow"></span><small>${esc(d.docNo)}</small></div>
       <div class="pb">
         <h2>${esc(d.title || '(제목 없음)')}</h2>
-        <div class="meta">${esc(d.authorName)} · ${esc(d.team)} · ${day(d.submittedAt || d.createdAt)}${d.amount !== '' && d.amount != null ? ' · <b>' + won(d.amount) + '</b>' : ''}</div>
+        <div class="meta">${esc(d.authorName)} · ${esc(d.team)} · ${isCopy(d) ? day(d.submittedAt || d.createdAt) : d.submittedAt ? '상신 ' + dtm(d.submittedAt) : '작성 ' + dtm(d.createdAt)}${d.amount !== '' && d.amount != null ? ' · <b>' + won(d.amount) + '</b>' : ''}</div>
         ${ro || d.status === 'draft' ? '' : docSummary(g)}
         ${g.share ? `<div class="shr"><span class="chip">${icon('shield')} ${esc(g.share.org || '')} · ${esc(g.share.visLabel)}</span>${g.share.with.map(w => `<span class="chip">${esc(w.kind)}: ${esc(w.name)}</span>`).join('')}${c.share ? '<button class="btn sm" data-a="share-edit">공유 설정</button>' : ''}</div>` : ''}
         ${line ? `<div class="line">${line}</div>` : ''}
@@ -570,9 +574,9 @@
         ${d.formId === 'SHP' && d.docNo && d.source !== 'sample' ? '<p class="hint">발송리스트 시트에 이 문서번호로 입력됩니다 (상신 = 예정, 최종 승인 = 승인). 내용을 고칠 때는 위 "내용 수정"을 쓰세요.</p>' : ''}
         ${files ? `<h4>첨부 ${d.files.length}</h4><div class="files">${files}</div>` : ''}
         ${d.pdfFileId ? `<h4>보관 문서</h4><div class="file">${icon('file')}<span>${esc(d.docNo)}.pdf</span><button class="btn sm" data-a="pv" data-f="${esc(d.pdfFileId)}" data-doc="${esc(d.docId)}">미리보기</button><button class="btn sm" data-a="dl" data-f="${esc(d.pdfFileId)}" data-doc="${esc(d.docId)}">받기</button></div>` : ''}
-        ${d.status !== 'draft' ? `<h4>댓글 ${g.comments.length}</h4>${g.comments.map(x => `<div class="cmt"><b>${esc(x.authorName)}</b><small>${day(x.at)} ${String(x.at).slice(11, 16)}</small><div>${esc(x.text)}</div></div>`).join('')}
+        ${d.status !== 'draft' ? `<h4>댓글 ${g.comments.length}</h4>${g.comments.map(x => `<div class="cmt"><b>${esc(x.authorName)}</b><small>${dtm(x.at)}</small><div>${esc(x.text)}</div></div>`).join('')}
           ${c.comment ? `<div class="cmt-in"><textarea id="cmt" rows="1" placeholder="댓글 입력"></textarea><button class="btn sm" data-a="comment">등록</button></div>` : ''}` : ''}
-        ${g.history.length ? `<details><summary>처리 이력 ${g.history.length}</summary><ul>${g.history.map(h => `<li>${day(h.at)} ${String(h.at).slice(11, 16)} · ${esc(h.actor === 'system' ? '시스템' : person(h.actor).name)} · ${esc(h.action)} ${esc(h.detail)}</li>`).join('')}</ul></details>` : ''}
+        ${g.history.length ? `<details><summary>처리 이력 ${g.history.length}</summary><ul>${g.history.map(h => `<li>${dtm(h.at)} · ${esc(h.actor === 'system' ? '시스템' : person(h.actor).name)} · ${esc(h.action)} ${esc(h.detail)}</li>`).join('')}</ul></details>` : ''}
       </div>
       ${paHtml}`;
   }
@@ -1373,7 +1377,7 @@
     if (!S.refCands) { const r = await run(() => api('list', { box: 'done', limit: 200 })); S.refCands = r ? r.items : []; }
     const d = $('#dlg'), have = (S.cmp.data[key] || []).map(r => r.docId);
     d.innerHTML = `<div class="dlg ref-dlg"><h3>완료 문서 연결</h3><input id="rq" placeholder="제목, 문서번호 검색"><div id="rl" class="plist"></div><div class="row-btn"><button class="btn" data-x="1">닫기</button></div></div>`;
-    const draw = q => { $('#rl', d).innerHTML = S.refCands.filter(x => !have.includes(x.docId) && (!q || (x.title + x.docNo).includes(q))).map(x => `<button type="button" class="pi ref-pi" data-rd="${esc(x.docId)}"><small>기안 ${esc(String(x.submittedAt || x.createdAt || '').slice(0, 10) || '-')}${x.formName ? ' · ' + esc(x.formName) : ''}</small><b>${esc(x.docNo)}</b><span>${esc(x.title)}</span></button>`).join('') || '<div class="empty">완료된 문서가 없습니다</div>'; };
+    const draw = q => { $('#rl', d).innerHTML = S.refCands.filter(x => !have.includes(x.docId) && (!q || (x.title + x.docNo).includes(q))).map(x => `<button type="button" class="pi ref-pi" data-rd="${esc(x.docId)}"><small>기안 ${esc(day(x.submittedAt || x.createdAt) || '-')}${x.formName ? ' · ' + esc(x.formName) : ''}</small><b>${esc(x.docNo)}</b><span>${esc(x.title)}</span></button>`).join('') || '<div class="empty">완료된 문서가 없습니다</div>'; };
     draw('');
     $('#rq', d).oninput = e => draw(e.target.value.trim());
     d.onclose = null;
@@ -1466,7 +1470,7 @@
   function closeReq() { S.req = null; closePanel(); if (S.view === 'requests') drawReqs(); }
   function renderReq() {
     const g = S.req, r = g.req, ver = (S.boot.config2 && S.boot.config2.appVersion) || '';
-    const tl = g.logs.map(l => `<li class="tl-${l.action === '댓글' ? 'c' : 's'}"><div><b>${esc(l.byName)}</b> <span>${esc(l.action)}</span>${l.to ? ` ${l.from ? rsBadge(l.from) + ' → ' : ''}${rsBadge(l.to)}` : ''}<small>${day(l.at)} ${String(l.at).slice(11, 16)}</small></div>${l.note ? `<p>${esc(l.note)}</p>` : ''}</li>`).join('');
+    const tl = g.logs.map(l => `<li class="tl-${l.action === '댓글' ? 'c' : 's'}"><div><b>${esc(l.byName)}</b> <span>${esc(l.action)}</span>${l.to ? ` ${l.from ? rsBadge(l.from) + ' → ' : ''}${rsBadge(l.to)}` : ''}<small>${dtm(l.at)}</small></div>${l.note ? `<p>${esc(l.note)}</p>` : ''}</li>`).join('');
     const people = S.boot.people.filter(p => p.company !== '게스트');
     const mgr = g.canManage ? `<h4>처리 (관리자·재무)</h4><div class="mgr">
         <div class="two"><label class="fl"><span>상태</span><select id="rq-st">${RQ_ST.map(t => `<option ${t === r.status ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
@@ -1642,7 +1646,7 @@
     const wl = d.waiting || [];
     const waitRows = wl.length ? wl.map(x => `<div class="dl-row"><span></span>
         <a class="dl-main" href="#/doc/${esc(x.docId)}"><b>${esc(x.title || '(제목 없음)')}</b>
-          <div class="dl-meta">${chip(x)}${x.myTurn ? '<span class="dl-role">내 차례</span>' : ''}${x.mine ? '<span class="dl-role">내가 올림</span>' : ''}<span>기안 ${esc(x.authorName)}${x.team ? ' · ' + esc(x.team) : ''}${amt(x)}</span><span>남은 결재: <b class="dl-pn">${(x.pending || []).map(p => esc(p.name) + (p.label && p.label !== '결재' && p.label !== '승인' ? '(' + esc(p.label) + ')' : '')).join(', ') || '-'}</b></span>${late(x.days)}${(x.approved || []).length ? `<span class="dl-ok">승인함: ${x.approved.map(esc).join(', ')}</span>` : ''}${x.submittedAt ? `<span>${day(x.submittedAt)} 상신</span>` : ''}</div></a>
+          <div class="dl-meta">${chip(x)}${x.myTurn ? '<span class="dl-role">내 차례</span>' : ''}${x.mine ? '<span class="dl-role">내가 올림</span>' : ''}<span>기안 ${esc(x.authorName)}${x.team ? ' · ' + esc(x.team) : ''}${amt(x)}</span><span>남은 결재: <b class="dl-pn">${(x.pending || []).map(p => esc(p.name) + (p.label && p.label !== '결재' && p.label !== '승인' ? '(' + esc(p.label) + ')' : '')).join(', ') || '-'}</b></span>${late(x.days)}${(x.approved || []).length ? `<span class="dl-ok">승인함: ${x.approved.map(esc).join(', ')}</span>` : ''}${x.submittedAt ? `<span>${dtm(x.submittedAt)} 상신</span>` : ''}</div></a>
         <div class="dl-act">${x.myTurn ? `<a class="btn sm pri" href="#/doc/${esc(x.docId)}">결재하기</a>` : ''}</div></div>`).join('')
       : '<div class="dl-empty">결재 승인 전인 문서가 없어요</div>';
     // 아래: 내가 올린 문서 / 참조
@@ -2078,7 +2082,7 @@
     'drf-to-shp': () => { if (formOf('SHP')) newCmp('SHP'); },
     csv: () => {
       const head = ['문서번호', '서식', '제목', '기안자', '팀', '금액', '상태', '상신일', '완료일', '결재선'];
-      const rows = S.list.map(x => [x.docNo, x.formName, x.title, x.authorName, x.team, x.amount, ST[x.status], day(x.submittedAt), day(x.doneAt), x.line.map(s => s.n + '(' + (SS[s.s] || '') + ')').join(' > ')]);
+      const rows = S.list.map(x => [x.docNo, x.formName, x.title, x.authorName, x.team, x.amount, ST[x.status], dtm(x.submittedAt), dtm(x.doneAt), x.line.map(s => s.n + '(' + (SS[s.s] || '') + ')').join(' > ')]);
       const csv = '\ufeff' + [head].concat(rows).map(r => r.map(v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"').join(',')).join('\r\n');
       saveBlob(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `전자결재_${S.box}_${new Date().toISOString().slice(0, 10)}.csv`);
     },

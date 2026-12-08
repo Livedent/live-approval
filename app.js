@@ -146,17 +146,34 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     const st = DEMO ? sessionStorage : localStorage;
     if (t) st.setItem(TKEY, t); else { st.removeItem(TKEY); sessionStorage.removeItem(TKEY); }
   }
+  // 구글 로그인 모듈은 한 번만 불러오고 한 번만 초기화한다 (v1.17.4)
+  // 예전에는 부를 때마다 다시 불러와 초기화해서 자동 로그인 요청이 겹쳤다(FedCM: Only one navigator.credentials.get request).
+  let gsiP = null, gsiCb = null;
+  function gsiReady() {
+    if (!gsiP) {
+      gsiP = loadScript('https://accounts.google.com/gsi/client').then(() => {
+        google.accounts.id.initialize({ client_id: CFG.CLIENT_ID, callback: r => { const fn = gsiCb; if (fn && r && r.credential) fn(r.credential); },
+          auto_select: true, cancel_on_tap_outside: false, use_fedcm_for_prompt: true });
+      });
+      gsiP.catch(() => { gsiP = null; });
+    }
+    return gsiP;
+  }
+  function gsiCancel() { try { if (window.google && google.accounts && google.accounts.id) google.accounts.id.cancel(); } catch (e) { /* 무시 */ } }
   /** 이미 로그인한 구글 계정이면 클릭 없이 새 토큰을 받는다. 안 되면 null */
   let silentP = null;
   function silentLogin() {
     if (DEMO) return Promise.resolve(null);
     if (silentP) return silentP;
     silentP = new Promise(res => {
-      let done = false; const fin = v => { if (!done) { done = true; silentP = null; res(v); } };
-      setTimeout(() => fin(null), 6000);
-      loadScript('https://accounts.google.com/gsi/client').then(() => {
-        google.accounts.id.initialize({ client_id: CFG.CLIENT_ID, callback: r => fin(r.credential), auto_select: true, cancel_on_tap_outside: false });
-        google.accounts.id.prompt(n => { if (n.isNotDisplayed && (n.isNotDisplayed() || n.isSkippedMoment())) fin(null); });
+      let done = false;
+      const fin = v => { if (done) return; done = true; silentP = null; if (!v) gsiCancel(); res(v); };
+      setTimeout(() => fin(null), 5000);
+      gsiReady().then(() => {
+        gsiCb = t => fin(t);
+        gsiCancel();
+        // FedCM에서는 isNotDisplayed/isSkippedMoment가 동작하지 않아 닫힘(dismissed)만 본다
+        google.accounts.id.prompt(n => { try { if (n && n.isDismissedMoment && n.isDismissedMoment() && n.getDismissedReason() !== 'credential_returned') fin(null); } catch (e) { /* 무시 */ } });
       }).catch(() => fin(null));
     });
     return silentP;
@@ -166,29 +183,39 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
   // ---------- 로그인, 가입 ----------
   function loadScript(src) { return new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = no; document.head.appendChild(s); }); }
 
-  function renderLogin(msg) {
+  // 구글 로그인 창(팝업)을 여는 동안 안내 표시. 화면을 막지 않고, 돌아오면(포커스·마우스·탭 전환) 바로 사라진다 (v1.17.4)
+  // 예전: 화면 전체를 30초 막음 + 돌아와도 포커스가 버튼(iframe)에 남아 안 풀림 → '로그인이 멈춘 것처럼' 보였다.
+  let lwOn = false, lwT = 0;
+  function loginWaitHide() { clearTimeout(lwT); if ($('#gbtn')) busyHide(); }
+  function loginWatch() {
+    if (lwOn) return; lwOn = true;
+    window.addEventListener('blur', () => setTimeout(() => {
+      const f = document.activeElement;
+      if (!f || f.tagName !== 'IFRAME' || !f.closest('#gbtn')) return;
+      busyShow('구글 로그인 창에서 계정을 선택해 주세요. 창이 안 보이면 버튼을 다시 눌러 주세요', false);
+      clearTimeout(lwT); lwT = setTimeout(loginWaitHide, 20000);
+    }, 0));
+    const back = () => { if (!$('#gbtn')) return; clearTimeout(lwT); lwT = setTimeout(loginWaitHide, 1500); };
+    window.addEventListener('focus', back);
+    document.addEventListener('pointermove', back);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) back(); });
+  }
+  function renderLogin(msg, again) {
     const name = CFG.APP_NAME || '라이브 전자결재';
     app.innerHTML = `<div class="center"><div class="card login"><div class="logo">LIVE</div><h1>${esc(name)}</h1>
       <p class="sub">회사 구글 계정(@liveorals.com, @liveliveh.com) 또는 지메일로 로그인하세요.<br>처음 로그인하면 최고관리자 승인 후 사용할 수 있어요.</p>
-      ${DEMO ? demoWho() : '<div id="gbtn"></div>'}${msg ? `<p class="err">${esc(msg)}</p>` : ''}
+      ${DEMO ? demoWho() : '<div id="gbtn"></div>'}${again && !DEMO ? '<p class="sub" id="relogin">로그인 시간이 지나 다시 확인하고 있어요. 바로 안 넘어가면 위 버튼을 눌러 주세요.</p>' : ''}${msg ? `<p class="err">${esc(msg)}</p>` : ''}
       ${DEMO ? (CFG.API_URL ? '<p><a href="./">회사 계정 로그인으로 돌아가기</a></p>' : '') : ''}</div></div>`;
     if (DEMO) return;
-    loadScript('https://accounts.google.com/gsi/client').then(() => {
-      google.accounts.id.initialize({ client_id: CFG.CLIENT_ID, callback: r => { setToken(r.credential); start(); }, auto_select: true, cancel_on_tap_outside: false });
+    if (silentP) gsiCancel(); // 진행 중이던 자동 로그인 요청과 겹치지 않게
+    gsiReady().then(() => {
+      if (!$('#gbtn')) return;
+      gsiCb = t => { loginWaitHide(); setToken(t); start(); };
       google.accounts.id.renderButton($('#gbtn'), { theme: 'outline', size: 'large', shape: 'pill', text: 'signin_with', locale: 'ko' });
+      gsiCancel();
       google.accounts.id.prompt();
-      // 구글 버튼은 다른 창(iframe)이라 클릭을 직접 알 수 없다 → 창이 포커스를 잃으면 '로그인 중' 표시로 중복 클릭을 막는다
-      const onBlur = () => {
-        const f = document.activeElement;
-        if (!f || f.tagName !== 'IFRAME' || !$('#gbtn')) return;
-        busyShow('로그인 중입니다. 구글 창에서 계정을 선택해 주세요', true);
-        document.body.classList.add('wait');
-        const back = () => { window.removeEventListener('focus', back); setTimeout(() => { if ($('#gbtn')) busyHide(); }, 2500); };
-        window.addEventListener('focus', back);
-        setTimeout(() => { if ($('#gbtn')) busyHide(); }, 30000);
-      };
-      window.addEventListener('blur', onBlur);
-    }).catch(() => toast('구글 로그인 모듈을 불러오지 못했습니다', true));
+      loginWatch();
+    }).catch(() => toast('구글 로그인 모듈을 불러오지 못했습니다. 새로고침해 주세요', true));
   }
   function demoWho() {
     return `<p><span class="demo">게스트 체험</span> 실제 회사 데이터가 아닌 가짜 데이터이고, 이 브라우저에만 저장됩니다. 누구로 들어갈까요? (들어간 뒤 로그아웃하면 다른 사람으로 바꿔 결재 흐름을 볼 수 있어요)</p>
@@ -2450,12 +2477,8 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
       catch (e) { app.innerHTML = '<div class="center"><p class="err">체험 모드 파일을 불러오지 못했습니다.</p></div>'; return; }
     }
     if (S.token) return start();
-    if (!DEMO && localStorage.getItem(TKEY)) { // 저장된 로그인이 만료됨 → 클릭 없이 갱신 시도
-      busy('로그인 확인 중…');
-      const t = await silentLogin();
-      if (t) { setToken(t); return start(); }
-    }
-    renderLogin();
+    // 저장된 로그인이 만료됨 → 로그인 화면을 바로 띄우고, 구글 자동 로그인이 되면 클릭 없이 넘어간다 (예전: 6초 '로그인 확인 중' 후 화면)
+    renderLogin('', !DEMO && !!localStorage.getItem(TKEY));
   })();
 })();
 

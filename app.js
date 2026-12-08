@@ -546,6 +546,7 @@
     // 결재 버튼은 결재라인 바로 아래 (직관적으로)
     const decide = [];
     if (c.reject) decide.push(`<button class="btn bad" data-a="reject">반려</button>`);
+    if (c.unreject) decide.push(`<button class="btn" data-a="unreject">반려 풀기</button>`);
     if (c.decide) decide.push(`<button class="btn" data-a="decide">전결</button>`);
     if (c.approve) decide.push(`<button class="btn pri" data-a="approve">${icon('check')} 승인</button>`);
     if (more.length) acts.push(`<div class="more-w"><button class="btn" data-a="more-toggle">더보기 ▾</button><div class="more-m">${more.join('')}</div></div>`);
@@ -561,7 +562,7 @@
         ${ro || d.status === 'draft' ? '' : docSummary(g)}
         ${g.share ? `<div class="shr"><span class="chip">${icon('shield')} ${esc(g.share.org || '')} · ${esc(g.share.visLabel)}</span>${g.share.with.map(w => `<span class="chip">${esc(w.kind)}: ${esc(w.name)}</span>`).join('')}${c.share ? '<button class="btn sm" data-a="share-edit">공유 설정</button>' : ''}</div>` : ''}
         ${line ? `<div class="line">${line}</div>` : ''}
-        ${!ro && decide.length ? `<div class="decide-bar">${c.approve ? '<span class="dz-t">내 결재 차례예요</span>' : '<span class="dz-t">최종 승인 전이라 반려할 수 있어요</span>'}<span class="grow"></span>${decide.join('')}</div>` : ''}
+        ${!ro && decide.length ? `<div class="decide-bar">${c.approve ? '<span class="dz-t">내 결재 차례예요</span>' : c.unreject ? '<span class="dz-t">반려를 풀면 다시 결재할 수 있어요</span>' : '<span class="dz-t">최종 승인 전이라 반려할 수 있어요</span>'}<span class="grow"></span>${decide.join('')}</div>` : ''}
         <dl class="fields">${fields}</dl>
         ${(g.related || []).length ? `<h4>연관 문서 ${g.related.length}</h4><div class="rel">${g.related.map(x => `<a href="#/doc/${esc(x.docId)}" data-a="open-rel" data-id="${esc(x.docId)}"><div><b>${esc(x.title || '(제목 없음)')}</b><small>${esc(x.dir)} · ${esc(x.formName)} · ${esc(x.docNo)}</small></div><span class="badge b-${x.status}">${ST[x.status] || x.status}</span></a>`).join('')}</div>${ro ? '' : '<p class="sub" style="font-size:12px;margin:6px 0 0">누르면 오른쪽에 나란히 열려요 (PC)</p>'}` : ''}
         ${d.source === 'legacy' ? `<p class="hint">마이라이브에서 <b>복사</b>한 문서입니다 (원본 번호 ${esc(d.legacyNo)}). 이전 기록이라 결재·알림·대시보드 통계에는 포함되지 않아요. 원본 첨부파일은 마이라이브에 있습니다.</p>` : ''}
@@ -2103,6 +2104,7 @@
     'dash-recopy': async b => { const g = await run(() => api('get', { docId: b.dataset.id }), b); if (!g) return; S.doc = g; ACT.copy(); },
     'more-toggle': b => { const w = b.closest('.more-w'); document.querySelectorAll('.more-w.open').forEach(x => { if (x !== w) x.classList.remove('open'); }); w.classList.toggle('open'); },
     undo: async b => { document.querySelectorAll('.more-w.open').forEach(x => x.classList.remove('open')); const v = await ask('내 승인을 풀까요?', { text: '최종 승인 전이라 되돌릴 수 있어요. 내 결재가 다시 "결재 안 함"으로 바뀌고, 다음 차례로 넘어갔던 결재는 나에게 돌아옵니다.', placeholder: '사유 (선택)', ok: '승인 풀기', bad: true }); if (v === null) return; afterAct(await run(() => api('act', { docId: S.doc.doc.docId, op: 'undo', comment: v }), b), '승인을 풀었습니다'); },
+    unreject: async b => { const v = await ask('반려를 풀까요?', { text: '문서가 다시 진행 중으로 바뀌고, 반려했던 결재 차례가 다시 나에게 돌아옵니다. 이미 승인한 앞 단계는 그대로입니다.', placeholder: '사유 (선택)', ok: '반려 풀기' }); if (v === null) return; afterAct(await run(() => api('act', { docId: S.doc.doc.docId, op: 'unreject', comment: v }), b), '반려를 풀었습니다'); },
     reject: async b => { const v = await ask('반려 사유', { required: true, placeholder: '기안자가 고칠 수 있게 구체적으로 적어 주세요', ok: '반려', bad: true }); if (v === null) return; afterAct(await run(() => api('act', { docId: S.doc.doc.docId, op: 'reject', comment: v }), b), '반려했습니다', true); },
     decide: async b => { const v = await ask('전결할까요?', { text: '남은 결재 단계는 생략됩니다. 재무 협조는 그대로 진행됩니다.', placeholder: '의견 (선택)', ok: '전결' }); if (v === null) return; afterAct(await run(() => api('act', { docId: S.doc.doc.docId, op: 'decide', comment: v }), b), '전결했습니다', true); },
     withdraw: async b => { const v = await ask('회수할까요?', { input: false, ok: '회수', bad: true, text: '최종 승인 전이면 이미 승인한 사람이 있어도 회수할 수 있어요. 회수한 문서는 "복제해서 작성"으로 다시 올릴 수 있습니다.' }); if (v === null) return; afterAct(await run(() => api('withdraw', { docId: S.doc.doc.docId }), b), '회수했습니다'); },

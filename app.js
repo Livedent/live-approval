@@ -2421,7 +2421,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
       const ed = S.org.edits, emails = Object.keys(ed); if (!emails.length) return;
       const appr = emails.filter(e => { const u = S.org.users.find(x => x.email === e); return u && u.status === 'pending' && ed[e].status === 'active'; }).length;
       const left = emails.filter(e => ed[e].status === 'left').length;
-      const v = await ask(emails.length + '명의 변경을 저장할까요?', { input: false, ok: '전체 저장', text: (appr ? '승인 ' + appr + '명: 각자에게 승인 메일이 가고 바로 로그인할 수 있어요. ' : '') + (left ? '퇴사 ' + left + '명: 로그인과 공유 드라이브 권한이 막혀요. ' : '') + '부서나 권한이 바뀌면 공유 드라이브 권한도 함께 맞춰져요.' });
+      const v = await ask(emails.length + '명의 변경을 저장할까요?', { input: false, ok: '전체 저장', text: (appr ? '승인 ' + appr + '명: 각자에게 승인 메일이 가고 바로 로그인할 수 있어요. ' : '') + (left ? '퇴사 ' + left + '명: 로그인과 공유 드라이브 권한이 막히고, 결재선·부서장·내 결재선·플로우 멘션에서 빠지며 진행 중 문서의 결재 차례는 생략돼요. ' : '') + '부서나 권한이 바뀌면 공유 드라이브 권한도 함께 맞춰져요.' });
       if (v === null) return;
       const items = emails.map(e => ({ email: e, patch: { teamId: ed[e].teamId, title: ed[e].title, roles: ed[e].roles, isLeader: ed[e].leader, status: ed[e].status } }));
       const r = await run(() => api('adminUpdateUsers', { items }), b);
@@ -2430,6 +2430,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
       await orgBoot(); await renderOrg('people');
       if (r.errors.length) await ask('일부는 저장하지 못했어요', { input: false, ok: '확인', text: r.errors.join('\n') });
       else toast(r.saved + '명을 저장했습니다');
+      if ((r.leave || []).length) await ask('퇴사 처리로 함께 정리한 내용', { input: false, ok: '확인', text: r.leave.map(x => x.name + ': ' + x.text + (x.warn && x.warn.length ? '\n  ※ ' + x.warn.join('\n  ※ ') : '')).join('\n') });
     },
     'u-approve': async b => { const e = b.closest('[data-u]').dataset.u; if (await run(() => api('adminBulk', { emails: [e], op: 'approve' }), b)) { toast('승인했습니다. 메일로 알려 드렸어요'); await orgBoot(); renderOrg('people'); } },
     'u-approve-sel': async b => { const emails = $$('[data-usel]:checked').map(x => x.dataset.usel); if (!emails.length) return; const r = await run(() => api('adminBulk', { emails, op: 'approve' }), b); if (r) { toast(r.done + '명을 승인했습니다'); await orgBoot(); renderOrg('people'); } },

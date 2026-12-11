@@ -76,14 +76,14 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
 
   // ---------- API ----------
   // ---------- 처리 중 표시 (모래시계) ----------
-  const READS = new Set(['userLog', 'drivesStatus', 'me', 'boot', 'list', 'get', 'dashboard', 'teams', 'orgChart', 'adminUsers', 'notifyStatus', 'requests', 'req', 'guides', 'file', 'guideLog']);
+  const READS = new Set(['mapGet', 'userLog', 'drivesStatus', 'me', 'boot', 'list', 'get', 'dashboard', 'teams', 'orgChart', 'adminUsers', 'notifyStatus', 'requests', 'req', 'guides', 'file', 'guideLog']);
   const HOURGLASS = '<svg class="hg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2h12M6 22h12M7 2v4.5a5 5 0 0 0 2 4L12 12l-3 1.5a5 5 0 0 0-2 4V22M17 2v4.5a5 5 0 0 1-2 4L12 12l3 1.5a5 5 0 0 1 2 4V22"/></svg>';
   const ACT_MSG = { upload: '파일을 올리는 중입니다', file: '파일을 받는 중입니다', submit: '상신하는 중입니다', save: '임시저장하는 중입니다', act: '결재 처리 중입니다', bulkApprove: '일괄 승인 중입니다',
     withdraw: '회수하는 중입니다', remove: '삭제하는 중입니다', comment: '댓글을 올리는 중입니다', addApprover: '결재자를 추가하는 중입니다', shareSet: '공개 범위를 바꾸는 중입니다',
     docEdit: '문서를 고치고 발송리스트에 반영하는 중입니다', shipResync: '발송리스트에 다시 쓰는 중입니다', shipCheck: '발송리스트 연결을 확인하는 중입니다',
-    drivesSync: '공유 드라이브를 만들고 권한을 맞추는 중입니다. 1~3분 걸릴 수 있어요', adminBulk: '승인 처리 중입니다 (공유 드라이브 권한 포함)', adminUpdateUser: '저장하는 중입니다 (공유 드라이브 권한 포함)', adminUpdateUsers: '인원 정보를 저장하는 중입니다 (공유 드라이브 권한 포함)',
+    drivesSync: '공유 드라이브를 만들고 권한을 맞추는 중입니다. 1~3분 걸릴 수 있어요', adminBulk: '승인 처리 중입니다 (공유 드라이브 권한 포함)', adminUpdateUser: '저장하는 중입니다 (공유 드라이브 권한 포함)', mapLink: '연결을 저장하는 중입니다', mapReqSave: '매칭 요청을 저장하는 중입니다', mapReqSet: '처리 중입니다', mapIgnore: '저장하는 중입니다', adminUpdateUsers: '인원 정보를 저장하는 중입니다 (공유 드라이브 권한 포함)',
     teamSave: '부서를 저장하는 중입니다 (공유 드라이브 포함)', orgSave: '저장하는 중입니다', attachFolderSave: '폴더를 지정하는 중입니다', notifyTest: '테스트 알림을 보내는 중입니다', prefsSave: '저장하는 중입니다', lineSave: '결재선을 저장하는 중입니다', guideSave: '규칙을 저장하는 중입니다' };
-  const READ_MSG = { dashboard: '대시보드를 불러오는 중…', list: '문서 목록을 불러오는 중…', get: '문서를 불러오는 중…', orgChart: '조직도를 불러오는 중…', adminUsers: '인원 목록을 불러오는 중…', file: '파일을 불러오는 중…', boot: '불러오는 중…', me: '로그인 확인 중…' };
+  const READ_MSG = { mapGet: '상품 매핑 데이터를 불러오는 중…', dashboard: '대시보드를 불러오는 중…', list: '문서 목록을 불러오는 중…', get: '문서를 불러오는 중…', orgChart: '조직도를 불러오는 중…', adminUsers: '인원 목록을 불러오는 중…', file: '파일을 불러오는 중…', boot: '불러오는 중…', me: '로그인 확인 중…' };
   let busyN = 0, busyW = 0, busyT = null, busyAct = '', busySince = 0;
   function busyShow(msg, block) {
     let el = document.getElementById('busy');
@@ -252,7 +252,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
   function loadSnap() { if (DEMO) return null; try { const o = JSON.parse(localStorage.getItem(SNAP) || 'null'); return o && o.email === tokenEmail() && o.boot ? o : null; } catch (e) { return null; } }
   function saveSnap() { if (DEMO || !S.boot) return; try { localStorage.setItem(SNAP, JSON.stringify({ email: tokenEmail(), at: Date.now(), boot: S.boot, dash: S.dash || null })); } catch (e) { /* 용량 초과 등은 무시 */ } }
   function clearSnap() { try { localStorage.removeItem(SNAP); } catch (e) { /* 무시 */ } }
-  function firstHash() { if (!/^#\/(doc|req|rules|report|org)\b/.test(location.hash) && location.hash !== '#/dashboard') history.replaceState(null, '', '#/dashboard'); }
+  function firstHash() { if (!/^#\/(doc|req|rules|report|org|map)\b/.test(location.hash) && location.hash !== '#/dashboard') history.replaceState(null, '', '#/dashboard'); }
   async function start() {
     const snap = loadSnap();
     if (snap) { S.boot = snap.boot; S.dash = snap.dash; S.fromSnap = true; renderShell(); firstHash(); route(); }
@@ -290,6 +290,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
           <nav><a href="#/box/all" data-box="all">${icon('inbox')}전체 문서<small class="nb">공유받은 문서 포함</small></a>
             ${b.guest ? '' : `<a href="#/box/sample" data-box="sample">${icon('book')}예시 문서<small class="nb">작성 참고용</small></a><a href="#/box/legacy" data-box="legacy">${icon('inbox')}복사 문서<small class="nb">마이라이브에서 복사</small></a>`}
                         <a href="#/lines" data-v="lines">${icon('check')}내 결재선</a>
+            ${b.prodMap ? `<a href="#/map" data-v="map">${icon('link')}상품 매핑<small class="nb">이카운트·이지어드민 매칭</small></a>` : ''}
             ${b.guest ? '' : `<a href="#/org" data-v="org">${icon('org')}조직도</a>`}</nav>
           ${(isMe('admin') || S.boot.canHr) ? `<a class="adminbtn" href="#/admin" data-v="admin">${icon('shield')}<span>관리자 모드<small>최고관리자만 보여요</small></span>${b.adminPending ? `<em>${b.adminPending}</em>` : ''}</a>` : ''}
           <div class="me"><b>${esc(b.me.name)}</b><span>${esc(b.me.company)} · ${esc(b.me.team)} ${esc(b.me.title)}</span><span><button class="link" data-a="logout">로그아웃</button></span></div>
@@ -323,6 +324,9 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
   }
   function closeDrawer() { document.body.classList.remove('drawer'); }
 
+  // v0.19 상품 매핑 화면(prodmap.js)에 공통 도구를 넘긴다
+  window.LA = { api, run, esc, toast, ask, icon, $, $$, S, isMe };
+
   // ---------- 화면 이동 ----------
   function route() {
     if (!S.boot) return;
@@ -338,6 +342,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     if (h[0] === 'requests') return renderRequests();
     if (h[0] === 'req' && h[1]) { if (S.view === 'requests' && S.rq.loaded) return openReq(h[1]); return renderRequests(h[1]); }
     if (h[0] === 'lines') return renderLines();
+    if (h[0] === 'map') { if (!(S.boot.prodMap && window.ProdMapUI)) return location.replace('#/dashboard'); S.view = 'map'; markNav(); closePanel(); return window.ProdMapUI.render(h[1]); }
     const box = h[0] === 'box' && h[1] ? h[1] : 'todo';
     closePanel();
     if (S.view === 'list' && S.box === box && S.listed) return;

@@ -1,0 +1,101 @@
+/* v0.19 상품 매핑 (#/map) — 이지어드민 화면 느낌: 회색 검색칸 + 촘촘한 표 */
+.pm { font-size: 12.5px; color: #222; }
+.pm .grow { flex: 1; }
+.pm-head { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 8px; flex-wrap: wrap; }
+.pm-head h2 { font-size: 18px; }
+.pm-head h2 small { font-size: 12px; font-weight: 400; margin-left: 6px; }
+.pm-crumb { margin: 4px 0 0; color: #6b7280; font-size: 12px; }
+.pm-sum { display: flex; gap: 4px; align-items: center; }
+.pm-tabs { display: flex; gap: 2px; border-bottom: 2px solid #3b5998; margin: 6px 0 10px; flex-wrap: wrap; }
+.pm-tabs a { padding: 7px 16px; background: #eef1f6; color: #333; border: 1px solid #cfd6e3; border-bottom: none; border-radius: 4px 4px 0 0; font-weight: 600; font-size: 13px; }
+.pm-tabs a.on { background: #3b5998; color: #fff; border-color: #3b5998; }
+.pm-tabs a em { font-style: normal; background: #e03131; color: #fff; border-radius: 9px; padding: 0 6px; font-size: 11px; margin-left: 2px; }
+.pm-tabs a em.b { background: #1c7ed6; }
+/* 검색칸 */
+.pm-search { background: #f7f8fa; border: 1px solid #d5dae3; border-radius: 3px; padding: 0; margin-bottom: 8px; }
+.pm-search h3 { margin: 0; padding: 8px 10px; font-size: 13px; background: #eef1f6; border-bottom: 1px solid #d5dae3; }
+.pm-search table { width: 100%; border-collapse: collapse; }
+.pm-search th { width: 120px; text-align: left; background: #eef1f6; color: #333; font-weight: 600; padding: 6px 10px; border-bottom: 1px solid #e3e7ee; border-right: 1px solid #e3e7ee; white-space: nowrap; vertical-align: top; }
+.pm-search th small { display: block; font-weight: 400; color: #888; font-size: 11px; }
+.pm-search td { padding: 5px 8px; border-bottom: 1px solid #e3e7ee; }
+.pm-search input, .pm-search select, .pm-search textarea, .pm select { height: 26px; border: 1px solid #c4cad6; border-radius: 2px; padding: 0 6px; font-size: 12px; background: #fff; margin: 1px 4px 1px 0; max-width: 100%; }
+.pm-search textarea { height: auto; width: 100%; padding: 4px 6px; }
+.pm-search input { width: 180px; }
+.pm-search input.w2 { width: 280px; }
+.pm-search input.w3 { width: 100%; max-width: 560px; }
+.pm-sbtn { padding: 7px 10px; display: flex; gap: 6px; justify-content: center; background: #f2f4f7; }
+.pm-btn { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 12px; border: 1px solid #b8c0cc; background: #fff; border-radius: 3px; font-size: 12px; font-weight: 600; cursor: pointer; color: #333; white-space: nowrap; }
+.pm-btn:hover { background: #f1f3f6; }
+.pm-btn.pri { background: #3b6fd8; border-color: #2f5fc4; color: #fff; }
+.pm-btn.pri:hover { background: #2f5fc4; }
+.pm-btn .ico { width: 14px; height: 14px; }
+.pm-mini { display: inline-block; height: 22px; line-height: 20px; padding: 0 8px; border: 1px solid #b8c0cc; background: #f4f5f7; border-radius: 2px; font-size: 11.5px; cursor: pointer; color: #333; white-space: nowrap; margin: 1px 2px; }
+.pm-mini.pri { background: #3b6fd8; border-color: #2f5fc4; color: #fff; }
+.pm-bar { display: flex; align-items: center; gap: 6px; padding: 6px 2px; flex-wrap: wrap; }
+.pm-note { background: #fffbe6; border: 1px solid #f1e3a6; color: #5c4a00; padding: 7px 10px; border-radius: 3px; margin: 6px 0; line-height: 1.55; }
+.pm-ck { display: inline-flex; gap: 4px; align-items: center; }
+/* 표 */
+.pm-grid-wrap { overflow: auto; border: 1px solid #c9d0db; max-height: calc(100vh - 290px); background: #fff; }
+.pm-grid { border-collapse: collapse; width: 100%; min-width: 1100px; }
+.pm-grid th { position: sticky; top: 0; z-index: 1; background: #e4e9f1; color: #222; font-weight: 700; padding: 6px 6px; border: 1px solid #c9d0db; white-space: nowrap; font-size: 12px; }
+.pm-grid td { border: 1px solid #dde2ea; padding: 4px 6px; vertical-align: middle; }
+.pm-grid tr.z td { background: #fafbfc; }
+.pm-grid td.c { text-align: center; white-space: nowrap; }
+.pm-grid td.t { max-width: 260px; word-break: keep-all; }
+.pm-grid td.opt { max-width: 320px; font-size: 11.5px; color: #444; }
+.pm-grid select { max-width: 280px; }
+.pm-grid tr.pm-dirty td { background: #e7f0ff !important; }
+.pm-grid tr.pm-ignd td { opacity: .55; }
+.pm-red, .pm-grid td.pm-red { color: #d6336c; font-weight: 600; }
+.pm-iss td:nth-child(3) { min-width: 320px; }
+.pm-sets { margin-top: 4px; padding: 4px 6px; background: #f6f7f9; border-left: 3px solid #f08c00; font-size: 11.5px; }
+.pm-sets div + div { margin-top: 2px; }
+.pm-fix { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+.pm-fix .sub { font-size: 11px; margin: 0 2px; }
+.pm-fix select { max-width: 240px; }
+/* 배지 */
+.pm-b { display: inline-block; padding: 1px 6px; border-radius: 3px; font-size: 11px; font-weight: 700; white-space: nowrap; }
+.pm-b-err { background: #ffe3e3; color: #c92a2a; }
+.pm-b-warn { background: #fff3bf; color: #a05a00; }
+.pm-b-todo { background: #e7f5ff; color: #1864ab; }
+.pm-b-ok { background: #ebfbee; color: #2b8a3e; }
+/* 오류 카드 */
+.pm-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; margin-bottom: 8px; }
+.pm-card { text-align: left; border: 1px solid #d5dae3; border-left: 4px solid #adb5bd; background: #fff; padding: 7px 9px; border-radius: 3px; cursor: pointer; display: grid; gap: 1px; }
+.pm-card b { font-size: 18px; }
+.pm-card span { font-weight: 600; font-size: 12px; }
+.pm-card small { font-size: 11px; }
+.pm-card.err { border-left-color: #e03131; } .pm-card.err b { color: #c92a2a; }
+.pm-card.warn { border-left-color: #f08c00; } .pm-card.warn b { color: #a05a00; }
+.pm-card.todo { border-left-color: #1c7ed6; } .pm-card.todo b { color: #1864ab; }
+.pm-card.zero { opacity: .5; }
+.pm-card.on { outline: 2px solid #3b6fd8; }
+/* 신규 매칭 */
+.pm-two { display: grid; grid-template-columns: minmax(420px, 560px) minmax(0, 1fr); gap: 10px; align-items: start; }
+.pm-items { width: 100%; border-collapse: collapse; }
+.pm-items th { background: #f1f3f6; font-weight: 600; padding: 3px 4px; border: 1px solid #e3e7ee; font-size: 11.5px; }
+.pm-items td { padding: 2px 3px; border: 1px solid #eef0f4; }
+.pm-items select { width: 100%; max-width: 280px; }
+.pm-items input[type=number] { width: 60px; }
+.pm-savebar { position: sticky; bottom: 0; display: flex; gap: 8px; align-items: center; justify-content: flex-end; background: #1f2a44; color: #fff; padding: 8px 12px; margin-top: 8px; border-radius: 4px; }
+.pm-savebar .pm-btn { height: 30px; }
+/* 불러오기 */
+.pm-srcs { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; }
+.pm-src { border: 1px solid #d5dae3; background: #fff; padding: 10px 12px; border-radius: 4px; display: grid; gap: 2px; }
+.pm-src em { font-style: normal; font-size: 22px; font-weight: 800; color: #3b5998; }
+.pm-src span { font-size: 12px; }
+.pm-src small { color: #888; }
+@media (max-width: 1099px) { .pm-two { grid-template-columns: 1fr; } .pm-search input, .pm-search input.w2 { width: 100%; } .pm-search th { width: 92px; } }
+/* 기본 style.css 의 큰 입력칸을 이지어드민처럼 작게 */
+.pm .pm-search input, .pm .pm-search select { height: 28px !important; min-height: 0 !important; padding: 0 8px !important; border-radius: 2px !important; font-size: 12.5px !important; display: inline-block; width: 200px; margin: 2px 4px 2px 0 !important; box-shadow: none !important; }
+.pm .pm-search input.w2 { width: 300px; } .pm .pm-search input.w3 { width: 100%; max-width: 560px; }
+.pm .pm-search select { width: auto; min-width: 140px; }
+.pm .pm-search th { width: 110px; padding: 6px 10px; vertical-align: middle; }
+.pm .pm-search td { padding: 4px 8px; vertical-align: middle; }
+.pm .pm-grid select, .pm .pm-fix select, .pm .pm-items select, .pm .pm-items input { height: 26px !important; min-height: 0 !important; padding: 0 6px !important; font-size: 12px !important; border-radius: 2px !important; }
+/* 신규 매칭: 입력칸 위, 요청 목록 아래 (겹침 방지) */
+.pm .pm-two { grid-template-columns: minmax(0, 1fr); }
+.pm .pm-two > * { min-width: 0; }
+.pm .pm-two > :first-child { max-width: 980px; }
+.pm .pm-search textarea, .pm .pm-search input.w3 { width: 100% !important; max-width: 100% !important; box-sizing: border-box; }
+.pm .pm-items input[type=number] { width: 70px !important; }

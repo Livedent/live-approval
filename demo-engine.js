@@ -19,25 +19,37 @@
 var VERSION = '0.3.0';
 
 // 로그인만 되어 있으면 쓸 수 있는 동작 (가입 전 단계)
-var PUBLIC_ACTIONS = { me: 1, teams: 1, register: 1 };
+var PUBLIC_ACTIONS = { me: 1, teams: 1, register: 1, login: 1 };
 // 데이터를 바꾸는 동작은 잠금(LockService) 안에서 실행
 var WRITE_ACTIONS = {
-  payMasterSync: 1, payMasterCreate: 1, payMasterLink: 1,
+  payMasterSync: 1, payMasterCreate: 1, payMasterLink: 1, certRequest: 1, certIssue: 1, sealUpload: 1, hrSet: 1,
   register: 1, save: 1, submit: 1, act: 1, bulkApprove: 1, withdraw: 1, addApprover: 1,
-  comment: 1, remove: 1, lineSave: 1, lineDelete: 1, adminUpdateUser: 1, adminBulk: 1, teamSave: 1, orgSave: 1, visReset: 1, optionsImport: 1, costRun: 1, legacyImport: 1, cfgSet: 1, attachFolderSave: 1, docEdit: 1, adminUpdateUsers: 1, sampleLoad: 1, sampleClear: 1, notifyMute: 1, shipFlowSet: 1, flowDocSet: 1, mailSet: 1, dbFlush: 1, shipFinanceClean: 1, shipLineSet: 1, notifyUserSet: 1, flowMatch: 1, shipFlowTest: 1, reqFlowTest: 1, legacyCheck: 1, legacyImport: 1, legacyClear: 1, drivesSync: 1, drivesFind: 1, drivesMigrate: 1, drivesDeleteOld: 1, shipCheck: 1, shipResync: 1, shipCleanClosed: 1, shareSet: 1, prefsSave: 1, guideSave: 1, reqSave: 1, reqAct: 1
+  comment: 1, remove: 1, lineSave: 1, lineDelete: 1, adminUpdateUser: 1, adminBulk: 1, teamSave: 1, orgSave: 1, visReset: 1, optionsImport: 1, costRun: 1, legacyImport: 1, cfgSet: 1, attachFolderSave: 1, docEdit: 1, adminUpdateUsers: 1, sampleLoad: 1, sampleClear: 1, notifyMute: 1, shipFlowSet: 1, flowDocSet: 1, mailSet: 1, dbFlush: 1, shipFinanceClean: 1, shipLineSet: 1, notifyUserSet: 1, flowMatch: 1, shipFlowTest: 1, reqFlowTest: 1, legacyCheck: 1, legacyImport: 1, legacyClear: 1, drivesSync: 1, drivesFind: 1, drivesMigrate: 1, drivesDeleteOld: 1, shipCheck: 1, shipResync: 1, shipCleanClosed: 1, shareSet: 1, prefsSave: 1, guideSave: 1, reqSave: 1, reqAct: 1, addrSave: 1, addrDelete: 1,
+  mapImport: 1, mapLink: 1, mapReqSave: 1, mapReqSet: 1, mapIgnore: 1, mapSetup: 1, stepSkipPerson: 1, userLeaveSync: 1, b2bSetup: 1
 };
 
 var ROUTES = {
   me: function (d, c) { return { email: c.email, name: c.name, user: c.user ? Engine.publicUser(c.user) : null }; },
+  // v0.21 로그인 키: 구글 확인(처음 한 번) 뒤 서버가 서명한 30일 키를 준다. 쓰는 동안 하루마다 자동 연장 (doPost sess)
+  login: function (d, c) { return { token: issueSession_(c.email, c.name), days: sessDays_() }; },
+  sessionRevoke: function (d, c) { return sessionRevoke_(d, c); },
   teams: function () { return Org.publicTeams(); },
   register: function (d, c) { return Org.register(d, c); },
-  boot: function (d, c) { var b = Engine.boot(c); if (d.withDash && !b.guest) b.dash = Dash.mine(d, c); return b; },
+  boot: function (d, c) { var b = Engine.boot(c); if (d.withDash && !b.guest) b.dash = Dash.mine(d, c); if (typeof ProdMap !== 'undefined') b.prodMap = ProdMap.bootInfo(c); return b; },
   payMasterGet: function (d, c) { return PayMaster.get(d, c); },
   payMasterSync: function (d, c) { return PayMaster.sync(d, c); },
   payMasterCreate: function (d, c) { return PayMaster.create(d, c); },
   payMasterLink: function (d, c) { return PayMaster.link(d, c); },
   payMasterShare: function (d, c) { return PayMaster.share(d, c); },
-  formsUpgrade: function (d, c) { if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다'); var r = upgradeForms14_(); Db.flush(); return r; },
+  formsUpgrade: function (d, c) { if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다'); var r = upgradeForms14_(); var r22 = upgradeForms22_(); var r23 = upgradeCert23_(); Db.flush(); return { forms14: r, forms22: r22, forms23: r23 }; },
+  sealUpload: function (d, c) { return Cert.sealUpload(d, c); },
+  hrList: function (d, c) { return Cert.hrList(d, c); },
+  hrSet: function (d, c) { return Cert.hrSet(d, c); },
+  certRequest: function (d, c) { return Cert.request(d, c); },
+  certMine: function (d, c) { return Cert.mine(d, c); },
+  certQueue: function (d, c) { return Cert.queue(d, c); },
+  certIssue: function (d, c) { return Cert.issue(d, c); },
+  certDownload: function (d, c) { return Cert.download(d, c); },
   dbFlush: function (d, c) { if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다'); Db.flush(); return { ok: true }; },
   list: function (d, c) { return Engine.list(d, c); },
   get: function (d, c) { return Engine.getDoc(d.docId, c); },
@@ -68,6 +80,8 @@ var ROUTES = {
   flowMatch: function (d, c) { return Notify.flowMatch(c); },
   notifyUserSet: function (d, c) { return Notify.userSet(d, c); },
   shipLineSet: function (d, c) { return Engine.shipLineSet(d, c); },
+  stepSkipPerson: function (d, c) { return Engine.skipPerson(d, c); },
+  userLeaveSync: function (d, c) { return Engine.leaveSync(d, c); },
   shipFinanceClean: function (d, c) { return Engine.shipFinanceClean(d, c); },
   mailSet: function (d, c) { if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다'); if (d.off !== undefined) Db.setCfg('mailOff', d.off ? '1' : '', '메일 알림 끔: 1=플로우로 받는 사람에게는 메일을 보내지 않음 (플로우 계정이 없는 사람만 메일)'); var all = Db.rows('Users').filter(function (u) { return u.status === 'active' && !Org.isGuest(u); }); return { off: String(Db.cfg('mailOff', '')) === '1', mailOnly: all.filter(function (u) { return !Notify.flowReachable(u.email); }).map(function (u) { return u.name; }) }; },
   flowDocSet: function (d, c) { if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다'); if (d.on !== undefined) Db.setCfg('flowDocOn', d.on ? '1' : '', '결재 알림(요청·반려·완료 등)을 플로우 알림봇 개인 메시지로도 보냄: 1=켜짐'); return { on: String(Db.cfg('flowDocOn', '')) === '1', reqOn: String(Db.cfg('reqFlowOn', '1')) !== '0', key: !!prop_('FLOW_API_KEY'), bot: !!prop_('FLOW_BOT_ID') }; },
@@ -104,7 +118,21 @@ var ROUTES = {
   requests: function (d, c) { return Engine.requests(d, c); },
   reqGet: function (d, c) { return Engine.reqGet(d, c); },
   reqSave: function (d, c) { return Engine.reqSave(d, c); },
-  reqAct: function (d, c) { return Engine.reqAct(d, c); }
+  reqAct: function (d, c) { return Engine.reqAct(d, c); },
+  // v0.18.4 내 주소록 (출고요청서 자주 보내는 곳)
+  addrList: function (d, c) { return Ship.addrs(c); },
+  addrSave: function (d, c) { return Ship.addrSave(d, c); },
+  addrDelete: function (d, c) { return Ship.addrDelete(d, c); },
+  // v0.19 상품 매핑 (이카운트 ↔ 이지어드민 ↔ 판매처 매칭, server/ProdMap.gs)
+  mapGet: function (d, c) { return ProdMap.get(d, c); },
+  mapImport: function (d, c) { return ProdMap.importAll(d, c); },
+  mapLink: function (d, c) { return ProdMap.link(d, c); },
+  mapReqSave: function (d, c) { return ProdMap.reqSave(d, c); },
+  mapReqSet: function (d, c) { return ProdMap.reqSet(d, c); },
+  mapIgnore: function (d, c) { return ProdMap.ignore(d, c); },
+  mapSetup: function (d, c) { return ProdMap.setup(d, c); },
+  // v0.20 공동구매 발주 서식 만들기·결재자 확인 (최고관리자)
+  b2bSetup: function (d, c) { if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다'); return { form: B2b.ensureForm(), approvers: B2b.approvers(), secret: !!prop_('B2B_SECRET'), portal: !!prop_('B2B_PORTAL_URL') }; }
 };
 
 function doGet() {
@@ -118,6 +146,10 @@ function doPost(e) {
   try { req = JSON.parse(e.postData.contents); } catch (x) { return json_({ ok: false, error: 'bad_request' }); }
   var lock = null;
   try {
+    if (req.action === 'b2bIntake' || req.action === 'b2bStatus') { // v0.20 B2B 발주 접수함(별도 웹앱)에서 오는 서버 간 호출: 구글 로그인 대신 공유 비밀값 (server/B2b.gs)
+      if (req.action === 'b2bIntake') { lock = LockService.getScriptLock(); lock.waitLock(20000); }
+      return json_({ ok: true, data: B2b.serve(req) });
+    }
     var auth = verifyToken_(req.token); PROF_.push('auth ' + (Date.now() - T0) + 'ms');
     var fn = ROUTES[req.action];
     if (!fn) throw err_('unknown_action', '알 수 없는 요청입니다');
@@ -131,7 +163,10 @@ function doPost(e) {
     if (!PUBLIC_ACTIONS[req.action] && (!user || user.status !== 'active')) throw err_('not_active', '관리자 승인 후 사용할 수 있습니다');
     var ctx = { email: auth.email, name: auth.name, user: user };
     var T1 = Date.now(); var out = fn(req.data || {}, ctx); PROF_.push('fn ' + (Date.now() - T1) + 'ms', 'total ' + (Date.now() - T0) + 'ms');
-    return json_(req.prof ? { ok: true, data: out, _prof: PROF_ } : { ok: true, data: out });
+    var resp = req.prof ? { ok: true, data: out, _prof: PROF_ } : { ok: true, data: out };
+    // 구글 토큰으로 온 요청(옛 화면·처음 로그인)이나 하루 넘은 로그인 키는 새 키로 바꿔 준다 → 쓰는 동안은 만료되지 않음
+    if (req.action !== 'login' && (auth.via === 'google' || auth.renew)) resp.sess = issueSession_(auth.email, auth.name);
+    return json_(resp);
   } catch (x) {
     if (!x.code) console.error(x && x.stack ? x.stack : x);
     return json_({ ok: false, error: x.code || 'server_error', message: x.code ? x.message : '서버 오류: ' + (x.message || x) });
@@ -148,6 +183,7 @@ var COMPANY_DOMAINS = ['liveorals.com', 'liveliveh.com'];
 var GMAIL_DOMAINS = ['gmail.com', 'googlemail.com'];
 function verifyToken_(token) {
   if (!token) throw err_('auth_required', '로그인이 필요합니다');
+  if (String(token).indexOf(SESS_PREFIX) === 0) return verifySession_(token);
   var key = 'tok:' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, token)).slice(0, 40);
   var cache = CacheService.getScriptCache();
   var hit = cache.get(key);
@@ -164,10 +200,61 @@ function verifyToken_(token) {
   var gmail = GMAIL_DOMAINS.indexOf(domain) >= 0 && !hd;
   if (!company && !gmail) throw err_('auth_domain', '지메일(@gmail.com) 또는 회사 계정(@liveorals.com, @liveliveh.com)으로만 로그인할 수 있습니다');
   // guestMode=auto 이면 지메일 처음 로그인 사람은 승인 없이 게스트 공간으로 (기본값 off = 최고관리자 승인)
-  var out = { email: email, name: t.name || email, guest: gmail && String(Db.cfg('guestMode', 'off')) === 'auto' };
+  var out = { email: email, name: t.name || email, guest: gmail && String(Db.cfg('guestMode', 'off')) === 'auto', via: 'google' };
   var ttl = Math.max(60, Math.min(3000, Number(t.exp) - Math.floor(Date.now() / 1000) - 60));
   cache.put(key, JSON.stringify(out), ttl);
   return out;
+}
+
+/**
+ * v0.21 로그인 키 (MCP 연결처럼 '한 번 허용 → 계속 로그인').
+ * 모양: las.<내용 base64url>.<서명 base64url>. 내용 = {email, name, iat, exp} (JWT처럼 화면이 email·exp를 읽을 수 있음).
+ * 서명 = HMAC-SHA256(내용, 스크립트 속성 SESSION_SECRET, 없으면 처음 쓸 때 자동 생성). 비밀값을 바꾸면 모든 키가 무효.
+ * 기간 = Config sessionDays(기본 30일). iat가 하루 넘으면 응답마다 새 키(sess)로 연장.
+ * 강제 로그아웃 = sessionRevoke {email?} → 스크립트 속성 SESS_REV_<email> 또는 SESS_MIN_IAT (그 시각 이전 키 거부).
+ * 퇴사·사용 중지는 원래대로 요청마다 Users 상태로 막힌다.
+ */
+var SESS_PREFIX = 'las.';
+function sessSecret_() {
+  var p = PropertiesService.getScriptProperties(), s = p.getProperty('SESSION_SECRET');
+  if (!s) { s = Utilities.getUuid() + Utilities.getUuid(); p.setProperty('SESSION_SECRET', s); }
+  return s;
+}
+function sessDays_() { var n = Number(Db.cfg('sessionDays', 30)); return n >= 1 && n <= 365 ? n : 30; }
+function b64u_(bytes) { return Utilities.base64EncodeWebSafe(bytes).replace(/=+$/, ''); }
+function asciiBytes_(s) { var b = []; for (var i = 0; i < s.length; i++) b.push(s.charCodeAt(i)); return b; }
+function sessSign_(body) { return b64u_(Utilities.computeHmacSha256Signature(body, sessSecret_())); }
+function sameStr_(a, b) { a = String(a); b = String(b); if (a.length !== b.length) return false; var r = 0; for (var i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i); return r === 0; }
+function issueSession_(email, name) {
+  var now = Math.floor(Date.now() / 1000);
+  // 한글 이름도 화면의 atob로 읽히게 \uXXXX로 바꿔 ASCII만 남긴다
+  var json = JSON.stringify({ email: email, name: name || email, iat: now, exp: now + sessDays_() * 86400 })
+    .replace(/[\u0080-\uffff]/g, function (ch) { return '\\u' + ('000' + ch.charCodeAt(0).toString(16)).slice(-4); });
+  var body = b64u_(asciiBytes_(json));
+  return SESS_PREFIX + body + '.' + sessSign_(body);
+}
+function verifySession_(token) {
+  var parts = String(token).split('.');
+  if (parts.length !== 3 || !sameStr_(sessSign_(parts[1]), parts[2])) throw err_('auth_expired', '로그인 정보가 올바르지 않습니다. 다시 로그인해 주세요');
+  var p;
+  try {
+    var s = parts[1].replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '=';
+    p = JSON.parse(Array.prototype.map.call(Utilities.base64Decode(s), function (b) { return String.fromCharCode(b & 255); }).join(''));
+  } catch (x) { throw err_('auth_expired', '로그인 정보가 올바르지 않습니다. 다시 로그인해 주세요'); }
+  var now = Math.floor(Date.now() / 1000), email = String(p.email || '').toLowerCase();
+  if (!email || !(Number(p.exp) > now)) throw err_('auth_expired', '로그인이 만료되었습니다');
+  var props = PropertiesService.getScriptProperties();
+  var rev = Math.max(Number(props.getProperty('SESS_MIN_IAT') || 0), Number(props.getProperty('SESS_REV_' + email) || 0));
+  if (Number(p.iat) < rev) throw err_('auth_expired', '다시 로그인해 주세요');
+  var gmail = GMAIL_DOMAINS.indexOf(email.split('@')[1] || '') >= 0;
+  return { email: email, name: p.name || email, guest: gmail && String(Db.cfg('guestMode', 'off')) === 'auto', via: 'session', renew: now - Number(p.iat) > 86400 };
+}
+/** 강제 로그아웃 (최고관리자): {email} 한 명, 없으면 전원. 지금 이전에 받은 로그인 키를 모두 거부한다. */
+function sessionRevoke_(d, c) {
+  if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다');
+  var at = String(Math.floor(Date.now() / 1000)), email = String(d.email || '').trim().toLowerCase();
+  PropertiesService.getScriptProperties().setProperty(email ? 'SESS_REV_' + email : 'SESS_MIN_IAT', at);
+  return { email: email || '(전원)', at: at };
 }
 
 function err_(code, msg) { var e = new Error(msg || code); e.code = code; return e; }
@@ -209,18 +296,24 @@ var SCHEMA = {
   // 사용자: company/team은 화면에 보이는 이름(사업장·부서). 실제 연결은 orgId/teamId. roles = admin(최고관리자) ceo(대표) finance(재무) decide(전결) viewAll(전체 열람) editor(규칙 편집) guest
   Users: ['email', 'name', 'company', 'team', 'title', 'isLeader', 'roles', 'status', 'createdAt', 'updatedAt', 'orgId', 'teamId', 'approvedBy', 'approvedAt', 'notify', 'flowId',
     // v0.11 퇴사 기록: 퇴사 처리 때의 사업장·부서·직급을 그대로 남긴다 (나중에 부서 이름이 바뀌거나 없어져도 유지)
-    'leftAt', 'leftBy', 'leftCompany', 'leftOrgId', 'leftTeam', 'leftTeamId', 'leftTitle'],
+    'leftAt', 'leftBy', 'leftCompany', 'leftOrgId', 'leftTeam', 'leftTeamId', 'leftTitle',
+    // v0.16 입사일 (재직증명서용, 인사팀이 관리자 모드에서 입력)
+    'hireDate', 'certCompany'],
   // v0.11 인원 변경 이력 (승인·부서 이동·직급 변경·퇴사·복귀). 지우지 않고 쌓기만 한다
   UserLog: ['at', 'email', 'name', 'event', 'fromCompany', 'fromTeam', 'fromTeamId', 'toCompany', 'toTeam', 'toTeamId', 'fromTitle', 'toTitle', 'by', 'byName', 'note'],
   // 사업장(조직 단위). defaultVisibility: org(사업장 전체 공개) / team(부서만) / private(결재선·참조·지정 공유만). channel = 알림 기본 채널(flow / gchat / mail)
   Orgs: ['orgId', 'name', 'fullName', 'kind', 'prefix', 'defaultVisibility', 'channel', 'managed', 'order', 'active', 'note'],
   Teams: ['company', 'team', 'parent', 'leaderEmail', 'order', 'teamId', 'orgId', 'code', 'shareTeams', 'visibility', 'active', 'driveUrl', 'driveId'],
   ShipLog: ['at', 'docNo', 'event', 'ok', 'info'],
+  // v0.17 재직증명서 신청·발급 (개인정보: 본인과 인사팀만 봅니다). 행은 지우지 않는다
+  CertReq: ['reqId', 'createdAt', 'requester', 'requesterName', 'team', 'company', 'purpose', 'recipient', 'status', 'issuedAt', 'issuedBy', 'issuedByName', 'pdfFileId'],
   NotifyLog: ['at', 'to', 'channel', 'event', 'ok', 'info'],
   // 정해진 시각에 모아 보내는 사람(Users.notify.digest = [12, 16] 등)의 알림 대기열
   NotifyQueue: ['at', 'to', 'event', 'title', 'text', 'url', 'sentAt'],
   Forms: ['formId', 'name', 'kind', 'active', 'order', 'financeCoop', 'attach', 'amountField', 'guide', 'fields', 'defaultLine'],
   MyLines: ['lineId', 'owner', 'name', 'formId', 'steps', 'cc', 'order', 'updatedAt', 'shared'],
+  // v0.18.4 내 주소록: 출고요청서 '자주 보내는 곳' (본인만 봄, 지우면 active=N). 탭은 처음 저장할 때 자동으로 만든다
+  MyAddrs: ['addrId', 'owner', 'label', 'rname', 'phone', 'addr', 'uses', 'createdAt', 'updatedAt', 'active'],
   Docs: ['docId', 'docNo', 'formId', 'formName', 'kind', 'company', 'team', 'title', 'author', 'authorName', 'amount', 'category',
     'status', 'curSeq', 'data', 'files', 'cc', 'refs', 'line', 'pdfFileId', 'createdAt', 'submittedAt', 'doneAt', 'updatedAt',
     'source', 'legacyNo', 'legacyId', 'orgId', 'teamId', 'visibility', 'shareWith'],
@@ -571,14 +664,19 @@ var Org = (function () {
       patch.leftTeam = after.team || before.team; patch.leftTeamId = after.teamId || before.teamId; patch.leftTitle = after.title || before.title;
     }
     Db.update('Users', u, patch);
-    logUser(u, before, after, c, created);
+    // v0.19.2 퇴사하면 결재선·설정·부서장·저장 결재선·진행 문서·알림 멘션에서 한 번에 빼낸다 (Engine.onLeave). 실패해도 퇴사 저장은 유지
+    var leave = null;
+    if (before.status === 'active' && after.status === 'left' && typeof Engine !== 'undefined' && Engine.onLeave) {
+      try { leave = Engine.onLeave(email, c); } catch (e) { console.error('onLeave', e); leave = { text: '자동 정리 실패: ' + (e && e.message || e), warn: ['자동 정리가 실패했습니다. 관리자가 userLeaveSync를 다시 실행해 주세요'] }; }
+    }
+    logUser(u, before, after, c, created, leave ? leave.text : '');
     if (!holdSync && ('teamId' in patch || 'status' in patch || 'roles' in patch)) { try { Drives.syncUser(Db.one('Users', 'email', email), oldTeam); } catch (e) { console.error('drive sync', e); } }
     if (wasPending && u.status === 'active') Notify.send(u.email, '가입이 승인되었습니다', '이제 라이브 전자결재를 사용할 수 있습니다.', prop_('APP_URL') || '', { skipPrefs: true });
-    var o = Db.strip(u); o.roles = roles(u); o.created = created;
+    var o = Db.strip(u); o.roles = roles(u); o.created = created; if (leave) o.leave = leave;
     return o;
   }
   /** 인원 변경 이력 남기기: 승인·부서 이동·직급 변경·퇴사·복귀·가입 거절 */
-  function logUser(u, b, a, c, created) {
+  function logUser(u, b, a, c, created, note) {
     var ev = [];
     if (created) ev.push('인원 추가');
     if (b.status !== a.status) ev.push(a.status === 'left' ? (b.status === 'pending' ? '가입 거절' : '퇴사') : a.status === 'active' ? (b.status === 'left' ? '복귀' : '승인') : '상태 변경');
@@ -586,7 +684,7 @@ var Org = (function () {
     if (String(b.title || '') !== String(a.title || '')) ev.push('직급 변경');
     if (!ev.length) return;
     Db.insert('UserLog', { at: nowIso_(), email: u.email, name: u.name, event: ev.join(' · '), fromCompany: b.company || '', fromTeam: b.team || '', fromTeamId: b.teamId || '', toCompany: a.company || '', toTeam: a.team || '', toTeamId: a.teamId || '',
-      fromTitle: b.title || '', toTitle: a.title || '', by: c.email, byName: (c.user && c.user.name) || '', note: '' });
+      fromTitle: b.title || '', toTitle: a.title || '', by: c.email, byName: (c.user && c.user.name) || '', note: String(note || '').slice(0, 500) });
   }
   /** 최고관리자: 인원 변경 이력 (email 주면 그 사람만, 최신순) */
   function userLog(d, c) {
@@ -598,7 +696,7 @@ var Org = (function () {
   /** 인원 여러 명 한 번에 저장 (인원 관리 '전체 저장'). 한 명이 잘못돼도 나머지는 저장하고 오류만 모아서 돌려준다 */
   function saveUsers(d, c) {
     needAdmin(c);
-    var items = asArr(d.items).slice(0, 150), saved = 0, errors = [], teams = {}, priv = false, KEYS = ['admin', 'ceo', 'finance', 'viewAll'];
+    var items = asArr(d.items).slice(0, 150), saved = 0, errors = [], leaves = [], teams = {}, priv = false, KEYS = ['admin', 'ceo', 'finance', 'viewAll'];
     holdSync = true; // 드라이브 권한은 마지막에 한 번만 맞춘다
     try {
       items.forEach(function (it) {
@@ -606,7 +704,8 @@ var Org = (function () {
         if (!u) { errors.push(email + ': 사용자를 찾을 수 없습니다'); return; }
         var name = u.name, oldTeam = u.teamId, oldRoles = u.roles;
         try {
-          saveUser({ email: email, patch: it.patch || {} }, c);
+          var res = saveUser({ email: email, patch: it.patch || {} }, c);
+          if (res && res.leave) leaves.push({ name: name, text: res.leave.text, warn: res.leave.warn || [] });
           var nu = Db.one('Users', 'email', email);
           saved++; teams[oldTeam] = 1; teams[nu.teamId] = 1;
           KEYS.forEach(function (k) { if (has({ roles: oldRoles }, k) !== has(nu, k)) priv = true; });
@@ -618,7 +717,7 @@ var Org = (function () {
       if (priv) { if (Drives.ready() && Db.cfg('drivesSyncedAt', '')) Drives.syncAll(null); }
       else Object.keys(teams).forEach(function (id) { if (id) Drives.syncTeamById(id); });
     } catch (e) { console.error('drive sync', e); }
-    return { saved: saved, errors: errors.slice(0, 20) };
+    return { saved: saved, errors: errors.slice(0, 20), leave: leaves };
   }
   /** 승인 대기자 여러 명 한 번에 승인/거절 */
   function bulk(d, c) {
@@ -752,7 +851,8 @@ var Notify = (function () {
   function flowSend(u, title, text, url) {
     var key = prop_('FLOW_API_KEY'), bot = prop_('FLOW_BOT_ID');
     if (!key || !bot) return { ok: false, info: '플로우 미연결' };
-    var body = { receiverId: u.flowId || u.email, title: trim(title, 50), contents: trim(text, 8000) };
+    /* '자세히 보기' 버튼이 안 열리는 환경(팝업 차단 등)도 있어 본문 끝에 링크를 글자로도 넣음 (2026-12-10) */
+    var body = { receiverId: u.flowId || u.email, title: trim(title, 50), contents: trim(text, 7700) + (url ? '\n\n바로 열기: ' + url : '') };
     if (url) body.url = url;
     var res = UrlFetchApp.fetch('https://api.flow.team/v1/bots/' + encodeURIComponent(bot) + '/notifications', {
       method: 'post', contentType: 'application/json', headers: { 'x-flow-api-key': key }, payload: JSON.stringify(body), muteHttpExceptions: true
@@ -777,6 +877,7 @@ var Notify = (function () {
    */
   function send(email, title, text, url, opts) {
     opts = opts || {};
+    if (String(email || '').indexOf('@') < 0) return; // 시스템 기안자(B2B 발주 접수함 'b2b-intake' 등)는 알림 없음
     if (String(Db.cfg('notifyMute', '')) === '1') { log(email, 'mute', opts.event || title, true, '알림 일시 중지 중'); return; } // 시험·이관 때 최고관리자가 잠시 끔
     var u = Db.one('Users', 'email', email);
     var ev = opts.event || title;
@@ -995,7 +1096,9 @@ var Dash = (function () {
       if (x.status === 'progress') {
         var pd = pend.map(function (r) { return { name: r.approverName, email: r.approver, days: days(r.pendingAt || x.submittedAt, now), label: r.label, locked: r.locked === 'Y' }; });
         var maxd = pd.reduce(function (m, r) { return Math.max(m, r.days); }, 0);
-        waiting.push({ docId: x.docId, docNo: x.docNo, title: x.title, authorName: x.authorName, formName: x.formName, amount: x.amount, days: maxd, pending: pd });
+        waiting.push({ docId: x.docId, docNo: x.docNo, title: x.title, authorName: x.authorName, formId: x.formId, formName: x.formName, amount: x.amount, days: maxd, pending: pd,
+          team: teams[x.teamId] ? teams[x.teamId].team : (x.team || ''), submittedAt: x.submittedAt, mine: x.author === e, myTurn: pend.some(function (r) { return r.approver === e; }),
+          approved: st.filter(function (r) { return r.status === 'approved' && !/기안자 본인/.test(String(r.comment || '')); }).map(function (r) { return r.approverName; }) });
         pend.forEach(function (r) {
           var p = person[r.approver] = person[r.approver] || { email: r.approver, name: r.approverName, pending: 0, maxDays: 0, sumDays: 0 };
           var dd = days(r.pendingAt || x.submittedAt, now); p.pending++; p.sumDays += dd; if (dd > p.maxDays) p.maxDays = dd;
@@ -1042,6 +1145,8 @@ var Dash = (function () {
       cc: ccList.sort(function (a, b) { return String(b.at) > String(a.at) ? 1 : -1; }).slice(0, 20),
       reportable: canReport(c),
       waiting: waiting.sort(byDays).slice(0, 12),
+      // 대시보드 첫 화면 '결재 승인 전 문서' (사용자 요청 2026-12-07): 내가 볼 수 있는 진행 중 문서 전부, 오래 기다린 순
+      waitingAll: waiting.slice().sort(function (a, b) { return b.days - a.days || (String(a.submittedAt) > String(b.submittedAt) ? 1 : -1); }).slice(0, 200),
       waitingTotal: waiting.length,
       people: Object.keys(person).map(function (k) { var p = person[k]; p.avgDays = p.pending ? Math.round(p.sumDays / p.pending) : 0; delete p.sumDays; return p; })
         .sort(function (a, b) { return b.maxDays - a.maxDays || b.pending - a.pending; }).slice(0, 12),
@@ -1058,13 +1163,13 @@ var Dash = (function () {
   /** 첫 화면(대시보드): 내 할 일만. 회사 전체 통계는 report 로 분리 */
   function mine(d, c) {
     var b = build(d, c);
-    return { me: b.me, todo: b.todo, done: b.done, myDocs: b.myDocs, cc: b.cc, reportable: b.reportable, total: b.total };
+    return { me: b.me, todo: b.todo, done: b.done, myDocs: b.myDocs, cc: b.cc, waiting: b.waitingAll, waitingTotal: b.waitingTotal, reportable: b.reportable, total: b.total };
   }
   /** 결재 현황 리포트: 대표·재무·최고관리자·전체 열람만 */
   function report(d, c) {
     if (!canReport(c)) throw err_('forbidden', '대표·재무·최고관리자만 볼 수 있습니다');
     var b = build(d, c);
-    delete b.todo; delete b.myDocs; delete b.cc; delete b.done;
+    delete b.todo; delete b.myDocs; delete b.cc; delete b.done; delete b.waitingAll;
     return b;
   }
   return { build: build, mine: mine, report: report };
@@ -1185,8 +1290,10 @@ var Ship = (function () {
   }
 
   /** 결재 엔진이 부르는 곳. ev = submit | done | reject | withdraw | edit(문서 상태에 맞춰 J 유지) */
-  function onEvent(d, ev) {
-    if (ev === 'done' && d && d.formId === 'SHP' && d.orgId !== 'GUEST') flowDone(d); // 시트 연결과 상관없이 플로우 알림
+  function onEvent(d, ev, opt) {
+    if (d && d.formId === 'B2B') { if (typeof B2b !== 'undefined') B2b.onEvent(d, ev); return; } // v0.20 공동구매 발주 → 접수함에 결과 알림
+    if (ev === 'submit' && d && d.formId === 'SHP') { try { addrTouch(d); } catch (e) { /* 주소록 사용 횟수는 실패해도 무시 */ } }
+    if (ev === 'done' && d && d.formId === 'SHP' && d.orgId !== 'GUEST' && !(opt && opt.quiet)) flowDone(d); // quiet = 결재자 제외로 완료(이미 출고된 건 중복 방지) // 시트 연결과 상관없이 플로우 알림
     if (!enabled(d)) return;
     try {
       var n;
@@ -1194,6 +1301,7 @@ var Ship = (function () {
       else if (ev === 'done') { sync(d, '승인'); n = 1; }
       else if (ev === 'reject') n = removeRows(d.docNo); // 반려되면 시트 줄도 지운다 (2026-12-04 사용자 요청)
       else if (ev === 'withdraw') n = removeRows(d.docNo);
+      else if (ev === 'unreject') n = sync(d, '예정'); // 반려를 풀면 지웠던 발송리스트 줄을 다시 넣는다
       else if (ev === 'edit') n = sync(d, d.status === 'done' ? '승인' : (d.status === 'rejected' ? '반려' : '예정'));
       log(d.docNo, ev, true, n + '줄');
     } catch (e) { log(d.docNo, ev, false, e && e.message); }
@@ -1271,7 +1379,7 @@ var Ship = (function () {
   /**
    * 최종 승인되면 플로우 물류 소통방에 웹훅으로 알린다 (상신자 · 내용 요약 · 멘션).
    * 연결 값(스크립트 속성, 비밀): FLOW_SHIP_HOOK = 웹훅 URL(api.flow.team/webhook/<id>/service), FLOW_SHIP_TOKEN = 웹훅 토큰
-   * 켜기/끄기: Config shipFlowOn = '1' / 멘션할 이름: Config shipFlowMention (기본 '이정호,최형철')
+   * 켜기/끄기: Config shipFlowOn = '1' / 멘션할 이름: Config shipFlowMention (기본 없음, 2026-12-11 이정호·최형철 퇴사. 퇴사한 사람 이름은 자동으로 빠짐)
    * 실패해도 결재는 멈추지 않고 ShipLog에 남긴다.
    */
   var flowHook = null; // 자동 테스트용
@@ -1279,7 +1387,9 @@ var Ship = (function () {
     var data = normalize(JSON.parse(JSON.stringify(d.data || {}))), rc = data.recipients || [];
     var url = (prop_('APP_URL') || '') + '#/doc/' + d.docId;
     var who = Db.one('Users', 'email', d.author);
-    var names = String(Db.cfg('shipFlowMention', '이정호,최형철')).split(',').map(function (s) { return s.trim(); }).filter(String);
+    var users = Db.rows('Users');
+    var names = String(Db.cfg('shipFlowMention', '')).split(',').map(function (s) { return s.trim(); }).filter(String)
+      .filter(function (n) { var same = users.filter(function (u) { return u.name === n; }); return !same.length || same.some(function (u) { return u.status === 'active'; }); }); // 퇴사자 멘션 빼기
     var lines = [];
     lines.push((names.length ? names.map(function (n) { return '@' + n; }).join(' ') + ' ' : '') + '출고요청이 최종 승인됐습니다. 출고 부탁드립니다.');
     lines.push('[출고요청 승인] ' + (d.docNo || ''));
@@ -1341,7 +1451,75 @@ var Ship = (function () {
     return ('[출고] ' + (data.category || '출고') + (why ? ' - ' + why : '') + (first ? ' · ' + first + (n > 1 ? ' 외 ' + (n - 1) + '명' : '') : '') + ' · 제품 ' + Object.keys(kinds).length + '종').slice(0, 200);
   }
 
-  return { products: products, productNames: productNames, setGuideHook: function (f) { guideHook = f; }, normalize: normalize, title: title, flowText: flowText, flowDone: flowDone, flowTest: flowTest, setFlowHook: function (f) { flowHook = f; }, onEvent: onEvent, check: check, resync: resync, cleanClosed: cleanClosed, linesOf: linesOf, _hook: function (f) { sheetHook = f; } };
+  // ---------- v0.18.4 내 주소록 (정지윤 요청): 자주 보내는 곳(직접 저장) + 최근 보낸 곳(내가 올린 출고요청서에서 자동) ----------
+  // 본인만 본다. MyAddrs 탭은 처음 저장할 때 만든다 (setup 다시 실행 필요 없음)
+  var ADDR_MAX = 50, RECENT_MAX = 15;
+  function addrTab() {
+    var ss = Db.ss();
+    if (ss.getSheetByName('MyAddrs')) return;
+    var s = ss.insertSheet('MyAddrs'), cols = SCHEMA.MyAddrs;
+    s.getRange(1, 1, 1, cols.length).setValues([cols]);
+    Db.flush();
+  }
+  function addrKey(r) { return [r.rname, r.phone, r.addr].map(function (v) { return String(v == null ? '' : v).replace(/[\s-]+/g, '').toLowerCase(); }).join('|'); }
+  function addrCut(v, n) { return String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n); }
+  function addrRows(owner) {
+    var rows; try { rows = Db.rows('MyAddrs'); } catch (e) { rows = []; } // 탭이 아직 없으면 빈 주소록
+    return rows.filter(function (r) { return r.owner === owner && r.active !== 'N'; });
+  }
+  function addrs(c) {
+    if (!c || !c.email) return { saved: [], recent: [] };
+    var saved = addrRows(c.email).sort(function (a, b) { return (Number(b.uses) || 0) - (Number(a.uses) || 0) || String(a.label).localeCompare(String(b.label)); })
+      .map(function (r) { return { addrId: r.addrId, label: String(r.label || r.rname), rname: String(r.rname), phone: String(r.phone), addr: String(r.addr), uses: Number(r.uses) || 0 }; });
+    var seen = {}, recent = [];
+    saved.forEach(function (r) { seen[addrKey(r)] = 1; });
+    Db.rows('Docs').filter(function (d) { return d.author === c.email && d.formId === 'SHP' && d.status !== 'draft' && d.source !== 'legacy' && d.source !== 'sample'; })
+      .sort(function (a, b) { return String(b.submittedAt || b.createdAt).localeCompare(String(a.submittedAt || a.createdAt)); })
+      .some(function (d) {
+        var dd = normalize(JSON.parse(JSON.stringify(d.data || {})));
+        (dd.recipients || []).forEach(function (r) {
+          var k = addrKey(r);
+          if (!r.rname || !r.addr || seen[k] || recent.length >= RECENT_MAX) return;
+          seen[k] = 1;
+          recent.push({ rname: r.rname, phone: r.phone, addr: r.addr, at: String(d.submittedAt || d.createdAt || '').slice(0, 10) });
+        });
+        return recent.length >= RECENT_MAX;
+      });
+    return { saved: saved, recent: recent };
+  }
+  /** 자주 보내는 곳 저장 (addrId가 있으면 고치기, 같은 사람·연락처·주소가 이미 있으면 이름만 바꿈) */
+  function addrSave(d, c) {
+    if (Org.isGuest(c.user)) throw err_('forbidden', '외부 사용자는 주소록을 쓸 수 없습니다');
+    var o = { label: addrCut(d.label, 40), rname: addrCut(d.rname, 60), phone: addrCut(d.phone, 40), addr: addrCut(d.addr, 300) };
+    if (!o.rname || !o.addr) throw err_('invalid', '받는 사람 이름과 주소를 먼저 넣어 주세요');
+    if (!o.label) o.label = o.rname;
+    addrTab();
+    var mine = addrRows(c.email), t = nowIso_(), cur = null;
+    if (d.addrId) {
+      cur = mine.filter(function (r) { return r.addrId === d.addrId; })[0] || null;
+      if (!cur) throw err_('invalid', '저장한 주소를 찾을 수 없습니다');
+    } else cur = mine.filter(function (r) { return addrKey(r) === addrKey(o); })[0] || null;
+    if (cur) Db.update('MyAddrs', cur, { label: o.label, rname: o.rname, phone: o.phone, addr: o.addr, updatedAt: t });
+    else {
+      if (mine.length >= ADDR_MAX) throw err_('invalid', '자주 보내는 곳은 ' + ADDR_MAX + '곳까지 저장할 수 있습니다. 안 쓰는 곳을 지워 주세요');
+      Db.insert('MyAddrs', { addrId: 'A' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), owner: c.email, label: o.label, rname: o.rname, phone: o.phone, addr: o.addr, uses: 0, createdAt: t, updatedAt: t, active: 'Y' });
+    }
+    return addrs(c);
+  }
+  function addrDelete(d, c) {
+    var cur = addrRows(c.email).filter(function (r) { return r.addrId === d.addrId; })[0];
+    if (!cur) throw err_('invalid', '저장한 주소를 찾을 수 없습니다');
+    Db.update('MyAddrs', cur, { active: 'N', updatedAt: nowIso_() });
+    return addrs(c);
+  }
+  /** 상신할 때: 저장한 곳으로 보내면 쓴 횟수 +1 (많이 쓴 곳이 위로) */
+  function addrTouch(d) {
+    var mine = addrRows(d.author); if (!mine.length) return;
+    var keys = {}; ((d.data || {}).recipients || []).forEach(function (r) { keys[addrKey(r)] = 1; });
+    mine.forEach(function (r) { if (keys[addrKey(r)]) Db.update('MyAddrs', r, { uses: (Number(r.uses) || 0) + 1, updatedAt: nowIso_() }); });
+  }
+
+  return { addrs: addrs, addrSave: addrSave, addrDelete: addrDelete, products: products, productNames: productNames, setGuideHook: function (f) { guideHook = f; }, normalize: normalize, title: title, flowText: flowText, flowDone: flowDone, flowTest: flowTest, setFlowHook: function (f) { flowHook = f; }, onEvent: onEvent, check: check, resync: resync, cleanClosed: cleanClosed, linesOf: linesOf, _hook: function (f) { sheetHook = f; } };
 })();
 
 // ===== Drives.gs =====
@@ -1702,12 +1880,13 @@ var Engine = (function () {
     var lines = Db.rows('MyLines').filter(function (l) { return l.owner === c.email || (truthy_(l.shared) && l.owner && !!pm[l.owner]); })
       .sort(function (a, b) { return a.order - b.order; }).map(function (l) { var o = Db.strip(l); o.mine = l.owner === c.email; o.ownerName = pm[l.owner] ? pm[l.owner].name : ''; return o; });
     return {
-      defaultLines: guest ? {} : { EXP: expDefaultLine(c) }, lineRoles: guest ? {} : lineRoles(c), expFixed: (!guest && expFixedOn()) ? expFixed(c) : null,
-      me: publicUser(c.user), canShare: !guest && !!Org.seesAll(c.user), forms: forms, people: people, lines: lines,
+      defaultLines: guest ? {} : { EXP: expDefaultLine(c) }, lineRoles: guest ? {} : lineRoles(c), tripCc: guest ? [] : tripCcList(c), expFixed: (!guest && expFixedOn()) ? expFixed(c) : null,
+      me: publicUser(c.user), canShare: !guest && !!Org.seesAll(c.user), canHr: !guest && typeof Cert !== 'undefined' && !!Cert.isHr(c), forms: forms, people: people, lines: lines,
       finance: guest ? [] : financeUsers().map(function (u) { return u.email; }), guest: guest,
       config: { appName: Db.cfg('appName', '라이브 전자결재'), financeLabel: Db.cfg('financeLabel', '협조'), financePosition: Db.cfg('financePosition', 'beforeLast') },
       counts: counts(c),
       guides: guides(c),
+      addrs: guest ? { saved: [], recent: [] } : (function () { try { return Ship.addrs(c); } catch (e) { return { saved: [], recent: [] }; } })(),
       options: optionLists(), shipProducts: guest ? [] : (function () { try { return Ship.products(); } catch (e) { return []; } })(), frequent: frequentApprovers(c),
       requests: requestSummary(c),
       config2: { appVersion: Db.cfg('appVersion', '0.6.0') },
@@ -1841,8 +2020,9 @@ var Engine = (function () {
     var myTurn = d.status === 'progress' && st.some(function (r) { return r.seq === cur && r.approver === c.email && r.status === 'pending'; });
     var started = st.some(function (r) { return (r.status === 'approved' && r.approver !== d.author) || r.status === 'rejected'; });
     var isAuthor = d.author === c.email;
-    var myDone = d.status === 'progress' && st.some(function (r) { return r.approver === c.email && r.status === 'approved' && !autoStep(r); });
-    var myUndo = d.status === 'progress' && st.some(function (r) { return r.approver === c.email && r.status === 'approved' && undoable(r); });
+    var locked = afterLocked(st, c.email);
+    var myDone = d.status === 'progress' && !locked && st.some(function (r) { return r.approver === c.email && r.status === 'approved' && !autoStep(r); });
+    var myUndo = d.status === 'progress' && !locked && st.some(function (r) { return r.approver === c.email && r.status === 'approved' && undoable(r); });
     return {
       doc: Db.strip(d),
       form: { formId: f.formId, name: f.name, kind: f.kind, fields: f.fields || [], attach: f.attach, financeCoop: truthy_(f.financeCoop) },
@@ -1850,7 +2030,9 @@ var Engine = (function () {
       history: Db.find('History', 'docId', id).map(Db.strip),
       comments: Db.find('Comments', 'docId', id).map(Db.strip),
       can: {
-        approve: myTurn, reject: myTurn || myDone, undo: myUndo, decide: myTurn && (has(c.user, 'decide') || (d.formId === 'SHP' && !shipSeqOn())),
+        approve: myTurn, reject: myTurn || myDone, undo: myUndo,
+        unreject: d.status === 'rejected' && d.source !== 'legacy' && d.source !== 'sample' && (st.some(function (r) { return r.approver === c.email && r.status === 'rejected'; }) || has(c.user, 'admin')), // 반려한 사람(또는 최고관리자)은 반려를 풀 수 있다
+        decide: myTurn && (has(c.user, 'decide') || (d.formId === 'SHP' && !shipSeqOn())),
         withdraw: isAuthor && d.status === 'progress', // 최종 승인 전이면 결재가 시작됐어도 회수 가능
         edit: isAuthor && d.status === 'draft', remove: isAuthor && d.status === 'draft',
         addApprover: d.status === 'progress' && d.formId !== 'SHP' && (isAuthor || has(c.user, 'admin')), // 출고요청서는 결재선이 자동
@@ -1868,18 +2050,19 @@ var Engine = (function () {
   function shipCfg(key, names) {
     var list = [];
     try { list = JSON.parse(Db.cfg(key, '[]')) || []; } catch (e) { list = []; }
+    list = list.filter(function (e) { var u = Db.one('Users', 'email', e); return u && u.status === 'active'; }); // v0.19.2 퇴사자는 설정에 남아 있어도 빠짐
     if (!list.length) names.forEach(function (n) { var u = Db.rows('Users').filter(function (x) { return x.name === n && x.status === 'active' && !isGuest(x); })[0]; if (u) list.push(u.email); });
     return list;
   }
-  /** v0.10.5 출고요청서 차례 결재 (Config shipMode=seq): 기안자 → 담당 부서장 → 이정호·이재명(동시) → 최정우 대표 */
+  /** v0.10.5 출고요청서 차례 결재 (Config shipMode=seq): 기안자 → 담당 부서장 → 이재명·최정우 대표(동시). v0.19.1(2026-12-11) 이정호 퇴사로 기본값에서 뺌 */
   function shipSeqOn() { return String(Db.cfg('shipMode', 'one')) === 'seq'; }
   function shipPeople() {
-    if (shipSeqOn()) return { line: shipCfg('shipMid', ['이정호', '이재명']).concat(shipCfg('shipFinal', ['최정우'])), coop: [] };
+    if (shipSeqOn()) return { line: shipCfg('shipMid', ['이재명']).concat(shipCfg('shipFinal', ['최정우'])), coop: [] };
     return { line: shipCfg('shipLine', ['최형철', '이재명', '최정우']), coop: shipCfg('shipCoop', ['이정호']) };
   }
   function shipLeader(c) {
     var tm = Org.teamById(c.user.teamId), leaders = [];
-    if (tm && tm.leaderEmail) leaders.push(tm.leaderEmail);
+    if (tm && tm.leaderEmail) { var lu = Db.one('Users', 'email', tm.leaderEmail); if (lu && lu.status === 'active') leaders.push(tm.leaderEmail); } // 퇴사한 부서장은 빼고
     Db.rows('Users').forEach(function (u) { if (u.status === 'active' && u.teamId === c.user.teamId && truthy_(u.isLeader) && leaders.indexOf(u.email) < 0) leaders.push(u.email); });
     return leaders;
   }
@@ -1889,11 +2072,11 @@ var Engine = (function () {
     var leaders = shipLeader(c), leader = leaders.filter(function (e) { return e !== c.email && !shipExcludedRaw(e); })[0];
     if (leaders.indexOf(c.email) >= 0) leader = '';
     var grp = [];
-    shipCfg('shipMid', ['이정호', '이재명']).concat(shipCfg('shipFinal', ['최정우'])).forEach(function (e) { if (e !== c.email && e !== leader && grp.indexOf(e) < 0) grp.push(e); });
+    shipCfg('shipMid', ['이재명']).concat(shipCfg('shipFinal', ['최정우'])).forEach(function (e) { if (e !== c.email && e !== leader && grp.indexOf(e) < 0) grp.push(e); });
     return { leader: leader || '', group: grp };
   }
   function shipSeq(c, extra) {
-    var mid = shipCfg('shipMid', ['이정호', '이재명']), fin = shipCfg('shipFinal', ['최정우']), seen = {}, out = [];
+    var mid = shipCfg('shipMid', ['이재명']), fin = shipCfg('shipFinal', ['최정우']), seen = {}, out = [];
     seen[c.email] = 1;
     var leader = shipLeader(c).filter(function (e) { return e !== c.email && !shipExcludedRaw(e); })[0];
     if (leader && !shipLeader(c).some(function (e) { return e === c.email; })) { seen[leader] = 1; out.push({ label: '부서장', mode: 'AND', approvers: [leader] }); }
@@ -1948,7 +2131,100 @@ var Engine = (function () {
     if (d.mid) Db.setCfg('shipMid', JSON.stringify(emails(d.mid)), '출고요청서 차례 결재 2단계(동시, 이메일 목록)');
     if (d.final) Db.setCfg('shipFinal', JSON.stringify(emails(d.final)), '출고요청서 차례 결재 마지막(이메일 목록)');
     if (d.excludeTeams != null) Db.setCfg('shipExcludeTeams', String(d.excludeTeams), '출고요청서에서 빼는 부서(쉼표)');
+    shipGuideSync();
     return { steps: shipLine(c).map(function (s) { return { label: s.label, name: (Db.one('Users', 'email', s.approvers[0]) || {}).name }; }), excludeTeams: String(Db.cfg('shipExcludeTeams', '재무팀,인사팀')) };
+  }
+  /** v0.19.1 출고요청서 안내 문구의 결재자 이름을 지금 결재선(shipMid·shipFinal)에 맞춘다 (차례 결재일 때만) */
+  function shipGuideSync() {
+    if (!shipSeqOn()) return '';
+    var f = Db.one('Forms', 'formId', 'SHP'); if (!f) return '';
+    var nm = function (e) { var u = Db.one('Users', 'email', e); return u ? u.name : e; };
+    var who = shipCfg('shipMid', ['이재명']).map(nm).concat(shipCfg('shipFinal', ['최정우']).map(function (e) { return nm(e) + ' 대표'; })).join('·');
+    var g = String(f.guide || '').replace(/담당 부서장 → [^(]*\(동시, 누구나 먼저 결재\)/, '담당 부서장 → ' + who + '(동시, 누구나 먼저 결재)');
+    if (g !== String(f.guide || '')) Db.update('Forms', f, { guide: g });
+    return g;
+  }
+  /**
+   * v0.19.1 최고관리자: 퇴사 등으로 결재선에서 빠진 사람의 '진행 중' 문서 결재 차례를 생략(고정) 처리하고 다음 차례로 넘긴다.
+   * d.email 또는 d.name, d.formId(선택, 예 'SHP'), d.reason(기본 '퇴사'), d.dry(미리 보기만),
+   * d.quiet(기본 true: 이 처리로 완료돼도 플로우 물류방 알림·완료 알림을 보내지 않음. 발송리스트 '승인'·PDF는 그대로)
+   */
+  function skipPerson(d, c) {
+    if (!has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다');
+    var v = String(d.email || d.name || '').trim(); if (!v) throw err_('invalid', '사람을 지정해 주세요');
+    var u = Db.rows('Users').filter(function (x) { return x.email === v || x.name === v; })[0];
+    if (!u) throw err_('invalid', '사용자를 찾을 수 없습니다: ' + v);
+    var quiet = d.quiet !== false, why = String(d.reason || '퇴사').slice(0, 30), out = [];
+    Db.rows('Docs').filter(function (x) { return x.status === 'progress' && (!d.formId || x.formId === d.formId); }).forEach(function (x) {
+      var mine = steps(x.docId).filter(function (r) { return r.approver === u.email && OPEN[r.status]; });
+      if (!mine.length) return;
+      var item = { docId: x.docId, docNo: x.docNo, title: x.title, steps: mine.length };
+      if (!d.dry) {
+        var t = nowIso_();
+        mine.forEach(function (r) { Db.update('Steps', r, { status: 'skipped', locked: 'Y', actedAt: t, comment: '결재선에서 제외(' + why + ')' }); });
+        log(x.docId, c.email, '결재자 제외', u.name + ' · ' + why);
+        advance(doc(x.docId), { quiet: quiet });
+        item.status = doc(x.docId).status;
+      }
+      out.push(item);
+    });
+    return { person: u.name, dry: !!d.dry, quiet: quiet, docs: out };
+  }
+  /**
+   * v0.19.2 퇴사 자동 정리 (인원 관리에서 상태를 '퇴사'로 저장하면 Org.saveUser가 부른다).
+   * 1) 사람이 들어가는 설정(출고 결재선·협조, 재무 지정, 최종 결재자, 상품 매핑·급여 담당, 외근 참조, 플로우 출고 멘션)에서 뺀다
+   * 2) 그 사람이 부서장인 부서는 부서장을 비우고 경고 3) 모두의 '내 결재선'에서 뺀다
+   * 4) 진행 중 문서의 그 사람 결재 차례는 '생략(퇴사)'로 넘긴다(보통 알림은 그대로). 여러 번 불러도 안전
+   */
+  function onLeave(email, c) {
+    email = String(email || '').toLowerCase();
+    var u = Db.one('Users', 'email', email); if (!u) return null;
+    var name = u.name, out = { cfg: [], teams: [], lines: 0, docs: [], warn: [] };
+    var hit = function (v) { v = String(v || '').trim(); return !!v && (v.toLowerCase() === email || v === name); };
+    ['shipLine', 'shipCoop', 'shipMid', 'shipFinal'].forEach(function (k) {
+      var raw = Db.cfg(k, ''), a; if (!raw) return;
+      try { a = JSON.parse(raw) || []; } catch (e) { return; }
+      var b = a.filter(function (e) { return !hit(e); });
+      if (b.length !== a.length) { Db.setCfg(k, JSON.stringify(b)); out.cfg.push(k); }
+    });
+    ['financeLine', 'prodMapUsers', 'prodMapImporters', 'payUsers', 'tripCc', 'shipFlowMention'].forEach(function (k) {
+      var raw = String(Db.cfg(k, '') || ''); if (!raw) return;
+      var a = raw.split(/[,\n]+/).map(function (s) { return s.trim(); }).filter(String), b = a.filter(function (s) { return !hit(s); });
+      if (b.length !== a.length) { Db.setCfg(k, b.join(',')); out.cfg.push(k); }
+    });
+    if (hit(Db.cfg('finalApprover', ''))) { Db.setCfg('finalApprover', ''); out.cfg.push('finalApprover'); out.warn.push('지출결의서 최종 결재자(finalApprover)가 비었습니다. 새로 지정해 주세요'); }
+    Db.rows('Teams').forEach(function (t) {
+      if (String(t.leaderEmail || '').toLowerCase() !== email) return;
+      Db.update('Teams', t, { leaderEmail: '' }); out.teams.push(t.team);
+      out.warn.push(t.team + ' 부서장이 비었습니다. 새 부서장을 지정해 주세요 (그전까지 그 부서 문서는 부서장 단계 없이 올라감)');
+    });
+    if (truthy_(u.isLeader)) Db.update('Users', u, { isLeader: '' });
+    Db.rows('MyLines').forEach(function (l) {
+      var before = JSON.stringify(l.steps || []) + JSON.stringify(l.cc || []);
+      var st = (l.steps || []).map(function (s) {
+        var ap = [], lb = [];
+        (s.approvers || []).forEach(function (e, k) { if (e === email) return; ap.push(e); if (Array.isArray(s.labels)) lb.push(s.labels[k]); });
+        var o = JSON.parse(JSON.stringify(s)); o.approvers = ap; if (Array.isArray(s.labels)) o.labels = lb; return o;
+      }).filter(function (s) { return s.approvers.length; });
+      var cc = (l.cc || []).filter(function (e) { return e !== email; });
+      if (JSON.stringify(st) + JSON.stringify(cc) !== before) { Db.update('MyLines', l, { steps: st, cc: cc, updatedAt: nowIso_() }); out.lines++; }
+    });
+    out.docs = skipPerson({ email: email, reason: '퇴사', quiet: false }, c).docs.map(function (x) { return x.docNo || x.docId; });
+    if (out.cfg.indexOf('shipMid') >= 0 || out.cfg.indexOf('shipFinal') >= 0) shipGuideSync();
+    var parts = [];
+    if (out.docs.length) parts.push('진행 중 문서 ' + out.docs.length + '건 결재 차례 생략');
+    if (out.cfg.length) parts.push('설정에서 제외(' + out.cfg.join(', ') + ')');
+    if (out.teams.length) parts.push('부서장 해제: ' + out.teams.join(', '));
+    if (out.lines) parts.push('저장된 결재선 ' + out.lines + '개에서 제외');
+    out.text = parts.length ? parts.join(' / ') : '정리할 연결 없음';
+    return out;
+  }
+  /** v0.19.2 최고관리자: 이미 퇴사 처리된 사람 모두(또는 d.email 한 명)에 대해 퇴사 자동 정리를 다시 실행 */
+  function leaveSync(d, c) {
+    if (!has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다');
+    var want = String(d.email || '').toLowerCase();
+    var people = Db.rows('Users').filter(function (u) { return u.status === 'left' && (!want || u.email === want); });
+    return { people: people.map(function (u) { var r = onLeave(u.email, c); return { name: u.name, email: u.email, text: r.text, warn: r.warn }; }) };
   }
   /** 연관 문서: 이 문서가 참조한 문서 + 이 문서를 참조한 문서 (내가 볼 수 있는 것만) */
   function relatedDocs(d, c) {
@@ -2023,7 +2299,7 @@ var Engine = (function () {
     var tn = String(u.team || Org.teamName(u.teamId) || '').trim();
     return teams.indexOf(tn) >= 0;
   }
-  function formAllowed(f, c) { return f.formId !== 'PAY' || payAllowed(c); }
+  function formAllowed(f, c) { if (f.formId === 'B2B') return !!(c && c.system); return f.formId !== 'PAY' || payAllowed(c); } // B2B = 접수함 자동 상신 전용(새 문서 목록에 안 보임)
   function payCeoEmail(name) { var u = Db.rows('Users').filter(function (x) { return x.name === name && x.status === 'active' && !isGuest(x); })[0]; return u ? u.email : ''; }
   function payCeos() { var o = {}; Object.keys(PAY_GROUPS).forEach(function (k) { o[k] = payCeoEmail(PAY_GROUPS[k].ceo); }); return o; }
   /** 지급 내역 줄 정리 + 사업장별 합계 */
@@ -2121,6 +2397,19 @@ var Engine = (function () {
     data.noEvidenceReason = reasons.join(' / ');
     return data;
   }
+  /** v0.18 외근·출장·특근 기안서 = 인사팀 실무자 참조 필수. Config tripCc = 이름(또는 이메일) 쉼표 목록, 비면 기본 3명. 기안자 본인은 뺀다 */
+  function isTrip(formId, data) { return formId === 'DRF' && String((data || {}).category || '') === '외근·출장·특근'; }
+  function tripCcList(c) {
+    if (c && isGuest(c.user)) return [];
+    var names = String(Db.cfg('tripCc', '') || '안준영,장경선,박수아').split(/[,\n]+/).map(function (s) { return s.trim(); }).filter(String);
+    var pm = activePeople(c), out = [];
+    names.forEach(function (n) {
+      var hit = Object.keys(pm).filter(function (e) { return e === n || pm[e].name === n; });
+      if (hit.length > 1) { var hr = hit.filter(function (e) { return /인사/.test(pm[e].team || ''); }); if (hr.length) hit = hr; } // 같은 이름이 여럿이면 인사팀 사람
+      hit.forEach(function (e) { if (out.indexOf(e) < 0) out.push(e); });
+    });
+    return out;
+  }
   function upsert(d, c) {
     var f = form(d.formId), data = d.data || {};
     if (!formAllowed(f, c)) throw err_('forbidden', '이 서식은 담당자만 올릴 수 있습니다');
@@ -2140,6 +2429,7 @@ var Engine = (function () {
       line: shp ? cleanLine(shipLineOne(c, d.line), c) : pay ? cleanLine(payLine(d.line, c, data), c) : cleanLine((f.formId === 'EXP' || f.formId === 'DRF') && expFixedOn() && !isGuest(c.user) ? expLine(d.line, c, d.coop, f.formId) : d.line, c), amount: f.amountField ? num(data[f.amountField]) : '',
       category: String(data.category || ''), updatedAt: nowIso_()
     };
+    if (isTrip(f.formId, data)) tripCcList(c).forEach(function (e) { if (e !== c.email && base.cc.indexOf(e) < 0) base.cc.push(e); }); // 외근·출장·특근 = 인사팀 참조 필수
     var canShare = !!Org.seesAll(c.user);
     if (!canShare && !isGuest(c.user)) { d.visibility = ''; d.shareWith = []; } // 공개 범위는 최고관리자·대표·인사팀·재무팀만 바꿈
     if (d.visibility !== undefined || !prev) base.visibility = Org.VIS[d.visibility] ? d.visibility : (isGuest(c.user) ? 'private' : ''); // 빈칸 = 부서·사업장 기본을 따름(나중에 기본을 바꾸면 같이 바뀜)
@@ -2289,6 +2579,22 @@ var Engine = (function () {
   }
   /** 사람이 직접 누른 승인이 아닌 것 (기안자 본인 자동, 자동 승인, 전결) */
   function undoable(r) { var m = String(r.comment || ''); return !/^자동 승인/.test(m) && !/^\[전결\]/.test(m); }
+  /** v0.18.3: 내 승인 뒤에 윗선이 이미 승인했으면 내 승인은 잠긴다(승인 풀기·승인 후 반려 불가).
+   *  윗선 = 내 단계보다 뒤 단계에서 직접 승인한 사람, 또는 같은 단계의 대표(단계 label '대표' 또는 ceo 역할) 승인(출고 동시 결재처럼 대표가 같은 단계에 있을 때). */
+  function afterLocked(st, email) {
+    var my = st.filter(function (r) { return r.approver === email && r.status === 'approved'; });
+    if (!my.length) return false;
+    var s0 = Math.min.apply(null, my.map(function (r) { return Number(r.seq); }));
+    var ceo = {};
+    return st.some(function (r) {
+      if (r.approver === email || r.status !== 'approved' || autoStep(r)) return false;
+      if (Number(r.seq) > s0) return true;
+      if (Number(r.seq) < s0) return false;
+      if (String(r.label || '') === '대표') return true; // 결재선의 대표 칸(최종 결재자)
+      if (!(r.approver in ceo)) { var u = Db.one('Users', 'email', r.approver); ceo[r.approver] = !!(u && has(u, 'ceo')); }
+      return ceo[r.approver];
+    });
+  }
   function autoStep(r) { var m = String(r.comment || ''); return m === '기안자 본인(자동)' || /^자동 승인/.test(m) || /^\[전결\]/.test(m); }
   function stepDone(rows) {
     var ok = function (r) { return r.status === 'approved' || r.status === 'skipped'; };
@@ -2298,7 +2604,7 @@ var Engine = (function () {
   function closeStep(rows) { rows.forEach(function (r) { if (OPEN[r.status]) Db.update('Steps', r, { status: 'skipped' }); }); }
 
   /** 다음 결재 차례를 찾는다. 남은 단계가 없으면 완료 처리 */
-  function advance(d) {
+  function advance(d, opt) {
     var st = steps(d.docId);
     var seqs = [];
     st.forEach(function (r) { if (OPEN[r.status] && seqs.indexOf(r.seq) < 0) seqs.push(r.seq); });
@@ -2315,30 +2621,35 @@ var Engine = (function () {
       newly.forEach(function (r) { Out.notify(r.approver, d, '결재 요청'); });
       return;
     }
-    finish(d);
+    finish(d, opt);
   }
 
-  function finish(d) {
+  function finish(d, opt) {
+    var quiet = !!(opt && opt.quiet); // v0.19.1 결재자 제외로 완료될 때: 플로우 물류방·완료 알림 생략
     var t = nowIso_();
     Db.update('Docs', d, { status: 'done', doneAt: t, updatedAt: t, curSeq: '' });
     log(d.docId, 'system', '완료', '');
-    Ship.onEvent(doc(d.docId), 'done');
+    Ship.onEvent(doc(d.docId), 'done', quiet ? { quiet: true } : undefined);
     try { Db.update('Docs', d, { pdfFileId: Out.pdf(d, steps(d.docId), Db.one('Forms', 'formId', d.formId) || {}) }); }
     catch (e) { console.error('pdf', e); log(d.docId, 'system', 'PDF 저장 실패', String(e && e.message || e)); }
-    [d.author].concat(d.cc || []).forEach(function (e) { Out.notify(e, d, '결재 완료'); });
+    if (d.formId === 'CRT') { try { Cert.issue(d); } catch (e) { console.error('cert', e); log(d.docId, 'system', '증명서 발급 실패', String(e && e.message || e)); } }
+    if (!quiet) [d.author].concat(d.cc || []).forEach(function (e) { Out.notify(e, d, '결재 완료'); });
   }
 
   /** 승인(approve) / 반려(reject) / 전결(decide) */
   function act(d, c) {
     var x = doc(d.docId);
+    if (d.op === 'unreject') return unreject(x, d, c);
     if (x.status !== 'progress') throw err_('closed', '이미 처리된 문서입니다');
     var st = steps(x.docId), cur = Number(x.curSeq);
     var mine = st.filter(function (r) { return r.seq === cur && r.approver === c.email && r.status === 'pending'; });
-    var myDone = st.filter(function (r) { return r.approver === c.email && r.status === 'approved' && !autoStep(r); });
-    var myUndo = st.filter(function (r) { return r.approver === c.email && r.status === 'approved' && undoable(r); }); // 기안자 본인 자동 승인도 풀 수 있음
+    var locked = afterLocked(st, c.email); // 윗선(뒤 단계·대표)이 승인한 뒤에는 내 승인을 풀거나 승인 후 반려할 수 없음
+    var myDone = locked ? [] : st.filter(function (r) { return r.approver === c.email && r.status === 'approved' && !autoStep(r); });
+    var myUndo = locked ? [] : st.filter(function (r) { return r.approver === c.email && r.status === 'approved' && undoable(r); }); // 기안자 본인 자동 승인도 풀 수 있음
     var t = nowIso_(), cm = String(d.comment || '').trim().slice(0, 1000);
     // 최종 승인 전이면 내가 한 승인을 되돌릴 수 있다 (내 단계는 다시 '결재 안 함', 뒤 단계로 넘어간 차례도 나에게로 돌아옴)
     if (d.op === 'undo') {
+      if (locked) throw err_('forbidden', '다음 결재자(대표 포함)가 이미 승인해서 내 승인을 풀 수 없습니다');
       if (!myUndo.length) throw err_('forbidden', '풀 수 있는 내 승인이 없습니다 (전결·기한 자동 승인은 풀 수 없습니다)');
       var r0 = myUndo[0], back = Number(r0.seq) < cur;
       myUndo.forEach(function (r) { Db.update('Steps', r, { status: 'pending', actedAt: '', comment: '', pendingAt: t }); });
@@ -2352,7 +2663,8 @@ var Engine = (function () {
       if (x.author !== c.email) Out.notify(x.author, x, '승인 취소');
       return getDoc(x.docId, c);
     }
-    if (d.op === 'reject' && !mine.length && myDone.length) mine = myDone; // 이미 승인했어도 최종 승인 전이면 반려 가능
+    if (d.op === 'reject' && !mine.length && myDone.length) mine = myDone; // 이미 승인했어도 최종 승인 전이면 반려 가능 (윗선이 승인했으면 불가)
+    if (d.op === 'reject' && !mine.length && locked) throw err_('forbidden', '다음 결재자(대표 포함)가 이미 승인해서 반려할 수 없습니다');
     if (!mine.length) throw err_('not_your_turn', '지금 결재할 차례가 아닙니다');
     if (d.op === 'reject') {
       if (!cm) throw err_('invalid', '반려 사유를 입력해 주세요');
@@ -2376,6 +2688,24 @@ var Engine = (function () {
     }
     var rows = steps(x.docId).filter(function (r) { return r.seq === cur; });
     if (stepDone(rows)) { closeStep(rows); advance(x); } else Db.update('Docs', x, { updatedAt: t });
+    return getDoc(x.docId, c);
+  }
+
+  /** 반려 풀기: 반려한 사람(또는 최고관리자)이 반려를 취소하면 문서가 다시 진행 중이 된다.
+   *  반려된 단계와 반려 때 취소된 단계를 모두 '대기'로 되돌린 뒤 advance로 차례를 다시 정한다 (= 반려한 사람의 차례로 돌아옴). */
+  function unreject(x, d, c) {
+    if (x.status !== 'rejected') throw err_('closed', '반려된 문서가 아닙니다');
+    if (x.source === 'legacy' || x.source === 'sample') throw err_('invalid', '마이라이브 복사·예시 문서는 반려를 풀 수 없습니다');
+    var st = steps(x.docId), t = nowIso_(), cm = String(d.comment || '').trim().slice(0, 1000);
+    var rej = st.filter(function (r) { return r.status === 'rejected'; });
+    var mineRej = rej.some(function (r) { return r.approver === c.email; });
+    if (!mineRej && !has(c.user, 'admin')) throw err_('forbidden', '반려한 사람이나 최고관리자만 반려를 풀 수 있습니다');
+    rej.concat(st.filter(function (r) { return r.status === 'canceled'; })).forEach(function (r) { Db.update('Steps', r, { status: 'wait', actedAt: '', comment: '', pendingAt: '' }); });
+    Db.update('Docs', x, { status: 'progress', doneAt: '', updatedAt: t, curSeq: '' });
+    log(x.docId, c.email, '반려 취소', cm);
+    advance(doc(x.docId));
+    Ship.onEvent(doc(x.docId), 'unreject');
+    if (x.author !== c.email) Out.notify(x.author, x, '반려 취소');
     return getDoc(x.docId, c);
   }
 
@@ -2595,7 +2925,7 @@ var Engine = (function () {
   }
 
   /** 최고관리자: 몇 가지 설정값 바꾸기 (허용된 키만) */
-  var CFG_KEYS = { shipMode: /^(one|seq)$/, expFixedLine: /^(on|off)$/, financeLine: /^([^@\s,]+@[^@\s,]+)(,\s*[^@\s,]+@[^@\s,]+)*$|^$/, financePosition: /^(first|beforeLast|last)$/, finalApprover: /^[^@\s]+@[^@\s]+$/, costMode: /^(off|preview|on)$/, costFrom: /^\d{4}-\d{2}-\d{2}$/, appVersion: /^[\w.]{1,20}$/ };
+  var CFG_KEYS = { shipMode: /^(one|seq)$/, expFixedLine: /^(on|off)$/, financeLine: /^([^@\s,]+@[^@\s,]+)(,\s*[^@\s,]+@[^@\s,]+)*$|^$/, financePosition: /^(first|beforeLast|last)$/, finalApprover: /^[^@\s]+@[^@\s]+$/, costMode: /^(off|preview|on)$/, costFrom: /^\d{4}-\d{2}-\d{2}$/, appVersion: /^[\w.]{1,20}$/, b2bApprovers: /^[^<>"]{0,300}$/ }; // b2bApprovers = 공동구매 발주 결재자(이름·이메일 쉼표, 비면 오미리,장재권)
   function cfgSet(d, c) {
     if (!has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다');
     var k = String(d.key || ''), v = String(d.value == null ? '' : d.value).trim();
@@ -2805,7 +3135,7 @@ var Engine = (function () {
 
   return {
     publicUser: publicUser, register: register, registerGuest: registerGuest, isGuest: isGuest, guides: guides, guideSave: guideSave, requests: requests, reqGet: reqGet, reqSave: reqSave, reqAct: reqAct, optionLists: optionLists, boot: boot, list: list, getDoc: getDoc, save: save, submit: submit, act: act,
-    bulkApprove: bulkApprove, shipFinanceClean: shipFinanceClean, isFinance: isFinance, shipExcluded: shipExcluded, shipLineSet: shipLineSet, docEdit: docEdit, sampleLoad: sampleLoad, sampleClear: sampleClear, legacyCheck: legacyCheck, legacyImport: legacyImport, legacyClear: legacyClear, withdraw: withdraw, addApprover: addApprover, comment: comment, remove: remove,
+    bulkApprove: bulkApprove, shipFinanceClean: shipFinanceClean, isFinance: isFinance, shipExcluded: shipExcluded, shipLineSet: shipLineSet, skipPerson: skipPerson, shipGuideSync: shipGuideSync, onLeave: onLeave, leaveSync: leaveSync, docEdit: docEdit, sampleLoad: sampleLoad, sampleClear: sampleClear, legacyCheck: legacyCheck, legacyImport: legacyImport, legacyClear: legacyClear, withdraw: withdraw, addApprover: addApprover, comment: comment, remove: remove,
     lineSave: lineSave, lineDelete: lineDelete, shareSet: shareSet, visReset: visReset, optionsImport: optionsImport, cfgSet: cfgSet, daily: daily,
     _has: has
   };
@@ -2900,10 +3230,16 @@ var Out = (function () {
       return '<tr><th>' + esc_(fieldLabel_(fd, data)) + '</th><td style="white-space:pre-wrap">' + esc_(fmt(fd, v)) + '</td></tr>';
     }).join('');
   }
+  // 저장된 UTC ISO 시각 → 한국 시간 'yyyy-MM-dd HH:mm' (v0.18.3, 예전엔 UTC 날짜만 잘라 시간이 없었음)
+  function kdt(s) {
+    if (!s) return '';
+    var t = s instanceof Date ? s : new Date(String(s));
+    return isNaN(t.getTime()) ? String(s).slice(0, 16) : Utilities.formatDate(t, 'Asia/Seoul', 'yyyy-MM-dd HH:mm');
+  }
   function pdf(d, st, form) {
     var line = st.map(function (r) {
       return '<td><div class="lb">' + esc_(r.label) + (truthy_(r.locked) ? ' (고정)' : '') + '</div><div class="nm">' + esc_(r.approverName) + '</div><div class="ss">' +
-        esc_(STEP_TXT[r.status] || r.status) + '<br>' + esc_(String(r.actedAt || '').slice(0, 10)) + '</div></td>';
+        esc_(STEP_TXT[r.status] || r.status) + '<br>' + esc_(kdt(r.actedAt)) + '</div></td>';
     }).join('');
     var comments = st.filter(function (r) { return r.comment; }).map(function (r) { return '<li>' + esc_(r.approverName) + ': ' + esc_(r.comment) + '</li>'; }).join('');
     var html = '<html><head><meta charset="utf-8"><style>body{font-family:sans-serif;font-size:11px;color:#111}h1{font-size:18px;margin:0 0 4px}' +
@@ -2911,12 +3247,12 @@ var Out = (function () {
       'th{background:#f2f4f7;width:22%}.line td{text-align:center;width:auto}.lb{font-size:10px;color:#555}.nm{font-weight:bold;margin:3px 0}.ss{font-size:10px}' +
       'table.in th{width:auto}</style></head><body>' +
       '<h1>' + esc_(form.name || d.formName) + '</h1><div class="meta">문서번호 ' + esc_(d.docNo) + ' · 기안자 ' + esc_(d.authorName) + ' (' + esc_(d.team) + ') · 상신 ' +
-      esc_(String(d.submittedAt).slice(0, 10)) + ' · 완료 ' + esc_(String(d.doneAt).slice(0, 10)) + '</div>' +
+      esc_(kdt(d.submittedAt)) + ' · 완료 ' + esc_(kdt(d.doneAt)) + '</div>' +
       '<table class="line"><tr>' + line + '</tr></table><br><table><tr><th>제목</th><td>' + esc_(d.title) + '</td></tr>' + fieldsHtml(form, d.data || {}) +
       '<tr><th>첨부</th><td>' + (d.files || []).map(function (f) { return esc_(f.name); }).join('<br>') + '</td></tr></table>' +
       (comments ? '<p><b>결재 의견</b></p><ul>' + comments + '</ul>' : '') + '</body></html>';
     var blob = Utilities.newBlob(html, 'text/html', 'doc.html').getAs('application/pdf').setName(safeName(d.docNo + '_' + d.title) + '.pdf');
-    var folder = sub(sub(root(), d.company || '라브'), String(d.submittedAt || nowIso_()).slice(0, 7));
+    var folder = sub(sub(root(), d.company || '라브'), kdt(d.submittedAt || nowIso_()).slice(0, 7));
     return folder.createFile(blob).getId();
   }
 
@@ -3615,7 +3951,7 @@ var EXP_TYPE_FIELD = { key: 'expType', label: '지출 유형 (업체 = 사업자
  * 입력 칸은 가능한 한 드롭다운으로. type 'combo' = 자주 쓰는 값 드롭다운 + '직접 입력'. list = Options 탭의 목록 이름.
  * def = 새 문서의 기본값, showIf = 조건부 표시.
  */
-var SHP_GUIDE_SEQ = '출고 목적을 고르고, 받는 사람(이름·연락처·주소)을 한 줄로 적은 뒤 그 사람에게 보낼 제품을 고르세요. 사람을 추가하면 새 받는 곳, 같은 사람에게 제품을 더 보내려면 "제품 추가"를 누르세요. 결재선은 자동으로 정해져요: 담당 부서장 → 이정호·이재명·최정우 대표(동시, 누구나 먼저 결재) (기안자가 부서장이면 부서장 단계는 생략). 상신하면 발송리스트 시트에 "예정"으로 들어가고 최종 승인되면 "승인"으로 바뀝니다. 내용을 고칠 땐 시트가 아니라 이 문서의 "내용 수정"을 쓰세요.';
+var SHP_GUIDE_SEQ = '출고 목적을 고르고, 받는 사람(이름·연락처·주소)을 한 줄로 적은 뒤 그 사람에게 보낼 제품을 고르세요. 사람을 추가하면 새 받는 곳, 같은 사람에게 제품을 더 보내려면 "제품 추가"를 누르세요. 결재선은 자동으로 정해져요: 담당 부서장 → 이재명·최정우 대표(동시, 누구나 먼저 결재) (기안자가 부서장이면 부서장 단계는 생략). 상신하면 발송리스트 시트에 "예정"으로 들어가고 최종 승인되면 "승인"으로 바뀝니다. 내용을 고칠 땐 시트가 아니라 이 문서의 "내용 수정"을 쓰세요.';
 var SHP_FIELDS = [
   { key: 'category', label: '출고 목적', type: 'select', options: ['공구 샘플', '영업 샘플', '올리브영·쿠팡 납품', '해외 발송', 'AS 교환', '인플루언서', '기타'], required: true },
   { key: 'reason', label: '구분 상세 (생략 가능)', type: 'text', phBy: { '공구 샘플': '예: 공구 셀러·기간 (포도마미, 12/9~12/11)', '영업 샘플': '예: 영업 대상·내용 (○○몰 입점 제안용)', '올리브영·쿠팡 납품': '예: B2B 출고 내용 (올리브영 정기 발주, PO번호·수량)', '해외 발송': '예: 발송 대상·내용 (에어포스트 입고분)', 'AS 교환': '예: 증상·접수 내용 (전동칫솔 방전불량)', '인플루언서': '예: 인스타 계정·협업 내용' }, ph: '공구명, B2B명, 출고처명 등' },
@@ -3733,6 +4069,17 @@ var PAY_FIELDS = [
 ];
 var PAY_GUIDE = '인사팀 담당자 전용 서식이에요. 대표 묶음(최정우: 라브·강남점·강남기공소 / 송은경: 인천점·인천기공소)을 고르고, 그 묶음의 사업장 지급 내역을 한 장에 모두 넣어 한 번에 올려요. 결재선은 재무 협조 → 대표가 자동으로 들어가고, 문서는 결재선·참조자와 재무·인사만 볼 수 있어요. 제목은 비우면 "[구분] 귀속 월 · 사업장 · 합계"로 자동.';
 
+/** v0.16 재직증명서(국문). 결재 = 인사팀 한 단계(OR): 장경선 대리 · 안준영 팀장 중 먼저 승인하는 사람 */
+var CRT_FIELDS = [
+  { key: 'purpose', label: '용도', type: 'text', required: true, ph: '예: 은행 대출 신청용' },
+  { key: 'recipient', label: '제출처', type: 'text', required: true, ph: '예: 국민은행 강남지점' }
+];
+var CRT_SEED = {
+  formId: 'CRT', name: '재직증명서', kind: '증명', active: 'Y', order: 7, financeCoop: '', attach: 'optional', amountField: '',
+  guide: '승인이 끝나면 직인이 찍힌 PDF가 자동으로 만들어져 신청자에게 메일로 갑니다. 인사팀(장경선 대리 · 안준영 팀장) 두 분 중 누구든 먼저 승인하면 바로 내려받을 수 있어요.',
+  fields: CRT_FIELDS,
+  defaultLine: [{ label: '인사', mode: 'OR', approvers: ['olive@liveliveh.com', 'junyoung4788@liveliveh.com'] }]
+};
 var SEED_FORMS = [
   {
     formId: 'EXP', name: '지출결의서', kind: '지출', active: 'Y', order: 1, financeCoop: 'Y', attach: 'required_unless:evidence=증빙없음', amountField: 'amount',
@@ -3786,6 +4133,23 @@ var Legacy = (function () {
   return { importRows: importRows, search: search };
 })();
 function importLegacy(rows) { return Legacy.importRows(rows); }
+
+/** v0.16 (formsVersion 22): 재직증명서(CRT) 서식 추가. 여러 번 실행해도 안전 */
+function upgradeForms22_() {
+  if (Number(Db.cfg('formsVersion', 0)) >= 22) return { done: false, version: Number(Db.cfg('formsVersion', 0)) };
+  if (!Db.one('Forms', 'formId', 'CRT')) Db.insert('Forms', CRT_SEED);
+  Db.setCfg('formsVersion', 22, '서식 항목 버전 (자동)');
+  return { done: true, version: 22 };
+}
+
+/** v0.17 (formsVersion 23): 재직증명서은 승인 문서가 아니라 '신청 접수·발급'로 바꿈다. 서식 CRT는 비활성화해 대시보드에서 숨긴다 */
+function upgradeCert23_() {
+  if (Number(Db.cfg('formsVersion', 0)) >= 23) return { done: false, version: Number(Db.cfg('formsVersion', 0)) };
+  var crt = Db.one('Forms', 'formId', 'CRT');
+  if (crt) Db.update('Forms', crt, { active: 'N' });
+  Db.setCfg('formsVersion', 23, '서식 항목 버전 (자동)');
+  return { done: true, version: 23 };
+}
 
 
 /** v0.14 (formsVersion 21): 기안서 템플릿 + 인사팀 '급여·인센티브 지출결의서'. 여러 번 실행해도 안전 (웹앱 관리자 API formsUpgrade 로도 실행) */
@@ -3954,4 +4318,370 @@ var PayMaster = (function () {
     return { accounts: (p.accounts || []).map(function (a) { return { biz: a.biz, label: a.label }; }), cards: (p.cards || []).map(function (k) { return { biz: k.biz, label: k.label, value: k.value, kind: k.kind }; }), syncedAt: p.syncedAt };
   }
   return { parse: parse, apply: apply, sync: sync, autoSync: autoSync, get: get, create: create, link: link, share: share, boot: boot, BIZ_LIST: BIZ_LIST };
+})();
+
+// ===== ProdMap.gs =====
+/**
+ * v0.19 상품 매핑 (이카운트 품목 ↔ 이지어드민 상품 ↔ 판매처 매칭) · 2026-12-11
+ *
+ * 왜: 신규 상품은 "이카운트 품목명 그대로 → 이지어드민 신상품 등록(공급처 자사) → 판매처별 매칭"으로 이어지는데,
+ *     매칭이 빠지거나(구성 누락) 이지어드민 상품이 이카운트 품목과 연결이 안 되면 출고·재고가 틀어진다.
+ *     세 곳의 데이터를 한 표로 모아 보고, 오류를 찾아 고치고, 새 매칭을 등록 요청하는 화면(#/map)의 서버 쪽.
+ *
+ * 데이터 = 별도 구글시트 '상품 매핑 DB' (Config prodMapSheetId). 결재 DB(Db SCHEMA)에 넣지 않는다:
+ *   매칭이 수천 줄이라 모든 요청의 DB 캐시를 무겁게 만들기 때문. 이 파일이 시트를 직접 읽고 쓴다.
+ * 원본 데이터(이카운트 품목·이지어드민 상품·이지어드민 매칭)는 Apps Script가 직접 못 가져온다(두 사이트 모두 로그인 필요).
+ *   → 어사이드(브라우저)가 두 사이트에서 읽어 mapImport 로 통째로 바꿔 넣는다 (최고관리자 또는 Config prodMapImporters).
+ * 사람이 고치는 것(연결·신규 매칭 요청·오류 예외)은 따로 탭에 쌓이므로 불러오기를 다시 해도 지워지지 않는다.
+ */
+var ProdMap = (function () {
+  var TAB = {
+    ec: { name: '이카운트품목', head: ['품목코드', '품목명', '구분', '품목그룹1', '품목그룹2', '품목그룹3', '바코드', '사용'] },
+    ez: { name: '이지어드민상품', head: ['상품코드', '상품명', '공급처', '바코드', '연동코드', '등록일', '품절'] },
+    mt: { name: '이지어드민매칭', head: ['매칭번호', '판매처', '판매처 상품코드', '판매처 상품명', '판매처 옵션', '상품코드', '상품명', '수량', '등록일', '등록자'] },
+    link: { name: '연결', head: ['이지어드민 상품코드', '이카운트 품목코드', '메모', '고친 사람', '고친 시각'] },
+    req: { name: '신규매칭', head: ['요청번호', '상태', '판매처', '판매처 상품코드', '판매처 상품명', '판매처 옵션', '구성', '메모', '요청자', '요청 시각', '처리자', '처리 시각'] },
+    ign: { name: '오류예외', head: ['오류키', '규칙', '메모', '처리자', '시각', '사용'] },
+    log: { name: '불러오기기록', head: ['시각', '처리자', '종류', '건수', '메모'] }
+  };
+  var REQ_ST = ['대기', '등록완료', '취소'];
+  var ss_ = null;
+
+  function str(v) { return String(v == null ? '' : v).replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim(); }
+  function sheetId() { return String(Db.cfg('prodMapSheetId', '') || ''); }
+  function teamsOk() { return String(Db.cfg('prodMapTeams', '') || ''); }
+  /** 볼 수 있는 사람: 최고관리자, 라오(LAO) 사업장 직원, Config prodMapUsers(이메일·이름 쉼표) */
+  function ok(c) {
+    var u = c && c.user; if (!u || Org.isGuest(u)) return false;
+    if (Org.has(u, 'admin')) return true;
+    var extra = String(Db.cfg('prodMapUsers', '') || '').split(/[,\s]+/).filter(String);
+    if (extra.indexOf(u.email) >= 0 || extra.indexOf(u.name) >= 0) return true;
+    var t = teamsOk(); if (t) return t.split(',').map(str).indexOf(str(u.team)) >= 0;
+    return u.orgId === 'LAO';
+  }
+  /** 원본 불러오기(통째로 바꾸기): 최고관리자 또는 Config prodMapImporters */
+  function canImport(c) {
+    var u = c && c.user; if (!u) return false;
+    if (Org.has(u, 'admin')) return true;
+    var list = String(Db.cfg('prodMapImporters', '') || '').split(/[,\s]+/).filter(String);
+    return list.indexOf(u.email) >= 0 || list.indexOf(u.name) >= 0;
+  }
+  function need(c) { if (!ok(c)) throw err_('forbidden', '상품 매핑은 라이브오랄스(라오) 직원만 볼 수 있어요'); }
+
+  function book(create) {
+    if (ss_) return ss_;
+    var id = sheetId();
+    if (id) { ss_ = SpreadsheetApp.openById(id); return ss_; }
+    if (!create) return null;
+    var ss = SpreadsheetApp.create('라이브 전자결재 · 상품 매핑 DB (이카운트·이지어드민·판매처 매칭)');
+    Object.keys(TAB).forEach(function (k) {
+      var sh = ss.insertSheet(TAB[k].name);
+      sh.getRange(1, 1, 1, TAB[k].head.length).setValues([TAB[k].head]);
+      try { sh.getRange(1, 1, 1, TAB[k].head.length).setFontWeight('bold').setBackground('#eef2ff'); sh.setFrozenRows(1); } catch (e) { /* 서식은 없어도 됨 */ }
+    });
+    var s1 = ss.getSheetByName('Sheet1') || ss.getSheetByName('시트1'); if (s1 && ss.getSheets().length > 1) ss.deleteSheet(s1);
+    // 폴더: Config prodMapFolderId (AI TF 폴더) → 없으면 앱 루트 폴더
+    var fid = String(Db.cfg('prodMapFolderId', '') || '') || prop_('ROOT_FOLDER_ID');
+    try { DriveApp.getFileById(ss.getId()).moveTo(DriveApp.getFolderById(fid)); }
+    catch (e) { try { DriveApp.getFileById(ss.getId()).moveTo(DriveApp.getFolderById(prop_('ROOT_FOLDER_ID'))); } catch (e2) { /* 내 드라이브 */ } }
+    Db.setCfg('prodMapSheetId', ss.getId(), '상품 매핑 DB 구글시트 ID (이카운트·이지어드민·판매처 매칭)');
+    ss_ = ss; return ss;
+  }
+  function tab(k) {
+    var ss = book(true), sh = ss.getSheetByName(TAB[k].name);
+    if (!sh) { sh = ss.insertSheet(TAB[k].name); sh.getRange(1, 1, 1, TAB[k].head.length).setValues([TAB[k].head]); }
+    return sh;
+  }
+  function read(k) {
+    var sh = tab(k), n = sh.getLastRow() - 1, w = TAB[k].head.length;
+    if (n < 1) return [];
+    return sh.getRange(2, 1, n, w).getValues().map(function (r) { return r.map(function (v) { return v instanceof Date ? v.toISOString() : (typeof v === 'string' ? v : (v === '' || v == null ? '' : String(v))); }); });
+  }
+  /** 탭 전체 바꾸기 (머리줄 유지) */
+  function replace(k, rows) {
+    var sh = tab(k), w = TAB[k].head.length, old = sh.getLastRow() - 1;
+    var vals = rows.map(function (r) { var o = []; for (var i = 0; i < w; i++) { var v = r[i] == null ? '' : r[i]; o.push(cell(v)); } return o; });
+    if (vals.length) sh.getRange(2, 1, vals.length, w).setValues(vals);
+    if (old > vals.length) {
+      var blank = []; for (var i = 0; i < old - vals.length; i++) { var b = []; for (var j = 0; j < w; j++) b.push(''); blank.push(b); }
+      sh.getRange(2 + vals.length, 1, blank.length, w).setValues(blank);
+    }
+  }
+  // 시트가 숫자·날짜로 바꾸지 않게 글자로 저장 (00419, 8809…, 2026-12-11 16:02 등)
+  function cell(v) { v = v == null ? '' : v; return typeof v === 'string' && (/^[=+\-@]/.test(v) || /^0\d+$/.test(v) || /^\d{9,}$/.test(v) || /^\d{4}-\d{2}-\d{2}/.test(v) || /^\d+(\.\d+)?$/.test(v)) ? "'" + v : v; }
+  function append(k, row) { var sh = tab(k); sh.getRange(sh.getLastRow() + 1, 1, 1, row.length).setValues([row.map(cell)]); }
+  /** 첫 칸(키)이 같은 줄을 고치거나 없으면 추가 */
+  function upsert(k, key, row) {
+    var sh = tab(k), rows = read(k);
+    for (var i = 0; i < rows.length; i++) if (str(rows[i][0]) === key) { sh.getRange(i + 2, 1, 1, row.length).setValues([row.map(cell)]); return; }
+    append(k, row);
+  }
+  function blankRows(rows) { return rows.filter(function (r) { return r.some(function (v) { return str(v) !== ''; }); }); }
+  function code(v) { v = str(v); return /^\d{1,4}$/.test(v) ? ('00000' + v).slice(-5) : v; } // 시트가 00419를 419로 바꾼 경우 되돌림
+
+  /** 화면 데이터 한 번에 (행 = 배열, 머리줄은 heads) */
+  function get(d, c) {
+    need(c);
+    var id = sheetId();
+    var base = { ok: true, canImport: canImport(c), sheetUrl: id ? 'https://docs.google.com/spreadsheets/d/' + id + '/edit' : '', heads: {}, reqStatus: REQ_ST };
+    Object.keys(TAB).forEach(function (k) { base.heads[k] = TAB[k].head; });
+    if (!id) { base.empty = true; base.ec = []; base.ez = []; base.mt = []; base.link = []; base.req = []; base.ign = []; base.log = []; return base; }
+    base.ec = blankRows(read('ec'));
+    base.ez = blankRows(read('ez')).map(function (r) { r[0] = code(r[0]); return r; });
+    base.mt = blankRows(read('mt')).map(function (r) { r[5] = code(r[5]); return r; });
+    base.link = blankRows(read('link')).map(function (r) { r[0] = code(r[0]); return r; });
+    base.req = blankRows(read('req'));
+    base.ign = blankRows(read('ign')).filter(function (r) { return str(r[5]) !== 'N'; });
+    base.log = blankRows(read('log')).slice(-30).reverse();
+    return base;
+  }
+
+  /** 원본 통째로 바꾸기: d.ec / d.ez / d.mt (있는 것만). 실수로 비우지 않게 최소 건수 확인 */
+  function importAll(d, c) {
+    if (!canImport(c)) throw err_('forbidden', '원본 불러오기는 최고관리자(또는 지정한 사람)만 할 수 있어요');
+    var t = nowIso_(), by = c.user.name, done = {};
+    var min = { ec: 20, ez: 20, mt: 50 };
+    ['ec', 'ez', 'mt'].forEach(function (k) {
+      if (!Array.isArray(d[k])) return;
+      var rows = d[k].map(function (r) { return (r || []).map(function (v) { return typeof v === 'number' ? v : str(v); }); }).filter(function (r) { return str(r[0]) || str(r[1]); });
+      if (rows.length < min[k] && !d.force) throw err_('invalid', TAB[k].name + ' ' + rows.length + '줄: 너무 적어요(실수 방지). 정말이면 force');
+      if (k === 'ez') rows.forEach(function (r) { r[0] = code(r[0]); });
+      if (k === 'mt') rows.forEach(function (r) { r[5] = code(r[5]); r[7] = Number(r[7]) || 0; });
+      replace(k, rows); done[k] = rows.length;
+      append('log', [t, by, TAB[k].name, rows.length, str(d.note || '')]);
+    });
+    if (Array.isArray(d.links)) { // 처음 한 번: 기존 점검 시트 등에서 가져온 연결 (이미 있는 연결은 그대로 둠)
+      var have = {}; read('link').forEach(function (r) { have[code(r[0])] = 1; });
+      var add = 0;
+      d.links.forEach(function (l) { var ez = code(l.ez), ec = str(l.ec); if (!ez || !ec || have[ez]) return; append('link', [ez, ec, str(l.memo || '불러오기'), by, t]); have[ez] = 1; add++; });
+      done.links = add; if (add) append('log', [t, by, '연결(초기)', add, str(d.note || '')]);
+    }
+    if (!Object.keys(done).length) throw err_('invalid', '불러올 데이터가 없어요');
+    return { done: done, sheetUrl: 'https://docs.google.com/spreadsheets/d/' + sheetId() + '/edit' };
+  }
+
+  /** 연결 고치기: items [{ez, ec, memo}] (ec 빈칸 = 연결 끊기) */
+  function link(d, c) {
+    need(c);
+    var items = Array.isArray(d.items) ? d.items : [d];
+    if (!items.length || items.length > 300) throw err_('invalid', '연결할 항목이 없어요');
+    var ec = {}; read('ec').forEach(function (r) { ec[str(r[0])] = 1; });
+    var t = nowIso_(), n = 0;
+    items.forEach(function (it) {
+      var ez = code(it.ez), e = str(it.ec);
+      if (!ez) throw err_('invalid', '이지어드민 상품코드가 없어요');
+      if (e && !ec[e]) throw err_('invalid', '이카운트에 없는 품목코드예요: ' + e);
+      upsert('link', ez, [ez, e, str(it.memo || ''), c.user.name, t]); n++;
+    });
+    return { saved: n, link: blankRows(read('link')).map(function (r) { r[0] = code(r[0]); return r; }) };
+  }
+
+  /** 신규 매칭 등록 요청: {reqId?, shop, shopCode, shopName, shopOpt, items:[{ez, ec, qty}], memo} */
+  function reqSave(d, c) {
+    need(c);
+    var shop = str(d.shop), sc = str(d.shopCode), items = Array.isArray(d.items) ? d.items : [];
+    if (!shop) throw err_('invalid', '판매처를 골라 주세요');
+    if (!sc && !str(d.shopName)) throw err_('invalid', '판매처 상품코드나 상품명을 넣어 주세요');
+    var ezSet = {}; read('ez').forEach(function (r) { ezSet[code(r[0])] = str(r[1]); });
+    var clean = [];
+    items.forEach(function (it, i) {
+      var ez = code(it.ez), q = Number(it.qty);
+      if (!ez && !str(it.ec)) return;
+      if (!ez) throw err_('invalid', (i + 1) + '번째 구성: 이지어드민 상품코드가 없어요. 이 품목을 먼저 이지어드민에 신상품 등록하고 연결해 주세요');
+      if (!ezSet[ez]) throw err_('invalid', (i + 1) + '번째 구성: 이지어드민에 없는 상품코드예요 (' + ez + ')');
+      if (!(q > 0) || Math.floor(q) !== q) throw err_('invalid', (i + 1) + '번째 구성: 수량은 1 이상 정수로');
+      clean.push({ ez: ez, ec: str(it.ec), qty: q, name: ezSet[ez] });
+    });
+    if (!clean.length) throw err_('invalid', '구성 품목을 하나 이상 넣어 주세요');
+    var t = nowIso_(), id = str(d.reqId);
+    var rows = read('req'), old = null, i;
+    for (i = 0; i < rows.length; i++) if (str(rows[i][0]) === id) old = rows[i];
+    if (id && !old) throw err_('invalid', '요청을 찾을 수 없어요');
+    if (old && str(old[1]) !== '대기') throw err_('invalid', '대기 중인 요청만 고칠 수 있어요');
+    if (!id) id = 'M' + Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyyMMdd').slice(2) + '-' + ('000' + (rows.length + 1)).slice(-3);
+    var row = [id, '대기', shop, sc, str(d.shopName), str(d.shopOpt), JSON.stringify(clean), str(d.memo), old ? old[8] : c.user.name, old ? old[9] : t, '', ''];
+    upsert('req', id, row);
+    return { reqId: id, req: blankRows(read('req')) };
+  }
+  /** 요청 상태 바꾸기: {ids:[], status} — 이지어드민에 올린 뒤 '등록완료' */
+  function reqSet(d, c) {
+    need(c);
+    var st = str(d.status); if (REQ_ST.indexOf(st) < 0) throw err_('invalid', '상태가 올바르지 않아요');
+    var ids = (d.ids || []).map(str), sh = tab('req'), rows = read('req'), t = nowIso_(), n = 0;
+    rows.forEach(function (r, i) { if (ids.indexOf(str(r[0])) >= 0) { r[1] = st; r[10] = st === '대기' ? '' : c.user.name; r[11] = st === '대기' ? '' : t; sh.getRange(i + 2, 1, 1, r.length).setValues([r.map(cell)]); n++; } });
+    if (!n) throw err_('invalid', '고를 요청이 없어요');
+    return { changed: n, req: blankRows(read('req')) };
+  }
+  /** 오류 예외(문제 아님으로 표시)·되돌리기: {key, rule, memo, on} */
+  function ignore(d, c) {
+    need(c);
+    var key = str(d.key); if (!key) throw err_('invalid', '오류키가 없어요');
+    if (d.on !== false && !str(d.memo)) throw err_('invalid', '예외로 두는 이유를 적어 주세요');
+    upsert('ign', key, [key, str(d.rule), str(d.memo), c.user.name, nowIso_(), d.on === false ? 'N' : 'Y']);
+    return { ign: blankRows(read('ign')).filter(function (r) { return str(r[5]) !== 'N'; }) };
+  }
+  /** 시트 만들기·연결 (최고관리자) */
+  function setup(d, c) {
+    if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있어요');
+    if (d.url) {
+      var m = String(d.url).match(/[-\w]{25,}/); if (!m) throw err_('invalid', '구글시트 주소를 붙여 넣어 주세요');
+      SpreadsheetApp.openById(m[0]); Db.setCfg('prodMapSheetId', m[0], '상품 매핑 DB 구글시트 ID'); ss_ = null;
+    }
+    if (d.folderId) Db.setCfg('prodMapFolderId', str(d.folderId), '상품 매핑 DB를 만들 드라이브 폴더 ID');
+    book(true); Object.keys(TAB).forEach(tab);
+    return { sheetUrl: 'https://docs.google.com/spreadsheets/d/' + sheetId() + '/edit' };
+  }
+  /** 처음 화면용 (시트 안 읽음) */
+  function bootInfo(c) { try { return ok(c) ? { on: true, imp: canImport(c) } : null; } catch (e) { return null; } }
+
+  return { ok: ok, get: get, importAll: importAll, link: link, reqSave: reqSave, reqSet: reqSet, ignore: ignore, setup: setup, bootInfo: bootInfo, TAB: TAB };
+})();
+
+// ===== B2b.gs =====
+/**
+ * B2B 발주 접수함(거래처 업로드, 별도 Apps Script) <-> 전자결재 '공동구매 발주' 문서 (v0.20, 2026-12-11)
+ *
+ * - 거래처가 접수함에 발주서를 올리면 접수함이 b2bIntake로 이 서버를 불러 문서를 자동 상신한다.
+ *   기안자 = 시스템('b2b-intake', 사람 아님). 그래서 결재자가 기안자 본인 자동 승인으로 넘어가지 않는다.
+ * - 결재선 = 한 단계 OR: Config b2bApprovers(이름 또는 이메일, 쉼표) 중 누구든 한 명이 승인하면 완료.
+ *   비어 있으면 '오미리,장재권'.
+ * - 승인·반려·반려 취소는 처리 이력(History)과 결재 칸(Steps)에 남고, 접수함 웹앱(Script Property B2B_PORTAL_URL)으로 바로 알린다.
+ *   알림이 실패해도 접수함이 10분마다 b2bStatus로 다시 맞춘다.
+ * - 서버 간 호출은 Script Property B2B_SECRET(공유 비밀값)으로 확인한다. 구글 로그인 없음.
+ * - 화면의 '새 문서' 서식 목록에는 나오지 않는다(Engine.formAllowed: 시스템만 작성).
+ * - 발주 내역에 개인정보(받는 분·연락처·주소)가 있어 문서는 비공개(결재자 + 전체 열람 권한자만).
+ */
+var B2b = (function () {
+  var AUTHOR = 'b2b-intake', FORM = 'B2B', MAX_JSON = 40000;
+  var FIELDS = [
+    { key: 'partner', label: '거래처', type: 'text', required: true },
+    { key: 'receipt', label: '접수번호', type: 'text', required: true },
+    { key: 'summary', label: '요약', type: 'text' },
+    { key: 'warn', label: '확인 필요', type: 'textarea' },
+    { key: 'lines', label: '발주 내역', type: 'table', required: true, columns: [
+      { key: 'no', label: '줄' }, { key: 'date', label: '출고 요청일' }, { key: 'seller', label: '하위판매처' },
+      { key: 'name', label: '받는 분' }, { key: 'phone', label: '연락처' }, { key: 'addr', label: '주소' },
+      { key: 'item', label: '품목' }, { key: 'qty', label: '수량' }, { key: 'price', label: '납품가', money: true },
+      { key: 'amount', label: '판매 금액', money: true }, { key: 'note', label: '비고·메모' }, { key: 'warn', label: '확인' }
+    ] }
+  ];
+  var GUIDE = '거래처가 B2B 발주 접수함에 올린 발주서로 자동 작성되는 문서입니다. 결재자 중 누구든 한 명이 확인하고 승인하면 완료되고(접수함 상태 = 승인), 반려하면 접수함도 반려로 바뀝니다. 원본 엑셀은 첨부 링크에 있습니다.';
+  var SEED = { formId: FORM, name: '공동구매 발주', kind: '발주', active: 'Y', order: 90, financeCoop: '', attach: 'optional', amountField: '', guide: GUIDE, fields: FIELDS, defaultLine: [] };
+
+  /** 서식 행이 없으면 만들고, 있으면 칸·안내만 맞춘다 */
+  function ensureForm() {
+    var f = Db.one('Forms', 'formId', FORM);
+    if (!f) { Db.insert('Forms', SEED); return 'created'; }
+    if (JSON.stringify(f.fields) !== JSON.stringify(FIELDS) || f.guide !== GUIDE || !truthy_(f.active)) {
+      Db.update('Forms', f, { fields: FIELDS, guide: GUIDE, active: 'Y', name: SEED.name, kind: SEED.kind });
+      return 'updated';
+    }
+    return 'ok';
+  }
+
+  /** 결재자 이메일 목록 (사용 중인 회사 사람만) */
+  function approvers() {
+    var want = String(Db.cfg('b2bApprovers', '') || '오미리,장재권').split(/[,\n]+/).map(function (s) { return s.trim(); }).filter(String);
+    var users = Db.rows('Users').filter(function (u) { return u.status === 'active' && !Org.isGuest(u); }), out = [];
+    want.forEach(function (w) {
+      var hit = users.filter(function (u) { return String(u.email).toLowerCase() === w.toLowerCase() || u.name === w; });
+      if (hit.length > 1) { var sales = hit.filter(function (u) { return /영업/.test(u.team || ''); }); if (sales.length) hit = sales; }
+      hit.forEach(function (u) { if (out.indexOf(u.email) < 0) out.push(u.email); });
+    });
+    return out;
+  }
+
+  /** 시스템 기안자 실행 정보. 사업장·부서는 첫 결재자를 따른다(문서번호 머리말·열람 범위) */
+  function sysCtx(aps) {
+    var u0 = Db.one('Users', 'email', aps[0]) || {};
+    var user = { email: AUTHOR, name: 'B2B 발주 접수함', company: u0.company || '', team: u0.team || '', title: '', isLeader: '', roles: '', status: 'active', orgId: u0.orgId || '', teamId: u0.teamId || '', notify: {} };
+    return { email: AUTHOR, name: user.name, user: user, system: true };
+  }
+
+  function checkSecret(req) {
+    var s = prop_('B2B_SECRET');
+    if (!s || String(req.secret || '') !== s) throw err_('forbidden', '접수함 연결 키가 맞지 않습니다');
+  }
+
+  function findByReceipt(receipt) {
+    return Db.rows('Docs').filter(function (x) { return x.formId === FORM && x.status !== 'deleted' && (x.data || {}).receipt === receipt; })[0] || null;
+  }
+
+  function cut(v, n) { return String(v == null ? '' : v).trim().slice(0, n); }
+
+  /** 접수함 → 문서 자동 상신. 같은 접수번호로 다시 오면 새로 만들지 않고 기존 문서를 돌려준다(재시도 안전) */
+  function intake(req) {
+    var d = req.data || {}, receipt = cut(d.receipt, 60);
+    if (!receipt) throw err_('invalid', '접수번호가 없습니다');
+    ensureForm();
+    var old = findByReceipt(receipt);
+    if (old) return info(old);
+    var aps = approvers();
+    if (!aps.length) throw err_('invalid', '결재자(Config b2bApprovers)가 전자결재 사용자에 없습니다');
+    var lines = (Array.isArray(d.lines) ? d.lines : []).map(function (r) {
+      r = r || {};
+      return { no: cut(r.no, 6), date: cut(r.date, 20), seller: cut(r.seller, 40), name: cut(r.name, 40), phone: cut(r.phone, 30), addr: cut(r.addr, 200),
+        item: cut(r.item, 120), qty: cut(r.qty, 10), price: cut(r.price, 15).replace(/[^\d.-]/g, ''), amount: cut(r.amount, 15).replace(/[^\d.-]/g, ''), note: cut(r.note, 200), warn: cut(r.warn, 200) };
+    });
+    if (!lines.length) throw err_('invalid', '발주 줄이 없습니다');
+    var total = lines.length, more = '';
+    while (lines.length > 1 && JSON.stringify(lines).length > MAX_JSON) lines.pop(); // 시트 한 칸 한도(5만 자) 안으로
+    if (lines.length < total) more = '\n문서에는 ' + lines.length + '줄까지만 넣었습니다. 나머지 ' + (total - lines.length) + '줄은 원본 파일과 접수함 시트에서 확인해 주세요.';
+    var partner = cut(d.partner, 40);
+    var data = { partner: partner, receipt: receipt, summary: cut(d.summary, 300), warn: (cut(d.warn, 3000) + more).trim(), lines: lines, sheetUrl: cut(d.sheetUrl, 300) };
+    var files = [];
+    if (/^https:\/\/(drive|docs)\.google\.com\//.test(String(d.fileUrl || ''))) files.push({ kind: 'link', url: String(d.fileUrl), name: cut(d.fileName, 120) || '발주서 원본' });
+    if (/^https:\/\/(drive|docs)\.google\.com\//.test(data.sheetUrl)) files.push({ kind: 'link', url: data.sheetUrl, name: 'B2B 발주 접수함 시트' });
+    var title = '[공동구매 발주] ' + partner + ' ' + total + '줄 · ' + receipt;
+    var c = sysCtx(aps);
+    var g = Engine.submit({ formId: FORM, title: title, data: data, files: files, cc: [], line: [{ label: '확인', mode: 'OR', approvers: aps }] }, c);
+    var x = Db.one('Docs', 'docId', g.doc.docId);
+    Db.update('Docs', x, { visibility: 'private', shareWith: [] });
+    return info(Db.one('Docs', 'docId', x.docId));
+  }
+
+  /** 문서 결과 요약 (접수함에 넘기는 값) */
+  function info(x) {
+    var st = Db.find('Steps', 'docId', x.docId);
+    var by = st.filter(function (r) { return r.status === 'approved' && r.approver !== x.author; })[0];
+    var rej = st.filter(function (r) { return r.status === 'rejected'; })[0];
+    var r = x.status === 'rejected' ? rej : x.status === 'done' ? by : null;
+    var url = prop_('APP_URL') ? prop_('APP_URL') + '#/doc/' + x.docId : '';
+    return { receipt: (x.data || {}).receipt || '', docId: x.docId, docNo: x.docNo, url: url, status: x.status,
+      byName: r ? r.approverName : '', by: r ? r.approver : '', at: r ? (r.actedAt || x.doneAt || '') : '', comment: r ? String(r.comment || '') : '' };
+  }
+
+  /** 접수함이 상태를 물을 때: receipts 또는 docIds */
+  function status(req) {
+    var d = req.data || {}, want = {}, out = [];
+    (d.receipts || []).forEach(function (k) { want['r:' + k] = 1; });
+    (d.docIds || []).forEach(function (k) { want['d:' + k] = 1; });
+    Db.rows('Docs').forEach(function (x) {
+      if (x.formId !== FORM) return;
+      if (want['d:' + x.docId] || want['r:' + (x.data || {}).receipt]) out.push(info(x));
+    });
+    return { items: out };
+  }
+
+  /** 서버 간 호출 입구 (Code.gs doPost가 로그인 확인 전에 넘김) */
+  function serve(req) {
+    checkSecret(req);
+    if (req.action === 'b2bIntake') return intake(req);
+    if (req.action === 'b2bStatus') return status(req);
+    throw err_('unknown_action', '알 수 없는 요청입니다');
+  }
+
+  /** 결재 결과를 접수함에 바로 알림 (Ship.onEvent에서 부름). 실패해도 결재는 그대로, 접수함이 10분마다 다시 맞춤 */
+  function onEvent(d, ev) {
+    if (!d || d.formId !== FORM) return;
+    if (['done', 'reject', 'unreject', 'withdraw'].indexOf(ev) < 0) return;
+    var url = prop_('B2B_PORTAL_URL');
+    if (!url) return;
+    try {
+      UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+        payload: JSON.stringify({ action: 'b2bDecision', secret: prop_('B2B_SECRET'), items: [info(d)] }) });
+    } catch (e) { console.error('b2b push', e); }
+  }
+
+  return { ensureForm: ensureForm, approvers: approvers, serve: serve, onEvent: onEvent, info: info, AUTHOR: AUTHOR, FORM: FORM };
 })();

@@ -118,6 +118,8 @@
     base64Encode: b64enc,
     base64EncodeWebSafe: function (b) { return b64enc(b).replace(/\+/g, '-').replace(/\//g, '_'); },
     computeDigest: function (a, s) { return strBytes(String(s)).slice(0, 32); },
+    // 체험·테스트용 가짜 서명(키와 내용이 모두 섞이는 32바이트). 실제 Apps Script는 진짜 HMAC-SHA256
+    computeHmacSha256Signature: function (v, k) { var s = String(k) + '|' + String(v), out = []; for (var i = 0; i < 32; i++) { var h = 2166136261 ^ i; for (var j = 0; j < s.length; j++) { h ^= s.charCodeAt(j); h = Math.imul(h, 16777619) >>> 0; } out.push((h & 255) - 128); } return out; },
     DigestAlgorithm: { SHA_256: 'sha256' }
   };
 

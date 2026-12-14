@@ -265,7 +265,9 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     saveSnap();
     const view = S.view;
     renderShell(); if (!snap) firstHash();
-    if (!snap || view === 'dashboard' || !view) route(); else { renderBoxes(); markNav(); }
+    // v1.19.1 지난 화면(스냅샷)으로 먼저 열었어도 틀을 새로 그렸으니 지금 주소 화면을 다시 그린다 (플로우 알림 '바로 열기'로 문서를 열면 빈 화면이던 문제)
+    if (snap && view) { S.view = null; S.listed = false; }
+    route();
   }
 
   // ---------- 틀 ----------

@@ -80,7 +80,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
   const HOURGLASS = '<svg class="hg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2h12M6 22h12M7 2v4.5a5 5 0 0 0 2 4L12 12l-3 1.5a5 5 0 0 0-2 4V22M17 2v4.5a5 5 0 0 1-2 4L12 12l3 1.5a5 5 0 0 1 2 4V22"/></svg>';
   const ACT_MSG = { upload: '파일을 올리는 중입니다', file: '파일을 받는 중입니다', submit: '상신하는 중입니다', save: '임시저장하는 중입니다', act: '결재 처리 중입니다', bulkApprove: '일괄 승인 중입니다',
     withdraw: '회수하는 중입니다', remove: '삭제하는 중입니다', comment: '댓글을 올리는 중입니다', addApprover: '결재자를 추가하는 중입니다', shareSet: '공개 범위를 바꾸는 중입니다',
-    docEdit: '문서를 고치고 발송리스트에 반영하는 중입니다', shipResync: '발송리스트에 다시 쓰는 중입니다', shipCheck: '발송리스트 연결을 확인하는 중입니다',
+    docEdit: '문서를 고치는 중입니다', shipResync: '발송리스트에 다시 쓰는 중입니다', shipCheck: '발송리스트 연결을 확인하는 중입니다',
     drivesSync: '공유 드라이브를 만들고 권한을 맞추는 중입니다. 1~3분 걸릴 수 있어요', adminBulk: '승인 처리 중입니다 (공유 드라이브 권한 포함)', adminUpdateUser: '저장하는 중입니다 (공유 드라이브 권한 포함)', mapLink: '연결을 저장하는 중입니다', mapReqSave: '매칭 요청을 저장하는 중입니다', mapReqSet: '처리 중입니다', mapIgnore: '저장하는 중입니다', adminUpdateUsers: '인원 정보를 저장하는 중입니다 (공유 드라이브 권한 포함)',
     teamSave: '부서를 저장하는 중입니다 (공유 드라이브 포함)', orgSave: '저장하는 중입니다', attachFolderSave: '폴더를 지정하는 중입니다', notifyTest: '테스트 알림을 보내는 중입니다', prefsSave: '저장하는 중입니다', lineSave: '결재선을 저장하는 중입니다', guideSave: '규칙을 저장하는 중입니다' };
   const READ_MSG = { mapGet: '상품 매핑 데이터를 불러오는 중…', dashboard: '대시보드를 불러오는 중…', list: '문서 목록을 불러오는 중…', get: '문서를 불러오는 중…', orgChart: '조직도를 불러오는 중…', adminUsers: '인원 목록을 불러오는 중…', file: '파일을 불러오는 중…', boot: '불러오는 중…', me: '로그인 확인 중…' };
@@ -573,6 +573,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     if (c.copy && d.status !== 'draft' && d.source === 'sample') acts.push(`<button class="btn pri" data-a="copy">이 예시로 새 문서 작성</button>`);
     // 자주 쓰지 않는 기능은 더보기 안으로
     if (c.withdraw) more.push(`<button class="mi" data-a="withdraw">회수 <small>최종 승인 전 기안 취소</small></button>`);
+    if (c.preEdit) acts.push(`<button class="btn" data-a="pre-edit" title="아무도 결재하기 전에만 고칠 수 있어요">수정 <small>결재 전</small></button>`); // v0.22 결재 시작 전 수정
     if (c.docEdit) more.push(`<button class="mi" data-a="doc-edit">내용 수정 <small>받는 사람·제품 고치기 (시트도 함께)</small></button>`);
     if (c.copy && d.status !== 'draft' && d.source !== 'sample') more.push(`<button class="mi" data-a="copy">복제해서 작성 <small>같은 내용으로 새 문서</small></button>`);
     if (c.addApprover) more.push(`<button class="mi" data-a="add-approver">결재자 추가</button>`);
@@ -833,13 +834,13 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
   }
   function renderCompose() {
     const c = S.cmp, f = formOf(c.formId);
-    openSheet(`<div class="ph"><button class="ic" data-a="close-sheet" aria-label="닫기">${icon('x')}</button><span class="chip k-${esc(f.kind)}">${esc(f.kind)}</span><b>${esc(f.name)}</b>${c.editing ? '<small>상신된 문서 내용 수정</small>' : c.docId ? '<small>임시저장 문서</small>' : ''}<span class="grow"></span>${c.docId ? '' : '<button class="btn sm" data-a="new">서식 바꾸기</button>'}</div>
+    openSheet(`<div class="ph"><button class="ic" data-a="close-sheet" aria-label="닫기">${icon('x')}</button><span class="chip k-${esc(f.kind)}">${esc(f.kind)}</span><b>${esc(f.name)}</b>${c.preEdit ? '<small>결재 전 내용 수정 · 문서번호·결재선은 그대로</small>' : c.editing ? '<small>상신된 문서 내용 수정</small>' : c.docId ? '<small>임시저장 문서</small>' : ''}<span class="grow"></span>${c.docId ? '' : '<button class="btn sm" data-a="new">서식 바꾸기</button>'}</div>
       <div class="pb">
         ${c.formId === 'DRF' && !c.docId ? '<button type="button" class="btn sm g-shp" data-a="drf-to-shp">제품 출고 · 샘플 · CS 대체품이면 → 출고요청서로 작성</button>' : ''}
         ${f.guide ? `<div class="guide">${esc(c.formId === 'EXP' && S.boot.expFixed ? '결재선은 재무(' + (S.boot.expFixed.finance || []).map(e => person(e).name).join('·') + ') → ' + (S.boot.expFixed.leader ? '부서장 → ' : '') + '최정우 대표가 자동으로 들어가요. 필요하면 가운데에 결재자를, 협조가 필요하면 협조란에 추가하세요(협조자는 대표 결재 전에 함께 승인해요). 발주 건은 사전승인 기안을 참조 문서로 연결하고, 제목은 비우면 자동으로 만들어져요.' : f.guide)}</div>` : ''}
         <div class="cmp-l"><label class="fl${/^(EXP|PAY|DRF)$/.test(c.formId) ? '' : ' req'} shp-hide a-title"><span>제목${c.formId === 'EXP' ? ' <small class="sub">(비우면 "지급처 · 결제분류 · 금액"으로 자동)</small>' : c.formId === 'DRF' ? ' <small class="sub">(비우면 종류별로 자동 · 자유 기안은 직접 입력)</small>' : c.formId === 'PAY' ? ' <small class="sub">(비우면 "[구분] 귀속 월 · 사업장 · 합계"로 자동)</small>' : ''}</span><input id="c-title" value="${esc(c.title)}" maxlength="200" placeholder="${c.formId === 'EXP' ? '비워 두면 자동으로 만들어져요' : '예: 거래처 / 내용 / 금액'}"></label>
         <div id="c-fields" class="a-fields"></div></div><div class="cmp-r">
-        ${c.formId === 'EXP' ? '' : `<section class="blk ed-hide shp-hide a-files"><h4>${c.formId === 'EXP' ? '기타 첨부 <small class="sub">지급처 줄의 [첨부]로 올린 파일도 여기 모여요 · 드라이브 링크</small>' : '첨부'}${f.attach === 'required' ? ' (필수)' : /^required_unless/.test(f.attach) ? ' (증빙 필수, 증빙없음은 제외)' : ''}</h4><div id="c-files" class="files"></div>
+        ${c.formId === 'EXP' ? '' : `<section class="blk ${c.preEdit ? '' : 'ed-hide '}shp-hide a-files"><h4>${c.formId === 'EXP' ? '기타 첨부 <small class="sub">지급처 줄의 [첨부]로 올린 파일도 여기 모여요 · 드라이브 링크</small>' : '첨부'}${f.attach === 'required' ? ' (필수)' : /^required_unless/.test(f.attach) ? ' (증빙 필수, 증빙없음은 제외)' : ''}</h4><div id="c-files" class="files"></div>
           <div style="display:flex;gap:8px;margin-top:8px"><label class="btn sm">${icon('clip')} 파일 추가<input type="file" multiple hidden id="c-file"></label>
           <label class="btn sm">사진 촬영<input type="file" accept="image/*" capture="environment" hidden id="c-cam"></label>
           <button type="button" class="btn sm" data-a="link-add">${icon('clip')} 드라이브 링크 추가</button>${myTeamDrive() ? `<a class="btn sm" href="${esc(myTeamDrive())}" target="_blank" rel="noopener">우리 부서 폴더 열기</a>` : ''}</div>
@@ -2248,8 +2249,24 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
       const d = S.doc.doc;
       newCmp(d.formId, { editing: true, docId: d.docId, formId: d.formId, title: d.title, data: clone(d.data || {}), files: clone(d.files || []), cc: [], line: [], visibility: '', shareWith: [] });
     },
+    // v0.22 결재 시작 전 수정: 작성 화면을 그대로 열고(결재선·참조자는 숨김) 제목·내용·지급처·첨부를 고친다
+    'pre-edit': () => {
+      const d = S.doc.doc, files = clone(d.files || []), pay = (d.data || {}).payees;
+      if (Array.isArray(pay)) { const used = new Set(); files.forEach((x, k) => { const i = pay.findIndex((r, j) => (r.files || []).includes(x.name) && !used.has(j + '|' + x.name)); if (i >= 0) { x.row = i; used.add(i + '|' + x.name); } }); }
+      newCmp(d.formId, { editing: true, preEdit: true, docId: d.docId, formId: d.formId, title: d.title, data: clone(d.data || {}), files, cc: [], line: [], coop: [], visibility: '', shareWith: [] });
+    },
     'c-edit-save': async b => {
-      const c = S.cmp; if (!c.title.trim() && c.formId !== 'SHP') return toast('제목을 입력해 주세요', true);
+      const c = S.cmp;
+      if (c.preEdit) {
+        if (c.files.some(x => x.uploading)) return toast('파일을 올리는 중입니다', true);
+        if (!c.title.trim() && c.formId !== 'EXP' && c.formId !== 'PAY' && !(c.formId === 'DRF' && c.data.category && c.data.category !== '자유 기안')) return toast('제목을 입력해 주세요', true);
+        const p = cmpPayload();
+        const g = await run(() => api('docEdit', { docId: c.docId, title: c.title.trim(), data: p.data, files: p.files }), b);
+        if (!g) return;
+        closeSheet(); afterAct(g, '수정했습니다. 지금 결재할 차례인 사람에게 알림이 갔어요');
+        return;
+      }
+      if (!c.title.trim() && c.formId !== 'SHP') return toast('제목을 입력해 주세요', true);
       const p = cmpPayload();
       const g = await run(() => api('docEdit', { docId: c.docId, title: c.title.trim(), data: p.data }), b);
       if (!g) return;

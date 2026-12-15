@@ -498,10 +498,10 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
       fixPayeeRows({ payees: v, payMethod: '' });
       const detail = r => detail0(r) + (r.wd ? `<div><small class="sub">출금</small> ${esc(r.wd)}</div>` : '');
       const detail0 = r => r.method === '해외이체' ? OVS_FIELDS.concat([['from', '출금계좌']]).filter(o => (r.ovs || {})[o[0]]).map(o => `<div><small class="sub">${esc(o[1])}</small> ${esc(r.ovs[o[0]])}</div>`).join('') : (r.method === '카드결제' || r.method === '법인카드') ? esc(r.card) : /^계좌이체/.test(r.method) ? esc([r.account, r.holder].filter(Boolean).join(' · ')) : '';
-      const cell = (r, k) => k === 'amount' ? ((r.cur || '원화') === '원화' ? won(r.amount) : esc(r.cur + ' ' + Number(r.amount || 0).toLocaleString('en-US'))) : k === 'evidence' ? esc(r.evidence) + (r.reason ? `<br><small class="sub">${esc(r.reason)}</small>` : '') : k === 'files' ? esc((r.files || []).join(', ')) : k === 'detail' ? detail(r) : esc(r[k]);
-      const ks = [['payee', '지급처'], ['method', '결제방식'], ['detail', '계좌·카드 정보'], ['amount', '금액'], ['evidence', '증빙'], ['files', '첨부']];
+      const cell = (r, k) => k === 'amount' ? ((r.cur || '원화') === '원화' ? won(r.amount) : esc(r.cur + ' ' + Number(r.amount || 0).toLocaleString('en-US'))) : k === 'evidence' ? esc(r.evidence) + (r.reason ? `<br><small class="sub">${esc(r.reason)}</small>` : '') : k === 'files' ? esc((r.files || []).join(', ')) : k === 'paid' ? (r.paid && r.paid.date ? `<b class="paid-d">✓ ${esc(r.paid.date)}</b>` : '<span class="sub">미이체</span>') : k === 'detail' ? detail(r) : esc(r[k]);
+      const ks = [['payee', '지급처'], ['method', '결제방식'], ['detail', '계좌·카드 정보'], ['amount', '금액'], ['evidence', '증빙'], ['files', '첨부']].concat(v.some(r => r && r.paid) ? [['paid', '이체']] : []); // v0.24 업체별 이체 표시
       // 모바일(1099px 이하)은 표 대신 지급처마다 카드 한 장 (금액이 옆으로 잘리지 않게)
-      const card = r => `<div class="pyc-i"><div class="pyc-h"><b>${esc(r.payee || '-')}</b><b class="pyc-a">${cell(r, 'amount')}</b></div><div class="pyc-m">${esc(r.method || '')}${detail(r) ? ' · ' + detail(r) : ''}</div>${r.evidence || (r.files || []).length ? `<div class="pyc-e">${r.evidence ? '증빙 ' + esc(r.evidence) : ''}${r.reason ? ' (' + esc(r.reason) + ')' : ''}${(r.files || []).length ? `<span>${icon('clip')} ${esc(r.files.join(', '))}</span>` : ''}</div>` : ''}</div>`;
+      const card = r => `<div class="pyc-i"><div class="pyc-h"><b>${esc(r.payee || '-')}</b><b class="pyc-a">${cell(r, 'amount')}</b></div>${r.paid && r.paid.date ? `<div><b class="paid-d">✓ 이체 완료 · ${esc(r.paid.date)}</b></div>` : ''}<div class="pyc-m">${esc(r.method || '')}${detail(r) ? ' · ' + detail(r) : ''}</div>${r.evidence || (r.files || []).length ? `<div class="pyc-e">${r.evidence ? '증빙 ' + esc(r.evidence) : ''}${r.reason ? ' (' + esc(r.reason) + ')' : ''}${(r.files || []).length ? `<span>${icon('clip')} ${esc(r.files.join(', '))}</span>` : ''}</div>` : ''}</div>`;
       return `<table class="mini pyv"><tr>${ks.map(k => `<th>${k[1]}</th>`).join('')}</tr>${v.map(r => `<tr>${ks.map(k => `<td>${cell(r, k[0])}</td>`).join('')}</tr>`).join('')}</table><div class="pyc">${v.map(card).join('')}</div>`;
     }
     if (fd.type === 'table') {
@@ -562,11 +562,27 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     return `<div class="msum${mine ? ' mine' : ''}">${mine ? '<div class="ms-turn">내 결재 차례예요 · 아래에서 승인/반려</div>' : ''}${top ? `<div class="ms-top"><b>${top}</b>${topSub ? `<small>${esc(topSub)}</small>` : ''}</div>` : ''}${rows.map(r => `<div class="ms-r"><span>${r[0]}</span><div>${r[1]}</div></div>`).join('')}</div>`;
   }
   const PAIDRX = /^이체일 \d{4}-\d{2}-\d{2}/; // v0.23 재무 협조 = 이체일
+  const paidSplit = cm => { const m = /^이체일 (\d{4}-\d{2}-\d{2}(?: ~ \d{4}-\d{2}-\d{2})?)(.*)$/.exec(cm || ''); return m ? { date: m[1], rest: m[2].replace(/^\s*·\s*/, '') } : { date: '', rest: cm || '' }; };
+  // v0.24 재무: 업체별 이체 처리 상자 (대표 결재 뒤 재무 협조 차례에만)
+  function payBox(g) {
+    const rows = (g.doc.data || {}).payees || [], td = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+    const done = rows.filter(r => r.paid && r.paid.date), sum = a => a.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+    return `<section class="paybox"><div class="pbx-h"><b>업체별 이체 처리</b><small>${rows.length}곳 중 ${done.length}곳 이체 완료 · ${won(sum(done))} / ${won(sum(rows))}</small><span class="grow"></span><label class="pbx-d">이체일 <input type="date" id="pm-date" value="${td}"></label></div>`+
+      `<div class="pbx-l">${rows.map((r, i) => `<div class="pbx-r${r.paid ? ' ok' : ''}">${r.paid ? '<span class="pbx-ck">✓</span>' : `<input type="checkbox" class="pm-ck" data-i="${i}" aria-label="${esc(r.payee)} 선택">`}<b>${esc(r.payee || '지급처 ' + (i + 1))}</b><span class="pbx-a">${won(r.amount)}</span>${r.paid ? `<span class="pbx-s">이체 완료 · ${esc(r.paid.date)}</span><button class="btn sm" data-a="pm-undo" data-i="${i}">취소</button>` : `<span class="pbx-s no">미이체</span><button class="btn sm" data-a="pm-one" data-i="${i}">이체 완료</button>`}</div>`).join('')}</div>`+
+      `<div class="pbx-f"><button class="btn" data-a="pm-all">전체 선택</button><button class="btn pri" data-a="pm-sel">선택한 업체 이체 완료</button><span class="sub">업체마다 따로 이체했으면 하나씩, 같은 날 여러 곳이면 골라서 한 번에 넣어요. 모든 업체가 이체되면 협조가 자동으로 끝나요. '협조 · 이체 완료' 버튼은 남은 업체 전부를 한 번에 이체 완료로 처리해요.</span></div></section>`;
+  }
+  async function payMarkRun(ids, b) {
+    const pd = ($('#pm-date') || {}).value || '';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(pd)) return toast('이체일을 넣어 주세요', true);
+    const g = await run(() => api('payMark', { docId: S.doc.doc.docId, rows: ids, paidDate: pd }), b);
+    if (!g) return;
+    afterAct(g, g.doc.status === 'done' ? '모든 업체 이체 완료 · 협조까지 끝났어요' : ids.length + '곳 이체 완료 (' + pd + ')');
+  }
   function docHtml(g, ro) {
     const d = g.doc, c = ro ? {} : g.can, f = g.form;
     const line = groupSteps(g.steps).map(rows => { const hl = rows.every(r => r.label === rows[0].label) ? rows[0].label : '결재'; return `<div class="stp${rows.some(r => r.status === 'pending') ? ' now' : ''}${rows.length > 2 ? ' wide' : ''}">
         <div class="sl">${esc(hl)}${rows[0].locked === 'Y' ? icon('lock') : ''}${rows.length > 1 ? `<span>· ${rows[0].mode === 'OR' ? '1명' : '전원'}</span>` : ''}</div>
-        ${rows.map(r => `<div class="sp s-${r.status}"><b>${esc(r.approverName)}${r.label !== hl ? ` <i class="slb">${esc(r.label)}</i>` : ''}</b><small>${PAIDRX.test(r.comment || '') && r.status === 'approved' ? '<b class="paid-d">협조 완료 · 이체일 ' + esc(r.comment.slice(4, 14)) + '</b>' : (r.status === 'pending' ? '결재 안 함 · ' + (dleft(r.pendingAt) > 0 ? dleft(r.pendingAt) + '일째' : '오늘부터') : (SS[r.status] || r.status)) + (r.actedAt ? ' · ' + (isCopy(d) ? day(r.actedAt) : dtm(r.actedAt)) : '')}</small>${r.comment ? (PAIDRX.test(r.comment) ? (r.comment.slice(14).replace(/^\s*·\s*/, '') ? `<q>${esc(r.comment.slice(14).replace(/^\s*·\s*/, ''))}</q>` : '') : `<q>${esc(r.comment)}</q>`) : ''}${!ro && c.undo && d.status === 'progress' && r.status === 'approved' && r.approver === S.boot.me.email && !/^(\[전결\]|자동 승인)/.test(r.comment || '') ? `<button class="btn sm undo-b" data-a="undo">승인 풀기</button>` : ''}</div>`).join('')}</div>`; }).join('');
+        ${rows.map(r => `<div class="sp s-${r.status}"><b>${esc(r.approverName)}${r.label !== hl ? ` <i class="slb">${esc(r.label)}</i>` : ''}</b><small>${PAIDRX.test(r.comment || '') && r.status === 'approved' ? '<b class="paid-d">협조 완료 · 이체일 ' + esc(paidSplit(r.comment).date) + '</b>' : (r.status === 'pending' ? '결재 안 함 · ' + (dleft(r.pendingAt) > 0 ? dleft(r.pendingAt) + '일째' : '오늘부터') : (SS[r.status] || r.status)) + (r.actedAt ? ' · ' + (isCopy(d) ? day(r.actedAt) : dtm(r.actedAt)) : '')}</small>${r.comment ? (PAIDRX.test(r.comment) ? (paidSplit(r.comment).rest ? `<q>${esc(paidSplit(r.comment).rest)}</q>` : '') : `<q>${esc(r.comment)}</q>`) : ''}${!ro && c.undo && d.status === 'progress' && r.status === 'approved' && r.approver === S.boot.me.email && !/^(\[전결\]|자동 승인)/.test(r.comment || '') ? `<button class="btn sm undo-b" data-a="undo">승인 풀기</button>` : ''}</div>`).join('')}</div>`; }).join('');
     const fields = (d.formId === 'EXP' && (d.data || {}).biz ? `<div class="fv"><dt>결제 사업장</dt><dd>${bizBadge(d.data.biz)}</dd></div>` : '') + (f.fields || []).filter(fd => visible(fd, d.data || {}) && !(fd.type === 'wdacct' && ((d.data || {}).payees || []).some(r => r && r.wd))).map(fd => `<div class="fv"><dt>${esc(fLabel(fd, d.data || {}))}</dt><dd>${fd.type === 'recipients' ? rcpView(shpRecips(d.data)) : fieldView(fd, (d.data || {})[fd.key])}</dd></div>`).join('');
     const files = (d.files || []).map(x => x.kind === 'link' ? `<div class="file">${icon('clip')}<span>${esc(x.name)} <small>(드라이브 링크)</small></span><a class="btn sm" href="${esc(x.url)}" target="_blank" rel="noopener">열기</a></div>` : `<div class="file">${icon('clip')}<span>${esc(x.name)}</span>${PVOK.test(x.name) ? `<button class="btn sm" data-a="pv" data-f="${esc(x.fileId)}" data-doc="${esc(d.docId)}">미리보기</button>` : ''}<button class="btn sm" data-a="dl" data-f="${esc(x.fileId)}" data-doc="${esc(d.docId)}">받기</button></div>`).join('');
     const acts = [], more = [];
@@ -600,6 +616,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
         ${g.share ? `<div class="shr"><span class="chip">${icon('shield')} ${esc(g.share.org || '')} · ${esc(g.share.visLabel)}</span>${g.share.with.map(w => `<span class="chip">${esc(w.kind)}: ${esc(w.name)}</span>`).join('')}${c.share ? '<button class="btn sm" data-a="share-edit">공유 설정</button>' : ''}</div>` : ''}
         ${line ? `<div class="line">${line}</div>` : ''}
         ${!ro && decide.length ? `<div class="decide-bar">${c.approve ? '<span class="dz-t">내 결재 차례예요</span>' : c.unreject ? '<span class="dz-t">반려를 풀면 다시 결재할 수 있어요</span>' : '<span class="dz-t">최종 승인 전이라 반려할 수 있어요</span>'}<span class="grow"></span>${decide.join('')}</div>` : ''}
+        ${!ro && c.payMark ? payBox(g) : ''}
         <dl class="fields">${fields}</dl>
         ${(g.related || []).length ? `<h4>연관 문서 ${g.related.length}</h4><div class="rel">${g.related.map(x => `<a href="#/doc/${esc(x.docId)}" data-a="open-rel" data-id="${esc(x.docId)}"><div><b>${esc(x.title || '(제목 없음)')}</b><small>${esc(x.dir)} · ${esc(x.formName)} · ${esc(x.docNo)}</small></div><span class="badge b-${x.status}">${ST[x.status] || x.status}</span></a>`).join('')}</div>${ro ? '' : '<p class="sub" style="font-size:12px;margin:6px 0 0">누르면 오른쪽에 나란히 열려요 (PC)</p>'}` : ''}
         ${d.source === 'legacy' ? `<p class="hint">마이라이브에서 <b>복사</b>한 문서입니다 (원본 번호 ${esc(d.legacyNo)}). 이전 기록이라 결재·알림·대시보드 통계에는 포함되지 않아요. 원본 첨부파일은 마이라이브에 있습니다.</p>` : ''}
@@ -2170,7 +2187,8 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
       const g = S.doc, me = S.boot.me.email, mx = Math.max(...g.steps.map(r => Number(r.seq))), mine = g.steps.find(r => r.approver === me && r.status === 'pending');
       if (mine && mine.locked === 'Y' && Number(mine.seq) === mx && g.form.financeCoop) {
         const td = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
-        const f = await formDialog('협조 · 이체 완료', `<p class="sub">이체한 날짜가 협조 날짜로 협조 칸에 남아요.</p><label class="fl req"><span>이체일</span><input name="paid" type="date" required value="${td}"></label><label class="fl"><span>메모 (선택)</span><input name="memo" maxlength="200" placeholder="예: 7건 이체 완료"></label>`, '협조 완료');
+        const left = ((g.doc.data || {}).payees || []).filter(r => !(r.paid && r.paid.date)).length;
+        const f = await formDialog('협조 · 이체 완료', `<p class="sub">이체한 날짜가 협조 날짜로 협조 칸에 남아요.${left ? ' 아직 이체 표시 안 한 업체 ' + left + '곳도 이 날짜로 모두 이체 완료 처리돼요.' : ''}</p><label class="fl req"><span>이체일</span><input name="paid" type="date" required value="${td}"></label><label class="fl"><span>메모 (선택)</span><input name="memo" maxlength="200" placeholder="예: 7건 이체 완료"></label>`, '협조 완료');
         if (!f) return;
         if (!/^\d{4}-\d{2}-\d{2}$/.test(f.paid)) return toast('이체일을 넣어 주세요', true);
         afterAct(await run(() => api('act', { docId: g.doc.docId, op: 'approve', paidDate: f.paid, comment: f.memo.trim() }), b), '협조했습니다 · 이체일 ' + f.paid, true);
@@ -2273,6 +2291,11 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
       if (Array.isArray(pay)) { const used = new Set(); files.forEach((x, k) => { const i = pay.findIndex((r, j) => (r.files || []).includes(x.name) && !used.has(j + '|' + x.name)); if (i >= 0) { x.row = i; used.add(i + '|' + x.name); } }); }
       newCmp(d.formId, { editing: true, preEdit: true, docId: d.docId, formId: d.formId, title: d.title, data: clone(d.data || {}), files, cc: [], line: [], coop: [], visibility: '', shareWith: [] });
     },
+    // v0.24 재무 업체별 이체 완료
+    'pm-one': b => payMarkRun([+b.dataset.i], b),
+    'pm-sel': b => { const ids = $$('.pm-ck').filter(x => x.checked).map(x => +x.dataset.i); if (!ids.length) return toast('이체한 업체를 골라 주세요', true); payMarkRun(ids, b); },
+    'pm-all': () => { const cks = $$('.pm-ck'), on = !cks.every(x => x.checked); cks.forEach(x => { x.checked = on; }); },
+    'pm-undo': async b => { const v = await ask('이 업체의 이체 완료를 취소할까요?', { input: false, ok: '취소하기', bad: true }); if (v === null) return; afterAct(await run(() => api('payMark', { docId: S.doc.doc.docId, rows: [+b.dataset.i], unmark: true }), b), '이체 완료를 취소했습니다'); },
     'c-edit-save': async b => {
       const c = S.cmp;
       if (c.preEdit) {

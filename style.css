@@ -1145,3 +1145,21 @@ span.bz-pill.bz-lab:not(.on) { opacity: .55; }
 
 /* v0.23 재무 협조 = 이체일 */
 .sp small b.paid-d { color: #1f7a3a; font-weight: 700; }
+/* v0.24 재무 업체별 이체 처리 */
+b.paid-d { color: #1f7a3a; font-weight: 700; }
+.paybox { border: 1px solid #b9dfc5; background: #f4fbf6; border-radius: 12px; padding: 12px 14px; margin: 10px 0 14px; }
+.pbx-h { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.pbx-h small { color: var(--sub, #667); }
+.pbx-d { display: flex; align-items: center; gap: 6px; font-size: 13px; white-space: nowrap; }
+.pbx-d input { width: 160px; height: 34px; }
+.pbx-l { display: flex; flex-direction: column; gap: 4px; }
+.pbx-r { display: grid; grid-template-columns: 22px 1fr auto auto auto; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px; background: #fff; }
+.pbx-r.ok { background: #eaf7ee; }
+.pbx-r input[type=checkbox] { width: 18px; height: 18px; }
+.pbx-ck { color: #1f7a3a; font-weight: 700; text-align: center; }
+.pbx-a { font-variant-numeric: tabular-nums; }
+.pbx-s { font-size: 12px; color: #1f7a3a; font-weight: 600; }
+.pbx-s.no { color: #a15c00; }
+.pbx-f { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.pbx-f .sub { font-size: 12px; flex: 1 1 260px; }
+@media (max-width: 600px) { .pbx-r { grid-template-columns: 22px 1fr auto; } .pbx-r .pbx-s { grid-column: 2; } }

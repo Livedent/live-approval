@@ -561,11 +561,12 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     if (!top && !rows.length && !mine) return '';
     return `<div class="msum${mine ? ' mine' : ''}">${mine ? '<div class="ms-turn">내 결재 차례예요 · 아래에서 승인/반려</div>' : ''}${top ? `<div class="ms-top"><b>${top}</b>${topSub ? `<small>${esc(topSub)}</small>` : ''}</div>` : ''}${rows.map(r => `<div class="ms-r"><span>${r[0]}</span><div>${r[1]}</div></div>`).join('')}</div>`;
   }
+  const PAIDRX = /^이체일 \d{4}-\d{2}-\d{2}/; // v0.23 재무 협조 = 이체일
   function docHtml(g, ro) {
     const d = g.doc, c = ro ? {} : g.can, f = g.form;
     const line = groupSteps(g.steps).map(rows => { const hl = rows.every(r => r.label === rows[0].label) ? rows[0].label : '결재'; return `<div class="stp${rows.some(r => r.status === 'pending') ? ' now' : ''}${rows.length > 2 ? ' wide' : ''}">
         <div class="sl">${esc(hl)}${rows[0].locked === 'Y' ? icon('lock') : ''}${rows.length > 1 ? `<span>· ${rows[0].mode === 'OR' ? '1명' : '전원'}</span>` : ''}</div>
-        ${rows.map(r => `<div class="sp s-${r.status}"><b>${esc(r.approverName)}${r.label !== hl ? ` <i class="slb">${esc(r.label)}</i>` : ''}</b><small>${r.status === 'pending' ? '결재 안 함 · ' + (dleft(r.pendingAt) > 0 ? dleft(r.pendingAt) + '일째' : '오늘부터') : (SS[r.status] || r.status)}${r.actedAt ? ' · ' + (isCopy(d) ? day(r.actedAt) : dtm(r.actedAt)) : ''}</small>${r.comment ? `<q>${esc(r.comment)}</q>` : ''}${!ro && c.undo && d.status === 'progress' && r.status === 'approved' && r.approver === S.boot.me.email && !/^(\[전결\]|자동 승인)/.test(r.comment || '') ? `<button class="btn sm undo-b" data-a="undo">승인 풀기</button>` : ''}</div>`).join('')}</div>`; }).join('');
+        ${rows.map(r => `<div class="sp s-${r.status}"><b>${esc(r.approverName)}${r.label !== hl ? ` <i class="slb">${esc(r.label)}</i>` : ''}</b><small>${PAIDRX.test(r.comment || '') && r.status === 'approved' ? '<b class="paid-d">협조 완료 · 이체일 ' + esc(r.comment.slice(4, 14)) + '</b>' : (r.status === 'pending' ? '결재 안 함 · ' + (dleft(r.pendingAt) > 0 ? dleft(r.pendingAt) + '일째' : '오늘부터') : (SS[r.status] || r.status)) + (r.actedAt ? ' · ' + (isCopy(d) ? day(r.actedAt) : dtm(r.actedAt)) : '')}</small>${r.comment ? (PAIDRX.test(r.comment) ? (r.comment.slice(14).replace(/^\s*·\s*/, '') ? `<q>${esc(r.comment.slice(14).replace(/^\s*·\s*/, ''))}</q>` : '') : `<q>${esc(r.comment)}</q>`) : ''}${!ro && c.undo && d.status === 'progress' && r.status === 'approved' && r.approver === S.boot.me.email && !/^(\[전결\]|자동 승인)/.test(r.comment || '') ? `<button class="btn sm undo-b" data-a="undo">승인 풀기</button>` : ''}</div>`).join('')}</div>`; }).join('');
     const fields = (d.formId === 'EXP' && (d.data || {}).biz ? `<div class="fv"><dt>결제 사업장</dt><dd>${bizBadge(d.data.biz)}</dd></div>` : '') + (f.fields || []).filter(fd => visible(fd, d.data || {}) && !(fd.type === 'wdacct' && ((d.data || {}).payees || []).some(r => r && r.wd))).map(fd => `<div class="fv"><dt>${esc(fLabel(fd, d.data || {}))}</dt><dd>${fd.type === 'recipients' ? rcpView(shpRecips(d.data)) : fieldView(fd, (d.data || {})[fd.key])}</dd></div>`).join('');
     const files = (d.files || []).map(x => x.kind === 'link' ? `<div class="file">${icon('clip')}<span>${esc(x.name)} <small>(드라이브 링크)</small></span><a class="btn sm" href="${esc(x.url)}" target="_blank" rel="noopener">열기</a></div>` : `<div class="file">${icon('clip')}<span>${esc(x.name)}</span>${PVOK.test(x.name) ? `<button class="btn sm" data-a="pv" data-f="${esc(x.fileId)}" data-doc="${esc(d.docId)}">미리보기</button>` : ''}<button class="btn sm" data-a="dl" data-f="${esc(x.fileId)}" data-doc="${esc(d.docId)}">받기</button></div>`).join('');
     const acts = [], more = [];
@@ -583,7 +584,8 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     if (c.reject) decide.push(`<button class="btn bad" data-a="reject">반려</button>`);
     if (c.unreject) decide.push(`<button class="btn" data-a="unreject">반려 풀기</button>`);
     if (c.decide) decide.push(`<button class="btn" data-a="decide">전결</button>`);
-    if (c.approve) decide.push(`<button class="btn pri" data-a="approve">${icon('check')} 승인</button>`);
+    const payTurn = c.approve && f.financeCoop && (() => { const mx = Math.max(...g.steps.map(r => Number(r.seq))); return g.steps.some(r => r.approver === S.boot.me.email && r.status === 'pending' && r.locked === 'Y' && Number(r.seq) === mx); })();
+    if (c.approve) decide.push(`<button class="btn pri" data-a="approve">${icon('check')} ${payTurn ? '협조 · 이체 완료' : '승인'}</button>`);
     if (more.length) acts.push(`<div class="more-w"><button class="btn" data-a="more-toggle">더보기 ▾</button><div class="more-m">${more.join('')}</div></div>`);
     // 모바일은 결재 버튼을 화면 아래 고정 막대에 (PC는 결재라인 아래 파란 띠 그대로)
     const mdec = !ro && decide.length ? decide.map(b => b.replace('class="btn', 'class="m-dec btn')).join('') : '';
@@ -837,7 +839,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     openSheet(`<div class="ph"><button class="ic" data-a="close-sheet" aria-label="닫기">${icon('x')}</button><span class="chip k-${esc(f.kind)}">${esc(f.kind)}</span><b>${esc(f.name)}</b>${c.preEdit ? '<small>결재 전 내용 수정 · 문서번호·결재선은 그대로</small>' : c.editing ? '<small>상신된 문서 내용 수정</small>' : c.docId ? '<small>임시저장 문서</small>' : ''}<span class="grow"></span>${c.docId ? '' : '<button class="btn sm" data-a="new">서식 바꾸기</button>'}</div>
       <div class="pb">
         ${c.formId === 'DRF' && !c.docId ? '<button type="button" class="btn sm g-shp" data-a="drf-to-shp">제품 출고 · 샘플 · CS 대체품이면 → 출고요청서로 작성</button>' : ''}
-        ${f.guide ? `<div class="guide">${esc(c.formId === 'EXP' && S.boot.expFixed ? '결재선은 재무(' + (S.boot.expFixed.finance || []).map(e => person(e).name).join('·') + ') → ' + (S.boot.expFixed.leader ? '부서장 → ' : '') + '최정우 대표가 자동으로 들어가요. 필요하면 가운데에 결재자를, 협조가 필요하면 협조란에 추가하세요(협조자는 대표 결재 전에 함께 승인해요). 발주 건은 사전승인 기안을 참조 문서로 연결하고, 제목은 비우면 자동으로 만들어져요.' : f.guide)}</div>` : ''}
+        ${f.guide ? `<div class="guide">${esc(c.formId === 'EXP' && S.boot.expFixed ? (S.boot.expFixed.finLast ? '결재선은 ' + (S.boot.expFixed.leader ? '부서장 → ' : '') + '최정우 대표 → 재무(' + (S.boot.expFixed.finance || []).map(e => person(e).name).join('·') + ') 협조 순서로 자동으로 들어가요. 재무는 대표 결재가 끝난 뒤 이체하고, 이체한 날짜로 협조해요.' : '결재선은 재무(' + (S.boot.expFixed.finance || []).map(e => person(e).name).join('·') + ') → ' + (S.boot.expFixed.leader ? '부서장 → ' : '') + '최정우 대표가 자동으로 들어가요.') + ' 필요하면 가운데에 결재자를, 협조가 필요하면 협조란에 추가하세요(협조자는 대표 결재 전에 함께 승인해요). 발주 건은 사전승인 기안을 참조 문서로 연결하고, 제목은 비우면 자동으로 만들어져요.' : f.guide)}</div>` : ''}
         <div class="cmp-l"><label class="fl${/^(EXP|PAY|DRF)$/.test(c.formId) ? '' : ' req'} shp-hide a-title"><span>제목${c.formId === 'EXP' ? ' <small class="sub">(비우면 "지급처 · 결제분류 · 금액"으로 자동)</small>' : c.formId === 'DRF' ? ' <small class="sub">(비우면 종류별로 자동 · 자유 기안은 직접 입력)</small>' : c.formId === 'PAY' ? ' <small class="sub">(비우면 "[구분] 귀속 월 · 사업장 · 합계"로 자동)</small>' : ''}</span><input id="c-title" value="${esc(c.title)}" maxlength="200" placeholder="${c.formId === 'EXP' ? '비워 두면 자동으로 만들어져요' : '예: 거래처 / 내용 / 금액'}"></label>
         <div id="c-fields" class="a-fields"></div></div><div class="cmp-r">
         ${c.formId === 'EXP' ? '' : `<section class="blk ${c.preEdit ? '' : 'ed-hide '}shp-hide a-files"><h4>${c.formId === 'EXP' ? '기타 첨부 <small class="sub">지급처 줄의 [첨부]로 올린 파일도 여기 모여요 · 드라이브 링크</small>' : '첨부'}${f.attach === 'required' ? ' (필수)' : /^required_unless/.test(f.attach) ? ' (증빙 필수, 증빙없음은 제외)' : ''}</h4><div id="c-files" class="files"></div>
@@ -1363,11 +1365,13 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     const ttl = es => [...new Set((Array.isArray(es) ? es : [es]).map(e => person(e).title).filter(Boolean))].join(' · ');
     const node = (tag, names, opt, es) => `<div class="xl-n${opt && opt.fixed ? ' fixed' : ''}"><small>${opt && opt.fixed ? icon('lock') : ''}${esc(tag)}</small><b>${names}</b>${ttl(es) ? `<em>${esc(ttl(es))}</em>` : ''}${opt && opt.del != null ? `<button type="button" class="ic" data-a="xl-del" data-i="${opt.del}" aria-label="빼기">${icon('x')}</button>` : ''}</div>`;
     const parts = [];
-    if (!shp && finOf().length) parts.push(node('재무', finOf().map(e => esc(person(e).name)).join(', '), { fixed: true }, finOf()));
+    const finNode = () => node(fx.finLast ? '재무 협조 · 이체일' : '재무', finOf().map(e => esc(person(e).name)).join(', '), { fixed: true }, finOf());
+    if (!shp && finOf().length && !fx.finLast) parts.push(finNode());
     if (fx.leader) parts.push(node('부서장', esc(person(fx.leader).name), { fixed: true }, fx.leader));
     c.line.forEach((s, i) => parts.push(node('결재' + (c.line.length > 1 ? ' ' + (i + 1) : ''), esc(person(s.approvers[0]).name), { del: i }, s.approvers[0])));
     parts.push('<button type="button" class="xl-add" data-a="xl-add" title="결재자 추가">+ 결재자</button>');
     if (!shp && fx.final) parts.push(node('대표', esc(person(fx.final).name), { fixed: true }, fx.final));
+    if (!shp && finOf().length && fx.finLast) parts.push(finNode()); // v0.23 대표 결재 뒤 재무 협조(이체일)
     if (shp && (fx.group || []).length) parts.push(`<div class="xl-g"><small>${icon('lock')}동시 · 누구나 먼저</small><div class="xl-gi">${fx.group.map(e => node(e === (fx.group[fx.group.length - 1]) ? '대표' : '결재', esc(person(e).name), { fixed: true }, e)).join('')}</div></div>`);
     const myLines = (S.boot.lines || []).filter(l => l.mine && (!l.formId || l.formId === c.formId));
     $('#c-line').innerHTML = `<div class="xl-tools"><select id="xl-lines"><option value="">★ 내 결재선 불러오기${myLines.length ? ' (' + myLines.length + ')' : ''}</option>${myLines.map(l => `<option value="${esc(l.lineId)}">${esc(l.name)}</option>`).join('')}</select><button type="button" class="btn sm" data-a="xl-save">${icon('save')} 지금 결재선 저장</button></div>
@@ -2161,7 +2165,19 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
       toast(`${n}건 승인${f ? `, ${f}건 실패` : ''}`, !!f);
       fetchList();
     },
-    approve: async b => { const v = await ask('승인할까요?', { placeholder: '의견 (선택)', ok: '승인' }); if (v === null) return; afterAct(await run(() => api('act', { docId: S.doc.doc.docId, op: 'approve', comment: v }), b), '승인했습니다', true); },
+    approve: async b => {
+      // v0.23 재무 협조가 맨 끝(대표 결재 뒤)이면 승인 = 이체 완료 → 이체일을 받는다
+      const g = S.doc, me = S.boot.me.email, mx = Math.max(...g.steps.map(r => Number(r.seq))), mine = g.steps.find(r => r.approver === me && r.status === 'pending');
+      if (mine && mine.locked === 'Y' && Number(mine.seq) === mx && g.form.financeCoop) {
+        const td = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+        const f = await formDialog('협조 · 이체 완료', `<p class="sub">이체한 날짜가 협조 날짜로 협조 칸에 남아요.</p><label class="fl req"><span>이체일</span><input name="paid" type="date" required value="${td}"></label><label class="fl"><span>메모 (선택)</span><input name="memo" maxlength="200" placeholder="예: 7건 이체 완료"></label>`, '협조 완료');
+        if (!f) return;
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(f.paid)) return toast('이체일을 넣어 주세요', true);
+        afterAct(await run(() => api('act', { docId: g.doc.docId, op: 'approve', paidDate: f.paid, comment: f.memo.trim() }), b), '협조했습니다 · 이체일 ' + f.paid, true);
+        return;
+      }
+      const v = await ask('승인할까요?', { placeholder: '의견 (선택)', ok: '승인' }); if (v === null) return; afterAct(await run(() => api('act', { docId: S.doc.doc.docId, op: 'approve', comment: v }), b), '승인했습니다', true);
+    },
     'dash-new': b => newCmp(b.dataset.f),
     'cert-dl': async b => { const r = await run(() => api('certDownload', { reqId: b.dataset.id }), b); if (!r) return; const a = document.createElement('a'); a.href = 'data:application/pdf;base64,' + r.base64; a.download = r.name; document.body.appendChild(a); a.click(); a.remove(); },
     'cert-issue': async b => { if (!confirm('발급 승인하면 PDF가 만들어지고 신청자에게 메일이 가요. 승인할까요?')) return; const r = await run(() => api('certIssue', { reqId: b.dataset.id }), b); if (r) { toast('발급했어요' + (r.hireMissing ? ' (입사일 미입력)' : '')); renderOrg('hr', true); } },

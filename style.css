@@ -1142,3 +1142,6 @@ span.bz-pill.bz-lab:not(.on) { opacity: .55; }
 #dash-wait .dl-scroll { max-height: 460px; overflow-y: auto; }
 #dash-wait .dl-pn { display: inline; font-size: inherit; color: #b45309; font-weight: 600; }
 @media (max-width: 760px) { #dash-wait .dl-scroll { max-height: none; } }
+
+/* v0.23 재무 협조 = 이체일 */
+.sp small b.paid-d { color: #1f7a3a; font-weight: 700; }

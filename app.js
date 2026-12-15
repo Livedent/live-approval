@@ -1055,7 +1055,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     const list = cmpChecks();
     if (!list.length) { box.innerHTML = ''; return; }
     const left = list.filter(x => !x.ok).length;
-    box.innerHTML = `<div class="cchk-h">${left ? `<b>남은 항목 ${left}개</b> <small>눌러서 바로 채우세요</small>` : '<b class="ok">모두 채웠어요 · 상신할 수 있어요</b>'}</div>
+    box.innerHTML = `<div class="cchk-h">${left ? `<b>남은 항목 ${left}개</b> <small>눌러서 바로 채우세요</small>` : '<b class="ok">모두 채웠어요 · ' + (S.cmp && S.cmp.editing ? '수정 저장할 수 있어요' : '상신할 수 있어요') + '</b>'}</div>
       <div class="cchk-l">${list.map((x, i) => `<button type="button" class="ck-i ${x.ok ? 'ok' : 'no'}" data-a="ck-go" data-i="${i}">${x.ok ? icon('check') : '<span class="dot"></span>'}${esc(x.label)}</button>`).join('')}</div>`;
     box._list = list;
     const sb = $('[data-a=c-submit]'); if (sb) sb.textContent = left ? '상신 (남은 항목 ' + left + ')' : '상신';
@@ -1098,6 +1098,8 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
       });
       if (el.dataset.pk === 'amount') el.addEventListener('blur', () => drawFields());
     });
+    // v0.22.1 내용 칸은 글 길이만큼 자동으로 늘어나 한눈에 보이게 (작성·결재 전 수정 공통)
+    $$('textarea', box).forEach(el => { const fit = () => { el.style.height = 'auto'; el.style.height = Math.max(el.scrollHeight + 2, S.cmp && S.cmp.editing ? 160 : 84) + 'px'; }; el.addEventListener('input', fit); el.addEventListener('focus', fit); requestAnimationFrame(fit); });
     $$('.date-w input[type=date]', box).forEach(el => { el.addEventListener('click', () => { try { el.showPicker(); } catch (e) { /* 무시 */ } }); });
     $$('[data-sug=payee]', box).forEach(el => { el.addEventListener('focus', () => paySug(el)); el.addEventListener('input', () => paySug(el)); el.addEventListener('blur', () => setTimeout(() => { const p = el.parentNode.querySelector('.sug'); if (p) p.remove(); }, 160)); el.addEventListener('keydown', e => paySugKey(el, e)); });
     $$('[data-ok]', box).forEach(el => { el.addEventListener('input', () => { const r = c.data.payees[+el.closest('[data-pi]').dataset.pi]; (r.ovs = r.ovs || {})[el.dataset.ok] = el.value; }); });

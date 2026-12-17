@@ -1163,3 +1163,8 @@ b.paid-d { color: #1f7a3a; font-weight: 700; }
 .pbx-f { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
 .pbx-f .sub { font-size: 12px; flex: 1 1 260px; }
 @media (max-width: 600px) { .pbx-r { grid-template-columns: 22px 1fr auto; } .pbx-r .pbx-s { grid-column: 2; } }
+/* v0.27 결재선 맨 앞 기안자 칸 */
+.stp.me { background: #eef2ff; border-color: #c7d2fe; }
+.sp.s-drafted small { color: #3949ab; }
+.line .stp.me { background: none; }
+

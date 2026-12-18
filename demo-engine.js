@@ -25,7 +25,7 @@ var WRITE_ACTIONS = {
   payMasterSync: 1, payMasterCreate: 1, payMasterLink: 1, certRequest: 1, certIssue: 1, sealUpload: 1, hrSet: 1,
   register: 1, save: 1, submit: 1, act: 1, bulkApprove: 1, withdraw: 1, addApprover: 1,
   comment: 1, remove: 1, lineSave: 1, lineDelete: 1, adminUpdateUser: 1, adminBulk: 1, teamSave: 1, orgSave: 1, visReset: 1, optionsImport: 1, costRun: 1, legacyImport: 1, cfgSet: 1, attachFolderSave: 1, docEdit: 1, adminUpdateUsers: 1, sampleLoad: 1, sampleClear: 1, notifyMute: 1, shipFlowSet: 1, flowDocSet: 1, mailSet: 1, dbFlush: 1, shipFinanceClean: 1, shipLineSet: 1, notifyUserSet: 1, flowMatch: 1, shipFlowTest: 1, reqFlowTest: 1, legacyCheck: 1, legacyImport: 1, legacyClear: 1, drivesSync: 1, drivesFind: 1, drivesMigrate: 1, drivesDeleteOld: 1, shipCheck: 1, shipResync: 1, shipCleanClosed: 1, shareSet: 1, prefsSave: 1, guideSave: 1, reqSave: 1, reqAct: 1, addrSave: 1, addrDelete: 1,
-  mapImport: 1, mapLink: 1, mapReqSave: 1, mapReqSet: 1, mapIgnore: 1, mapSetup: 1, stepSkipPerson: 1, userLeaveSync: 1, b2bSetup: 1
+  mapImport: 1, mapLink: 1, mapReqSave: 1, mapReqSet: 1, mapIgnore: 1, mapSetup: 1, stepSkipPerson: 1, userLeaveSync: 1, b2bSetup: 1, hospRun: 1, hospFormat: 1, finLastFix: 1, payMark: 1, payReopen: 1, lateAttach: 1, lateRun: 1, costMylive: 1
 };
 
 var ROUTES = {
@@ -51,6 +51,9 @@ var ROUTES = {
   certIssue: function (d, c) { return Cert.issue(d, c); },
   certDownload: function (d, c) { return Cert.download(d, c); },
   dbFlush: function (d, c) { if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다'); Db.flush(); return { ok: true }; },
+  // v0.27 속도 1단계: 트리거 설치(warmCache 5분 + DB 시트 onChange) / 캐시 상태 보기·대조 (최고관리자)
+  perfSetup: function (d, c) { if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다'); return perfSetup(); },
+  perfStatus: function (d, c) { if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다'); return { triggers: perfTriggers_(), warm: Db.warm(WARM_TABS, !!d.verify) }; },
   list: function (d, c) { return Engine.list(d, c); },
   get: function (d, c) { return Engine.getDoc(d.docId, c); },
   save: function (d, c) { return Engine.save(d, c); },
@@ -74,6 +77,11 @@ var ROUTES = {
   orgSave: function (d, c) { return Org.orgSave(d, c); },
   attachFolderSave: function (d, c) { return Org.attachFolderSave(d, c); },
   docEdit: function (d, c) { return Engine.docEdit(d, c); },
+  payMark: function (d, c) { return Engine.payMark(d, c); }, // v0.24 재무 업체별 이체 완료
+  lateAttach: function (d, c) { return Engine.lateAttach(d, c); }, // v0.29 세금계산서 후발행 증빙 추가 (추가만)
+  lateRun: function (d, c) { return Engine.lateRun(d, c); }, // v0.29 후발행 알림 지금 실행 (최고관리자, dry 기본)
+  payReopen: function (d, c) { return Engine.payReopen(d, c); }, // v0.24.1 완료된 지결을 재무 협조 차례로 되돌림 (최고관리자)
+  finLastFix: function (d, c) { return Engine.finLastFix(d, c); }, // v0.23 재무 협조를 대표 결재 뒤로 (최고관리자, dry 기본)
   adminUpdateUsers: function (d, c) { return Org.saveUsers(d, c); },
   sampleLoad: function (d, c) { return Engine.sampleLoad(d, c); },
   sampleClear: function (d, c) { return Engine.sampleClear(d, c); },
@@ -107,6 +115,8 @@ var ROUTES = {
   costPreview: function (d, c) { return Cost.preview(d, c); },
   cfgSet: function (d, c) { return Engine.cfgSet(d, c); },
   costRun: function (d, c) { return Cost.run(d, c); },
+  costMylive: function (d, c) { return Cost.mylive(d, c); }, // v0.25 마이라이브 상신분(전자결재 시작 전날까지) → 비용 시트
+  costKnown: function (d, c) { return Cost.known(d, c); },
   dashboard: function (d, c) { return Dash.mine(d, c); },
   report: function (d, c) { return Dash.report(d, c); },
   prefsSave: function (d, c) { return Org.prefsSave(d, c); },
@@ -132,6 +142,10 @@ var ROUTES = {
   mapIgnore: function (d, c) { return ProdMap.ignore(d, c); },
   mapSetup: function (d, c) { return ProdMap.setup(d, c); },
   // v0.20 공동구매 발주 서식 만들기·결재자 확인 (최고관리자)
+  // v0.26 라이브치과 병원 출고 자동 상신: 연결 확인(읽기만) / 지금 실행(dry = 고르기만) (최고관리자)
+  hospCheck: function (d, c) { if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다'); return Hosp.check(); },
+  hospFormat: function (d, c) { if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다'); return Hosp.format(); },
+  hospRun: function (d, c) { if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다'); return Hosp.run({ dry: !!d.dry, site: d.site || '' }); },
   b2bSetup: function (d, c) { if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다'); return { form: B2b.ensureForm(), approvers: B2b.approvers(), secret: !!prop_('B2B_SECRET'), portal: !!prop_('B2B_PORTAL_URL') }; }
 };
 
@@ -144,11 +158,12 @@ function doPost(e) {
   var T0 = Date.now(); PROF_ = [];
   var req;
   try { req = JSON.parse(e.postData.contents); } catch (x) { return json_({ ok: false, error: 'bad_request' }); }
-  var lock = null;
+  var lock = null, done = false;
   try {
     if (req.action === 'b2bIntake' || req.action === 'b2bStatus') { // v0.20 B2B 발주 접수함(별도 웹앱)에서 오는 서버 간 호출: 구글 로그인 대신 공유 비밀값 (server/B2b.gs)
       if (req.action === 'b2bIntake') { lock = LockService.getScriptLock(); lock.waitLock(20000); }
-      return json_({ ok: true, data: B2b.serve(req) });
+      var b2b = B2b.serve(req); done = true;
+      return json_({ ok: true, data: b2b });
     }
     var auth = verifyToken_(req.token); PROF_.push('auth ' + (Date.now() - T0) + 'ms');
     var fn = ROUTES[req.action];
@@ -162,7 +177,7 @@ function doPost(e) {
     }
     if (!PUBLIC_ACTIONS[req.action] && (!user || user.status !== 'active')) throw err_('not_active', '관리자 승인 후 사용할 수 있습니다');
     var ctx = { email: auth.email, name: auth.name, user: user };
-    var T1 = Date.now(); var out = fn(req.data || {}, ctx); PROF_.push('fn ' + (Date.now() - T1) + 'ms', 'total ' + (Date.now() - T0) + 'ms');
+    var T1 = Date.now(); var out = fn(req.data || {}, ctx); done = true; PROF_.push('fn ' + (Date.now() - T1) + 'ms', 'total ' + (Date.now() - T0) + 'ms');
     var resp = req.prof ? { ok: true, data: out, _prof: PROF_ } : { ok: true, data: out };
     // 구글 토큰으로 온 요청(옛 화면·처음 로그인)이나 하루 넘은 로그인 키는 새 키로 바꿔 준다 → 쓰는 동안은 만료되지 않음
     if (req.action !== 'login' && (auth.via === 'google' || auth.renew)) resp.sess = issueSession_(auth.email, auth.name);
@@ -171,6 +186,8 @@ function doPost(e) {
     if (!x.code) console.error(x && x.stack ? x.stack : x);
     return json_({ ok: false, error: x.code || 'server_error', message: x.code ? x.message : '서버 오류: ' + (x.message || x) });
   } finally {
+    // v0.27 잠금 풀기 전에 쓴 내용을 시트에 반영하고 캐시를 새 내용으로 (읽기만 한 요청은 할 일 없음)
+    dbCommit_(done);
     if (lock) lock.releaseLock();
   }
 }
@@ -341,10 +358,22 @@ var Db = (function () {
   var ss_ = null, cache = {};
 
   function ss() { return ss_ || (ss_ = SpreadsheetApp.openById(prop_('DB_ID'))); }
+  var sheets_ = {};
   function sheet(name) {
-    var s = ss().getSheetByName(name);
+    var s = sheets_[name] || ss().getSheetByName(name);
     if (!s) throw err_('no_sheet', 'DB 탭이 없습니다: ' + name + ' (setup 실행 필요)');
+    sheets_[name] = s;
     return s;
+  }
+  /** v0.27 탭 전체를 한 번에 읽기 (getLastRow + getRange 두 번 대신 getDataRange 한 번). 열 수는 SCHEMA에 맞춘다 */
+  function readSheet(name) {
+    var s = sheet(name), w = SCHEMA[name].length;
+    if (typeof s.getDataRange === 'function') {
+      var all = s.getDataRange().getValues(); all.shift();
+      return all.map(function (r) { if (r.length === w) return r; r = r.slice(0, w); while (r.length < w) r.push(''); return r; });
+    }
+    var n = s.getLastRow() - 1;
+    return n > 0 ? s.getRange(2, 1, n, w).getValues() : [];
   }
   function decode(col, v) {
     if (JSON_COLS[col]) {
@@ -361,8 +390,14 @@ var Db = (function () {
     if (typeof v === 'string' && /^[=+\-@]/.test(v)) return "'" + v;
     return v;
   }
-  // ---------- 빠르게 읽기: 시트 내용을 CacheService 에 10분 보관 (쓰면 그 탭의 버전을 바꿔 바로 무효화) ----------
-  var CP = 'db4:', TTL = 600, CHUNK = 24000, vers = null, metas = {}, pre = null;
+  // ---------- 빠르게 읽기: 시트 내용을 CacheService 에 보관 (쓰면 그 탭의 버전을 바꿔 바로 무효화) ----------
+  // v0.27 (2026-12-17 속도 1단계): 보관 10분 → 6시간. 요청이 끝날 때 commit()이 시트 반영(flush) 뒤 버전을 한 번 더 바꾸고,
+  // 이 요청이 고친 줄만 시트에서 다시 읽어 새 버전으로 캐시를 채운다(쓰기 뒤에도 다음 사람이 시트를 다시 읽지 않음).
+  // 사람이 시트를 직접 고치면 onChange 트리거(dbSheetChanged)가 전체 캐시를 비우고, warmCache(5분)가 채우며 30분마다 시트와 대조한다.
+  var CP = 'db4:', TTL = 21600, CHUNK = 24000, vers = null, metas = {}, pre = null;
+  // raw = 이 요청이 읽은 탭 원본 값, base = 읽을 때 버전, mine = 이 요청이 마지막으로 정한 버전, bad = 그 사이 다른 실행이 버전을 바꿈,
+  // dirty = 읽은 뒤 고친 줄 번호, written = 이 요청에서 쓴 탭, wrote = 이 요청이 캐시에 넣은 조각 {v, n}
+  var raw = {}, base = {}, mine = {}, bad = {}, dirty = {}, written = {}, wrote = {}, flushAll = false;
   function cc() { try { return typeof CacheService !== 'undefined' ? CacheService.getScriptCache() : null; } catch (e) { return null; } }
   function cacheOff() { return String(prop_('DB_CACHE') || '') === 'off'; }
   /** 요청마다 한 번: 모든 탭의 버전과 캐시 목록을 한 번에 읽는다 */
@@ -398,12 +433,20 @@ var Db = (function () {
     });
     return pre;
   }
+  function chunkKeys(name, ver, n) { var k = []; for (var i = 0; i < n; i++) k.push(CP + 'd:' + name + ':' + ver + ':' + i); return k; }
   function bump(name) {
+    written[name] = 1;
     var c = cc(); if (!c) return;
+    // 이 요청이 읽은 뒤 다른 실행이 이 탭 버전을 바꿨으면 요청 끝에 캐시를 새로 채우지 않는다 (처음 쓸 때 한 번만 확인)
+    if (raw[name] && !mine[name] && !bad[name] && !cacheOff()) { try { if (c.get(CP + 'v:' + name) !== base[name]) bad[name] = 1; } catch (e) { bad[name] = 1; } }
+    var old = cacheOff() ? null : versions()[name], oldN = metas[name] || (wrote[name] && wrote[name].v === old ? wrote[name].n : 0);
     var v = String(Date.now()) + String(Math.floor(Math.random() * 1e6));
     try { c.put(CP + 'v:' + name, v, 21600); } catch (e) { /* 무시 */ }
+    mine[name] = v;
     if (vers) vers[name] = v;
     delete metas[name]; if (pre) delete pre[name];
+    // 옛 버전 조각은 바로 지운다 (보관이 길어져 캐시에 쓰레기가 쌓이지 않게)
+    if (old && oldN && typeof c.removeAll === 'function') { try { c.removeAll(chunkKeys(name, old, oldN)); } catch (e) { /* 무시 */ } }
   }
   function cacheRead(name) {
     if (!cc() || cacheOff()) return null;
@@ -418,10 +461,83 @@ var Db = (function () {
       if (n > 80) return; // 너무 크면 캐시하지 않음
       o[CP + 'm:' + name] = JSON.stringify({ v: v, n: n });
       c.putAll(o, TTL);
+      wrote[name] = { v: v, n: n };
     } catch (e) { /* 캐시 실패는 무시 (시트에서 읽음) */ }
   }
   /** 시트를 직접 고쳤을 때 등: 모든 탭 캐시 무효화 */
-  function flush() { Object.keys(SCHEMA).forEach(bump); cache = {}; }
+  function flush() { Object.keys(SCHEMA).forEach(bump); cache = {}; raw = {}; flushAll = true; }
+
+  /**
+   * v0.27 요청(또는 트리거) 끝에 한 번: 쓴 내용을 시트에 반영(flush)한 뒤 쓴 탭의 버전을 다시 바꾼다
+   * (반영 전에 읽은 다른 요청이 옛 내용을 최신 버전으로 캐시하는 것을 막음).
+   * 이 요청이 그 탭을 읽었고 다른 실행이 끼어들지 않았으면, 고친 줄만 시트에서 다시 읽어 새 버전으로 캐시를 채운다.
+   * ok=false(오류로 끝남)면 채우지 않고 무효화만 한다. 반환: {탭: 'fill' | 'drop'}
+   */
+  function commit(ok) {
+    var names = Object.keys(written);
+    if (!names.length && !flushAll) return null;
+    try { if (typeof SpreadsheetApp !== 'undefined' && typeof SpreadsheetApp.flush === 'function') SpreadsheetApp.flush(); } catch (e) { /* 무시 */ }
+    if (flushAll) names = Object.keys(SCHEMA);
+    var c = cc(), out = {};
+    names.forEach(function (name) {
+      var can = ok !== false && !!c && !cacheOff() && !flushAll && !!raw[name] && !bad[name] && !!mine[name];
+      if (can) { try { can = c.get(CP + 'v:' + name) === mine[name]; } catch (e) { can = false; } }
+      if (can) {
+        try {
+          var rs = Object.keys(dirty[name] || {}).map(Number);
+          if (rs.length) {
+            var lo = Math.min.apply(null, rs), hi = Math.max.apply(null, rs), w = SCHEMA[name].length;
+            if (lo < 2 || hi - 2 >= raw[name].length) can = false;
+            else {
+              var back = sheet(name).getRange(lo, 1, hi - lo + 1, w).getValues();
+              for (var i = 0; i < back.length; i++) raw[name][lo - 2 + i] = back[i];
+            }
+          }
+        } catch (e) { can = false; }
+      }
+      bump(name);
+      if (can) { cacheWrite(name, raw[name]); out[name] = 'fill'; } else out[name] = 'drop';
+    });
+    written = {}; dirty = {}; flushAll = false;
+    if (typeof PROF_ !== 'undefined') PROF_.push('commit ' + JSON.stringify(out));
+    return out;
+  }
+
+  /**
+   * v0.27 캐시 채우기 (warmCache 트리거). verify=false: 캐시에 없는 탭만 시트에서 읽어 채움.
+   * verify=true: 시트를 읽어 캐시와 비교하고 다르면 새 버전으로 바꿔 채움 (읽는 동안 버전이 바뀌면 건너뜀). 반환 {탭: 상태}
+   */
+  function warm(names, verify) {
+    var out = {}, c = cc();
+    if (!c || cacheOff()) return { off: true };
+    versions();
+    (names || Object.keys(SCHEMA)).forEach(function (n) {
+      if (!SCHEMA[n]) return;
+      try {
+        if (!verify) {
+          var hit = !!cacheRead(n); rows(n);
+          out[n] = (hit ? 'cache' : 'sheet') + ' ' + (wrote[n] ? wrote[n].n : (metas[n] || 0));
+          return;
+        }
+        var vk = CP + 'v:' + n, v1 = c.get(vk);
+        var fresh = readSheet(n), v2 = c.get(vk);
+        if (!v1 || v1 !== v2) { out[n] = 'busy'; return; }
+        var m = null; try { m = JSON.parse(c.get(CP + 'm:' + n) || 'null'); } catch (e) { m = null; }
+        var same = false;
+        if (m && m.v === v1) {
+          var got = c.getAll(chunkKeys(n, v1, m.n)) || {}, parts = [];
+          for (var i = 0; i < m.n; i++) { var p = got[CP + 'd:' + n + ':' + v1 + ':' + i]; if (p == null) { parts = null; break; } parts.push(p); }
+          same = !!parts && parts.join('') === JSON.stringify(fresh);
+          if (same) { out[n] = 'ok ' + m.n; return; }
+        }
+        vers[n] = v1; metas[n] = m && m.v === v1 ? m.n : 0;
+        bump(n); cacheWrite(n, fresh);
+        out[n] = (m && m.v === v1 ? 'fixed ' : 'filled ') + (wrote[n] ? wrote[n].n : 0);
+      } catch (e) { out[n] = 'err ' + (e && e.message || e); }
+    });
+    written = {};
+    return out;
+  }
 
   function rows(name) {
     if (cache[name]) return cache[name];
@@ -429,10 +545,10 @@ var Db = (function () {
     var vals = cacheRead(name);
     if (!vals) {
       src = 'sheet';
-      var s = sheet(name), n = s.getLastRow() - 1;
-      vals = n > 0 ? s.getRange(2, 1, n, cols.length).getValues() : [];
+      vals = readSheet(name);
       cacheWrite(name, vals);
     }
+    raw[name] = vals; base[name] = vers ? vers[name] : null; dirty[name] = {};
     cache[name] = vals.map(function (v, i) {
       var o = { _row: i + 2 };
       cols.forEach(function (c, j) { o[c] = decode(c, v[j]); });
@@ -447,12 +563,13 @@ var Db = (function () {
     var cols = SCHEMA[name], s = sheet(name);
     s.getRange(s.getLastRow() + 1, 1, list.length, cols.length)
       .setValues(list.map(function (o) { return cols.map(function (c) { return encode(c, o[c]); }); }));
-    delete cache[name]; bump(name);
+    delete cache[name]; delete raw[name]; bump(name);
   }
   function update(name, row, patch) {
     var cols = SCHEMA[name];
     Object.keys(patch).forEach(function (k) { row[k] = patch[k]; });
     sheet(name).getRange(row._row, 1, 1, cols.length).setValues([cols.map(function (c) { return encode(c, row[c]); })]);
+    if (raw[name]) (dirty[name] = dirty[name] || {})[row._row] = 1;
     bump(name);
     return row;
   }
@@ -460,7 +577,7 @@ var Db = (function () {
   function remove(name, list) {
     var s = sheet(name);
     (list || []).map(function (r) { return r._row; }).sort(function (a, b) { return b - a; }).forEach(function (n) { s.deleteRow(n); });
-    delete cache[name]; bump(name);
+    delete cache[name]; delete raw[name]; bump(name);
   }
   function find(name, key, val) { return rows(name).filter(function (r) { return String(r[key]) === String(val); }); }
   function one(name, key, val) { return find(name, key, val)[0] || null; }
@@ -470,9 +587,12 @@ var Db = (function () {
     if (r) update('Config', r, { value: val }); else insert('Config', { key: key, value: val, note: note || '' });
   }
   function strip(o) { var r = {}; Object.keys(o).forEach(function (k) { if (k !== '_row') r[k] = o[k]; }); return r; }
-  function reset() { cache = {}; ss_ = null; vers = null; metas = {}; pre = null; }
+  function reset() {
+    cache = {}; ss_ = null; vers = null; metas = {}; pre = null; sheets_ = {};
+    raw = {}; base = {}; mine = {}; bad = {}; dirty = {}; written = {}; wrote = {}; flushAll = false;
+  }
 
-  return { ss: ss, flush: flush, rows: rows, remove: remove, insert: insert, insertMany: insertMany, update: update, find: find, one: one, cfg: cfg, setCfg: setCfg, strip: strip, reset: reset };
+  return { ss: ss, flush: flush, commit: commit, warm: warm, rows: rows, remove: remove, insert: insert, insertMany: insertMany, update: update, find: find, one: one, cfg: cfg, setCfg: setCfg, strip: strip, reset: reset };
 })();
 
 // ===== Org.gs =====
@@ -1041,7 +1161,7 @@ var Notify = (function () {
     log(u.email, ch === 'mail' ? 'mail' : ch, '테스트', r.ok, r.info);
     return out;
   }
-  return { send: send, status: status, test: test, prefs: prefs, reqResult: reqResult, flowMatch: flowMatch, flowReachable: flowReachable, digestRun: digestRun, userSet: userSet, reqText: reqText, setReqHook: function (f) { reqHook = f; } };
+  return { send: send, flowSend: flowSend, status: status, test: test, prefs: prefs, reqResult: reqResult, flowMatch: flowMatch, flowReachable: flowReachable, digestRun: digestRun, userSet: userSet, reqText: reqText, setReqHook: function (f) { reqHook = f; } };
 })();
 
 // ===== Dash.gs =====
@@ -1289,11 +1409,78 @@ var Ship = (function () {
     return rows.length;
   }
 
+  /**
+   * v0.28 (2026-12-18) 퀵·용차 출고 별도 관리. 발송 방법이 퀵·화물·차량(용차)이면 이지어드민에 안 올리므로(송장 없음)
+   * 이카운트 재고 차감이 자동으로 안 된다. 최종 승인된 문서를 별도 재고 시트(발송리스트와 분리, Config ecSheetId,
+   * 기본 = '[물류] 퀵·용차 출고 재고차감' 1v6zI5jE…)의 '퀵·용차 출고' 탭에 품번별로 적고,
+   * 담당자가 이카운트에서 마이너스 친 뒤 K열(이카운트 차감)을 체크한다. '이카운트 차감 대기' 탭 = 미차감 품번별 합계(QUERY).
+   * 방법 목록 = Config ecDirectMethods (기본 '퀵,화물·차량'). 차감 체크된 줄은 절대 지우지 않고 메모만 남긴다.
+   */
+  var EC_TAB = '퀵·용차 출고';
+  var EC_HEAD = ['승인일', '전자결재 문서번호', '발송 방법', '출고 희망일', '구분', '받는 분', '물품명', '품번(이카운트)', '수량', '상신자', '이카운트 차감', '메모'];
+  var EC_COLS = EC_HEAD.length;
+  var ecHook = null; // 자동 테스트용
+  function directMethods() { return String(Db.cfg('ecDirectMethods', '퀵,화물·차량')).split(',').map(function (s) { return s.trim(); }).filter(String); }
+  function methodOf(d) { return clean(((d && d.data) || {}).method); }
+  function isDirect(d) { var m = methodOf(d); return !!m && directMethods().indexOf(m) >= 0; }
+  function methodLabel(m) { return m === '화물·차량' ? '용차(화물·차량)' : m; }
+  function ecSheet() {
+    if (ecHook) return ecHook();
+    var ss = SpreadsheetApp.openById(ecSheetId());
+    var s = ss.getSheetByName(EC_TAB);
+    if (s) return s;
+    s = ss.insertSheet(EC_TAB, 0); // 누가 탭을 지웠을 때만
+    s.getRange(1, 1, 1, EC_COLS).setValues([EC_HEAD]).setFontWeight('bold');
+    s.setFrozenRows(1);
+    return s;
+  }
+  function ecSheetId() { return String(Db.cfg('ecSheetId', '1v6zI5jE9AgSUSEfo7uknRd8j7RqWme65BX6KSLlMmek')).trim(); }
+  function ecEnabled(d) { return d && d.formId === 'SHP' && d.orgId !== 'GUEST' && (!!ecHook || (!!ecSheetId() && ecSheetId() !== 'off')); }
+  function ecRows(s, docNo) {
+    var last = s.getLastRow(), out = [];
+    if (last < 2) return out;
+    var vals = s.getRange(2, 1, last - 1, EC_COLS).getValues();
+    for (var i = 0; i < vals.length; i++) if (String(vals[i][1]).trim() === docNo) out.push({ row: i + 2, done: vals[i][10] === true || String(vals[i][10]).toUpperCase() === 'TRUE', v: vals[i] });
+    return out;
+  }
+  function kstDay(iso) { var t = iso ? new Date(iso).getTime() : Date.now(); if (isNaN(t)) t = Date.now(); return new Date(t + 9 * 3600e3).toISOString().slice(0, 10); }
+  /** 문서 상태에 맞춰 퀵·용차 탭을 맞춘다. 최종 승인 + 퀵·용차면 줄이 있어야 하고, 아니면 없어야 한다. */
+  function ecSync(d, isDone) {
+    var docNo = String(d.docNo || '').trim();
+    if (!docNo) return 0;
+    var want = [];
+    if (isDone && isDirect(d)) {
+      var data = d.data || {}, who = Db.one('Users', 'email', d.author);
+      var day = kstDay(d.doneAt), m = methodLabel(methodOf(d)), by = d.authorName || (who && who.name) || d.author || '';
+      want = linesOf(d).map(function (l) { return [day, docNo, m, clean(data.shipDate), l.gubun, l.rname, l.name, l.code || '', l.qty, by, false, '']; });
+    }
+    var s = ecSheet(), have = ecRows(s, docNo);
+    if (!want.length && !have.length) return 0;
+    var key = function (r) { return [r[2], r[5], r[6], r[7], r[8]].join('|'); };
+    var same = want.length === have.length && want.every(function (w, i) { return key(w) === key(have[i].v); });
+    if (same) return want.length;
+    if (have.some(function (h) { return h.done; })) { // 이미 이카운트에서 차감한 줄은 안 지운다
+      have.forEach(function (h) { s.getRange(h.row, 12, 1, 1).setValue('⚠ ' + kstDay() + ' 문서 ' + (want.length ? '내용 바뀜' : '취소·반려·발송방법 변경') + ' - 이카운트 확인 필요'); });
+      return -1;
+    }
+    for (var i = have.length - 1; i >= 0; i--) s.deleteRow(have[i].row);
+    if (want.length) {
+      var at = s.getLastRow() + 1;
+      s.getRange(at, 1, want.length, EC_COLS).setValues(want);
+      try { s.getRange(at, 11, want.length, 1).insertCheckboxes(); } catch (e) { /* 체크박스는 못 넣어도 값(FALSE)은 들어감 */ }
+    }
+    return want.length;
+  }
+
   /** 결재 엔진이 부르는 곳. ev = submit | done | reject | withdraw | edit(문서 상태에 맞춰 J 유지) */
   function onEvent(d, ev, opt) {
     if (d && d.formId === 'B2B') { if (typeof B2b !== 'undefined') B2b.onEvent(d, ev); return; } // v0.20 공동구매 발주 → 접수함에 결과 알림
+    if (d && d.formId === 'SHP' && d.data && d.data.hosp && typeof Hosp !== 'undefined') { try { Hosp.onEvent(d, ev); } catch (e) { /* 병원 입력 시트 표시는 실패해도 결재는 그대로 */ } } // v0.26 라이브치과 병원 출고
     if (ev === 'submit' && d && d.formId === 'SHP') { try { addrTouch(d); } catch (e) { /* 주소록 사용 횟수는 실패해도 무시 */ } }
     if (ev === 'done' && d && d.formId === 'SHP' && d.orgId !== 'GUEST' && !(opt && opt.quiet)) flowDone(d); // quiet = 결재자 제외로 완료(이미 출고된 건 중복 방지) // 시트 연결과 상관없이 플로우 알림
+    if (ecEnabled(d) && (isDirect(d) || (ev !== 'submit' && ev !== 'done'))) { // 퀵·용차 재고 시트 (택배 상신·승인 때는 시트를 안 연다)
+      try { var en = ecSync(d, ev === 'done' || d.status === 'done'); if (en) log(d.docNo, 'ecount', en > 0, en > 0 ? '퀵·용차 재고 시트 ' + en + '줄' : '차감된 줄이 있어 메모만 남김'); } catch (e) { log(d.docNo, 'ecount', false, e && e.message); }
+    }
     if (!enabled(d)) return;
     try {
       var n;
@@ -1401,8 +1588,28 @@ var Ship = (function () {
     lines.push('발송: ' + (data.method || '-') + ' / 출고 희망일 ' + (data.shipDate || '-'));
     if (String(data.note || '').trim()) lines.push('배송 요청: ' + clean(data.note));
     lines.push('발송리스트 시트에 "승인"으로 반영됐습니다.');
+    var inv = invoiceLine(d);
+    if (inv) lines.push(inv);
     if (url.indexOf('http') === 0) lines.push('문서 보기: ' + url);
     return lines.join('\n');
+  }
+  /** 발송리스트 Q열(이지어드민 송장생성, Aside 루틴 ezadmin-ship-routine이 씀)을 읽어 승인 알림에 넣을 한 줄 (2026-12-14) */
+  function invoiceLine(d) {
+    try {
+      if (isDirect(d)) return '발송 방법 ' + methodLabel(methodOf(d)) + ': 이지어드민 등록 안 함(송장 없음). 퀵·용차 출고 재고차감 시트에 기록됨 - 이카운트 마이너스 후 체크.'; // 2026-12-18 퀵·용차는 이지어드민으로 안 넘김
+      if (!enabled(d) || !d.docNo) return '';
+      var s = sheet();
+      if (String(s.getRange(1, 17).getValue()).indexOf('이지어드민') < 0) return '';
+      var rows = findRows(s, d.docNo);
+      if (!rows.length) return '';
+      var q = rows.map(function (r) { return clean(s.getRange(r, 17).getValue()); });
+      var all = function (re) { return q.every(function (v) { return re.test(v); }); };
+      if (all(/송장생성/)) { var t = (q[0].match(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}/) || [''])[0]; return '이지어드민 송장생성: 완료' + (t ? ' (' + t.slice(5).replace('-', '/') + ')' : '') + ' - 송장 출력만 해 주세요.'; }
+      if (q.some(function (v) { return /매칭 대기/.test(v); })) return '이지어드민: 발주 등록됨, 상품 매칭 대기(이지어드민 발주 3단계 확인).';
+      if (all(/기존 등록/)) return '이지어드민: 이미 등록된 건(물류 직접 등록).';
+      if (q.some(function (v) { return /송장생성|기존 등록/.test(v); })) return '이지어드민 송장생성: 일부만 완료(' + q.filter(function (v) { return /송장생성|기존 등록/.test(v); }).length + '/' + q.length + '줄).';
+      return '이지어드민 송장생성: 아직 안 됨 (평일 10시·14시 자동 등록, 등록되면 따로 알림).';
+    } catch (e) { return ''; }
   }
   /** 최고관리자 시험 발송: 스위치와 상관없이 지금 한 번 보낸다 (본문 맨 앞에 [시험]) */
   function flowTest(d) { return flowDone(d, true); }
@@ -1519,7 +1726,7 @@ var Ship = (function () {
     mine.forEach(function (r) { if (keys[addrKey(r)]) Db.update('MyAddrs', r, { uses: (Number(r.uses) || 0) + 1, updatedAt: nowIso_() }); });
   }
 
-  return { addrs: addrs, addrSave: addrSave, addrDelete: addrDelete, products: products, productNames: productNames, setGuideHook: function (f) { guideHook = f; }, normalize: normalize, title: title, flowText: flowText, flowDone: flowDone, flowTest: flowTest, setFlowHook: function (f) { flowHook = f; }, onEvent: onEvent, check: check, resync: resync, cleanClosed: cleanClosed, linesOf: linesOf, _hook: function (f) { sheetHook = f; } };
+  return { addrs: addrs, addrSave: addrSave, addrDelete: addrDelete, products: products, productNames: productNames, setGuideHook: function (f) { guideHook = f; }, normalize: normalize, title: title, flowText: flowText, flowDone: flowDone, flowTest: flowTest, setFlowHook: function (f) { flowHook = f; }, onEvent: onEvent, check: check, resync: resync, cleanClosed: cleanClosed, linesOf: linesOf, ecSync: ecSync, isDirect: isDirect, _hook: function (f) { sheetHook = f; }, _ecHook: function (f) { ecHook = f; } };
 })();
 
 // ===== Drives.gs =====
@@ -1844,7 +2051,7 @@ var Engine = (function () {
     if (!fin) { var ceo = Db.rows('Users').filter(function (u) { return u.name === '최정우' && u.status === 'active'; })[0]; fin = ceo ? ceo.email : ''; }
     var leader = t && t.leaderEmail;
     if (!leader || leader === c.email || leader === fin || !people[leader]) leader = '';
-    return { finance: financeUsers().map(function (u) { return u.email; }), leader: leader, final: (fin && fin !== c.email && people[fin]) ? fin : '' };
+    return { finance: financeUsers().map(function (u) { return u.email; }), leader: leader, final: (fin && fin !== c.email && people[fin]) ? fin : '', finLast: String(Db.cfg('financePosition', 'beforeLast')) === 'last' };
   }
   /** 재무(맨 앞 자동) → 부서장 → 추가 결재자들 → 협조(추가한 협조자 전원 동시 승인, 한 단계) → 최정우 대표. 한 사람은 한 번만 (결재 > 협조 순으로 남김) */
   function expLine(line, c, coop, formId) {
@@ -2038,6 +2245,9 @@ var Engine = (function () {
         addApprover: d.status === 'progress' && d.formId !== 'SHP' && (isAuthor || has(c.user, 'admin')), // 출고요청서는 결재선이 자동
         comment: d.status !== 'draft', copy: isAuthor || d.source === 'sample' || d.source === 'legacy',
         docEdit: d.source !== 'sample' && d.source !== 'legacy' && d.formId === 'SHP' && (isAuthor || has(c.user, 'admin')) && (d.status === 'progress' || d.status === 'done'),
+        payMark: payTurn(d, st, c).length > 0 && Array.isArray((d.data || {}).payees) && d.data.payees.length > 0, // v0.24 업체별 이체 완료
+        preEdit: preEditable(d, st, c), // v0.22 결재 시작 전 수정 (지출결의서·기안서·급여)
+        lateAttach: lateCan(d, c), // v0.29 세금계산서 후발행 증빙 추가 (추가만, 기존 첨부 삭제 불가)
         shipResync: d.source !== 'sample' && d.source !== 'legacy' && d.formId === 'SHP' && has(c.user, 'admin') && !!d.docNo && d.status !== 'draft' && d.status !== 'withdrawn',
         share: d.status !== 'draft' && !!Org.seesAll(c.user)
       },
@@ -2367,6 +2577,11 @@ var Engine = (function () {
       out.wd = (method === '계좌이체(국내)' || method === '해외이체') ? String(r.wd == null ? (data.wdAcct || '') : r.wd).trim().slice(0, 80) : ''; // 예전 문서(줄에 wd 없음) = 위 칸 값
       out.detail = method === '계좌이체(국내)' ? [out.account, out.holder].filter(Boolean).join(' · ') : method === '카드결제' ? out.card : method === '해외이체' ? ovsText(o) : '';
       if (out.wd) out.detail = (out.detail ? out.detail + ' / ' : '') + '출금 ' + out.wd;
+      // v0.29 세금계산서 후발행: 증빙 첨부 없이 상신 → 상신 뒤 '후발행 증빙 첨부'로 추가(삭제 불가), 첨부 전까지 오토봇 알림
+      if (r.later && out.evidence && out.evidence !== '증빙없음') {
+        out.later = true;
+        if (r.lateDone && r.lateDone.at) out.lateDone = { at: String(r.lateDone.at), by: String(r.lateDone.by || ''), byName: String(r.lateDone.byName || '') };
+      }
       return out;
     }).filter(function (r) { return r.payee || r.amount || r.account || r.evidence || r.card || Object.keys(r.ovs).length; });
     if (!rows.length && (data.payee || data.amount || data.fxAmount)) {
@@ -2426,7 +2641,7 @@ var Engine = (function () {
       files: Out.checkFiles(d.files || [], c, prev),
       cc: (d.cc || []).filter(function (e) { return people[e] && !(f.formId === 'SHP' && shipExcluded(e)); }), // 출고요청서는 재무팀 제외
       refs: (d.refs || []).slice(0, 10).map(function (r) { return { docId: r.docId, docNo: r.docNo, title: r.title }; }),
-      line: shp ? cleanLine(shipLineOne(c, d.line), c) : pay ? cleanLine(payLine(d.line, c, data), c) : cleanLine((f.formId === 'EXP' || f.formId === 'DRF') && expFixedOn() && !isGuest(c.user) ? expLine(d.line, c, d.coop, f.formId) : d.line, c), amount: f.amountField ? num(data[f.amountField]) : '',
+      line: shp ? cleanLine(c.system && c.fixedLine ? d.line : shipLineOne(c, d.line), c) : pay ? cleanLine(payLine(d.line, c, data), c) : cleanLine((f.formId === 'EXP' || f.formId === 'DRF') && expFixedOn() && !isGuest(c.user) ? expLine(d.line, c, d.coop, f.formId) : d.line, c), amount: f.amountField ? num(data[f.amountField]) : '',
       category: String(data.category || ''), updatedAt: nowIso_()
     };
     if (isTrip(f.formId, data)) tripCcList(c).forEach(function (e) { if (e !== c.email && base.cc.indexOf(e) < 0) base.cc.push(e); }); // 외근·출장·특근 = 인사팀 참조 필수
@@ -2513,7 +2728,11 @@ var Engine = (function () {
     var a = String(f.attach || 'optional'), n = (d.files || []).length;
     var m = a.match(/^required_unless:(\w+)=(.+)$/);
     if (a === 'required' && !n) errs.push('첨부파일');
-    if (m && !n && String(data[m[1]] || '') !== m[2]) errs.push('첨부파일(증빙)');
+    var prow = (f.fields || []).filter(function (x) { return x.type === 'payees'; }).map(function (x) { return data[x.key]; }).filter(Array.isArray)[0] || [];
+    if (m && !n) {
+      if (prow.length) { if (prow.some(function (r) { return r && r.evidence && r.evidence !== '증빙없음' && !r.later; })) errs.push('첨부파일(증빙)'); } // v0.29 후발행 줄만 남으면 첨부 없이 상신 가능
+      else if (String(data[m[1]] || '') !== m[2]) errs.push('첨부파일(증빙)');
+    }
     if (errs.length) throw err_('invalid', '확인해 주세요: ' + errs.join(', '));
   }
 
@@ -2558,6 +2777,8 @@ var Engine = (function () {
     var t = nowIso_();
     Db.update('Docs', x, { status: 'progress', docNo: issueNo(x, c), submittedAt: t, updatedAt: t });
     log(x.docId, c.email, '상신', x.docNo);
+    var lp0 = latePending(doc(x.docId));
+    if (lp0.length) log(x.docId, c.email, '후발행', '증빙 나중에 첨부 · ' + lp0.map(function (i) { return '지급처 ' + (i + 1) + ' ' + String(x.data.payees[i].payee || ''); }).join(', '));
     Ship.onEvent(doc(x.docId), 'submit');
     advance(x);
     return getDoc(x.docId, c);
@@ -2633,7 +2854,14 @@ var Engine = (function () {
     try { Db.update('Docs', d, { pdfFileId: Out.pdf(d, steps(d.docId), Db.one('Forms', 'formId', d.formId) || {}) }); }
     catch (e) { console.error('pdf', e); log(d.docId, 'system', 'PDF 저장 실패', String(e && e.message || e)); }
     if (d.formId === 'CRT') { try { Cert.issue(d); } catch (e) { console.error('cert', e); log(d.docId, 'system', '증명서 발급 실패', String(e && e.message || e)); } }
-    if (!quiet) [d.author].concat(d.cc || []).forEach(function (e) { Out.notify(e, d, '결재 완료'); });
+    if (!quiet) {
+      // v0.24.2 재무 협조(이체)까지 끝난 지결이면 '이체 완료(최종)'로, 업체별 이체일을 함께 알린다
+      var fd = doc(d.docId), pr = (fd.data && Array.isArray(fd.data.payees)) ? fd.data.payees : [];
+      var paidAll = pr.length > 0 && pr.every(function (r) { return r && r.paid && r.paid.date; });
+      var what = paidAll ? '이체 완료(최종)' : '결재 완료';
+      var extra = paidAll ? '재무 협조 완료 · 모든 업체 이체 완료 (' + pr.length + '곳)\n' + payLines(pr, pr.map(function (r, i) { return i; })) : '';
+      [fd.author].concat(fd.cc || []).forEach(function (e) { Out.notify(e, fd, what, extra); });
+    }
   }
 
   /** 승인(approve) / 반려(reject) / 전결(decide) */
@@ -2683,8 +2911,22 @@ var Engine = (function () {
       st.forEach(function (r) { if (OPEN[r.status] && !truthy_(r.locked)) Db.update('Steps', r, { status: 'skipped' }); });
       log(x.docId, c.email, '전결', cm);
     } else {
+      // v0.23 재무 협조가 맨 끝(대표 결재 뒤)이면 승인 = 이체 완료. 이체일을 꼭 받아 협조 칸에 남긴다
+      var payStep = isPayStep(x, st, mine);
+      if (payStep) {
+        var pd = String(d.paidDate || '').trim();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(pd)) throw err_('invalid', '이체일을 넣어 주세요 (재무 협조는 이체한 날짜로 승인해요)');
+        // v0.24 아직 이체 표시 안 한 업체는 모두 이 날짜로 이체 완료 (협조 = 남은 업체 한 번에)
+        var xd = x.data || {}, rows0 = Array.isArray(xd.payees) ? xd.payees : [];
+        rows0.forEach(function (r) { if (r && !(r.paid && r.paid.date)) r.paid = { date: pd, by: c.email, byName: c.user.name, at: t }; });
+        var ds = rows0.map(function (r) { return r && r.paid && r.paid.date; }).filter(Boolean).sort();
+        if (!ds.length) ds = [pd];
+        var lo = ds[0], hi = ds[ds.length - 1];
+        cm = ('이체일 ' + (lo === hi ? lo : lo + ' ~ ' + hi) + (lo !== hi ? ' · 업체별 나눠 이체' : '') + (cm ? ' · ' + cm : '')).slice(0, 1000);
+        xd.paidDate = hi; Db.update('Docs', x, { data: xd });
+      }
       mine.forEach(function (r) { Db.update('Steps', r, { status: 'approved', actedAt: t, comment: cm }); });
-      log(x.docId, c.email, '승인', cm);
+      log(x.docId, c.email, payStep ? '협조(이체)' : '승인', cm);
     }
     var rows = steps(x.docId).filter(function (r) { return r.seq === cur; });
     if (stepDone(rows)) { closeStep(rows); advance(x); } else Db.update('Docs', x, { updatedAt: t });
@@ -2709,6 +2951,103 @@ var Engine = (function () {
     return getDoc(x.docId, c);
   }
 
+  /** v0.24 재무 협조(맨 끝·잠금) 차례인지: 내 pending 행 중 잠금 단계이고 마지막 seq */
+  function isPayStep(x, st, mine) {
+    return !!(mine && mine.length) && financeForm(x.formId) && mine.some(function (r) { return truthy_(r.locked); }) && Number(mine[0].seq) === Math.max.apply(null, st.map(function (r) { return Number(r.seq); }));
+  }
+  function payTurn(x, st, c) {
+    if (x.status !== 'progress') return [];
+    var cur = Number(x.curSeq), mine = st.filter(function (r) { return Number(r.seq) === cur && r.approver === c.email && r.status === 'pending'; });
+    return isPayStep(x, st, mine) ? mine : [];
+  }
+  /** v0.24 재무: 업체(지급처 줄)별 이체 완료 표시. d.rows = 줄 번호 배열, d.paidDate, d.unmark=true면 표시 취소. 모든 업체가 이체되면 협조가 자동으로 완료된다 */
+  function payMark(d, c) {
+    var x = doc(d.docId), st = steps(x.docId);
+    if (!payTurn(x, st, c).length) throw err_('not_your_turn', '대표 결재가 끝난 뒤 재무 협조 차례에만 이체 완료를 넣을 수 있어요');
+    var data = x.data || {}, rows = Array.isArray(data.payees) ? data.payees : [];
+    var idx = (d.rows || []).map(Number).filter(function (i, k, a) { return i >= 0 && i < rows.length && a.indexOf(i) === k; });
+    if (!idx.length) throw err_('invalid', '이체한 업체를 골라 주세요');
+    var t = nowIso_(), pd = String(d.paidDate || '').trim(), memo = String(d.memo || '').trim().slice(0, 200);
+    if (!d.unmark && !/^\d{4}-\d{2}-\d{2}$/.test(pd)) throw err_('invalid', '이체일을 넣어 주세요');
+    idx.forEach(function (i) { var r = rows[i] || (rows[i] = {}); if (d.unmark) delete r.paid; else r.paid = { date: pd, by: c.email, byName: c.user.name, at: t, memo: memo }; });
+    data.payees = rows; Db.update('Docs', x, { data: data, updatedAt: t });
+    var names = idx.map(function (i) { return String(rows[i].payee || ('지급처 ' + (i + 1))); });
+    log(x.docId, c.email, d.unmark ? '이체 취소' : '이체 완료', (d.unmark ? '' : '이체일 ' + pd + ' · ') + names.join(', ') + (memo ? ' · ' + memo : ''));
+    if (!d.unmark && rows.length && rows.every(function (r) { return r && r.paid && r.paid.date; })) return act({ docId: x.docId, op: 'approve', paidDate: pd, comment: '' }, c); // 모두 이체 = 협조 완료 (최종 알림은 finish)
+    // v0.24.2 업체별 이체 완료·취소를 기안자·참조자에게 알림(메일 + 플로우 오토봇). 누른 본인은 제외
+    try {
+      var doneN = rows.filter(function (r) { return r && r.paid && r.paid.date; }).length;
+      var left = rows.map(function (r, i) { return (r && r.paid && r.paid.date) ? '' : String((r && r.payee) || ('지급처 ' + (i + 1))); }).filter(Boolean);
+      var extra = (d.unmark ? '이체 취소' : '이체 완료') + ' (처리 ' + c.user.name + ')\n' + payLines(rows, idx) + (memo ? '\n메모: ' + memo : '') +
+        '\n진행: ' + rows.length + '곳 중 ' + doneN + '곳 이체 완료' + (left.length ? ' · 남은 업체: ' + left.join(', ') : '');
+      var fx = doc(x.docId);
+      [fx.author].concat(fx.cc || []).filter(function (e, k, a) { return e && e !== c.email && a.indexOf(e) === k; })
+        .forEach(function (e) { Out.notify(e, fx, d.unmark ? '이체 취소(업체별)' : '이체 완료(업체별)', extra); });
+    } catch (e) { console.error('payMark notify', e); }
+    return getDoc(x.docId, c);
+  }
+  /** 지급처 줄 → '- 업체 · 금액 · 이체일' 여러 줄 (알림용) */
+  function payLines(rows, idx) {
+    return idx.map(function (i) {
+      var r = rows[i] || {}, cur = String(r.cur || ''), amt = num(r.amount);
+      var money = amt === '' ? '' : (cur && cur !== '원화' && cur !== 'KRW' ? cur + ' ' + Number(amt).toLocaleString('en-US') : Number(amt).toLocaleString('ko-KR') + '원');
+      return '- ' + String(r.payee || ('지급처 ' + (i + 1))) + (money ? ' · ' + money : '') + ((r.paid && r.paid.date) ? ' · 이체일 ' + r.paid.date : ' · 미이체');
+    }).join('\n');
+  }
+  /** v0.24.1 최고관리자: 재무 협조(맨 끝·잠금)까지 끝나 '완료'된 지출결의서를 재무 협조 차례로 되돌린다 (재무가 이체 완료를 잘못 눌렀을 때).
+   *  d.docId 또는 d.docNo, d.rows = 이체 표시를 지울 지급처 줄 번호(0부터), d.reason, d.dry=true면 바꾸지 않고 대상만 보여 줌.
+   *  d.notify = {title, text} 가 있으면 그 재무 담당자에게 플로우 오토봇 개인 알림을 보낸다(문서 링크 포함). */
+  function payReopen(d, c) {
+    if (!has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다');
+    var id = d.docId || ((Db.one('Docs', 'docNo', String(d.docNo || '').trim()) || {}).docId);
+    var x = doc(id), st = steps(x.docId);
+    if (!financeForm(x.formId)) throw err_('invalid', '재무 협조가 있는 서식이 아닙니다');
+    if (x.status !== 'done') throw err_('closed', '완료된 문서만 재무 협조 차례로 되돌릴 수 있어요');
+    var maxSeq = Math.max.apply(null, st.map(function (r) { return Number(r.seq); }));
+    var fin = st.filter(function (r) { return Number(r.seq) === maxSeq && truthy_(r.locked) && r.status === 'approved'; });
+    if (!fin.length) throw err_('invalid', '맨 끝 재무 협조가 승인된 문서가 아닙니다');
+    var data = x.data || {}, rows = Array.isArray(data.payees) ? data.payees : [];
+    var idx = (d.rows || []).map(Number).filter(function (i, k, a) { return i >= 0 && i < rows.length && a.indexOf(i) === k; });
+    var names = idx.map(function (i) { return String(rows[i].payee || ('지급처 ' + (i + 1))); });
+    var why = String(d.reason || '').trim().slice(0, 200);
+    if (d.dry === true) return { dry: true, docId: x.docId, docNo: x.docNo, finance: fin.map(function (r) { return r.approver; }), unmark: names, paid: rows.map(function (r) { return (r && r.paid && r.paid.date) || ''; }) };
+    var t = nowIso_();
+    idx.forEach(function (i) { if (rows[i]) delete rows[i].paid; });
+    var ds = rows.map(function (r) { return r && r.paid && r.paid.date; }).filter(Boolean).sort();
+    data.payees = rows; data.paidDate = ds.length ? ds[ds.length - 1] : '';
+    fin.forEach(function (r) { Db.update('Steps', r, { status: 'pending', actedAt: '', comment: '', pendingAt: t }); });
+    Db.update('Docs', x, { status: 'progress', doneAt: '', curSeq: maxSeq, data: data, updatedAt: t });
+    log(x.docId, c.email, '재무 협조 되돌림', (names.length ? '이체 취소 · ' + names.join(', ') : '협조만 되돌림') + (why ? ' · ' + why : ''));
+    var sent = [];
+    if (d.notify && d.notify.text) {
+      var url = (prop_('APP_URL') || '') + '#/doc/' + x.docId;
+      fin.forEach(function (r) {
+        var u = Db.one('Users', 'email', r.approver);
+        var res = u ? Notify.flowSend(u, String(d.notify.title || '전자결재 안내'), String(d.notify.text), url) : { ok: false, info: '사용자 없음' };
+        sent.push({ to: r.approver, ok: res.ok, info: res.info });
+      });
+    }
+    return { docId: x.docId, docNo: x.docNo, unmark: names, sent: sent, doc: getDoc(x.docId, c) };
+  }
+  /** v0.23 최고관리자: 진행 중 지출결의서·급여 지결의 재무 협조 단계를 맨 끝(대표 결재 뒤)으로 옮긴다. 재무가 이미 승인한 문서는 그대로. dry=true면 대상만 보여 줌.
+   *  apply 때 Config financePosition=last 도 함께 맞춘다(새로 올리는 문서부터 대표 → 재무 협조). */
+  function finLastFix(d, c) {
+    if (!has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다');
+    var dry = d.dry !== false, out = [];
+    Db.rows('Docs').filter(function (x) { return x.status === 'progress' && financeForm(x.formId); }).forEach(function (x) {
+      var st = steps(x.docId), fin = st.filter(function (r) { return truthy_(r.locked); });
+      if (!fin.length || fin.some(function (r) { return r.status === 'approved'; })) return;
+      var mx = Math.max.apply(null, st.map(function (r) { return Number(r.seq); })), fs = Number(fin[0].seq);
+      if (fs === mx) return;
+      out.push({ docNo: x.docNo, title: x.title, from: fs, to: mx + 1 });
+      if (dry) return;
+      fin.forEach(function (r) { Db.update('Steps', r, { seq: mx + 1, status: 'wait', pendingAt: '' }); });
+      log(x.docId, c.email, '결재선 순서 변경', '재무 협조를 대표 결재 뒤로 (협조 = 이체일)');
+      if (Number(x.curSeq) === fs) advance(doc(x.docId));
+    });
+    if (!dry) Db.setCfg('financePosition', 'last', '재무 협조 위치 (v0.23 대표 결재 뒤, 협조 = 이체일)');
+    return { dry: dry, count: out.length, docs: out };
+  }
   function bulkApprove(d, c) {
     return (d.docIds || []).slice(0, 50).map(function (id) {
       try { act({ docId: id, op: 'approve', comment: '' }, c); return { docId: id, ok: true }; }
@@ -2717,8 +3056,39 @@ var Engine = (function () {
   }
 
   /** 상신 후 출고요청서 내용 수정 (기안자·최고관리자). 발송리스트 시트도 같은 문서번호 줄을 함께 고친다 */
+  /** v0.22 결재 시작 전 수정: 기안자 본인 + 진행 중 + 아직 아무도(기안자 본인·자동 승인 제외) 승인·반려하지 않은 지출결의서·기안서·급여 지결 */
+  function humanActed(x, st) { return st.some(function (r) { return (r.status === 'approved' && r.approver !== x.author && !autoStep(r)) || r.status === 'rejected'; }); }
+  function preEditable(x, st, c) {
+    return x.formId !== 'SHP' && x.formId !== 'B2B' && x.source !== 'sample' && x.source !== 'legacy' && x.author === c.email && x.status === 'progress' && !humanActed(x, st);
+  }
+  function preEdit(d, c, x, f) {
+    var st = steps(x.docId);
+    if (x.author !== c.email) throw err_('forbidden', '기안자만 고칠 수 있습니다');
+    if (x.status !== 'progress') throw err_('closed', '진행 중 문서만 고칠 수 있습니다');
+    if (humanActed(x, st)) throw err_('closed', '이미 결재한 사람이 있어 고칠 수 없어요. 회수한 뒤 "복제해서 작성"으로 다시 올려 주세요');
+    var data = d.data || {};
+    if ((f.fields || []).some(function (q) { return q.type === 'payees'; })) normalizePayees(data);
+    if (f.formId === 'PAY') normalizePay(data);
+    var title = (String(d.title || '').trim() || autoTitle(f, data, c)).slice(0, 200);
+    var files = Out.checkFiles(d.files || x.files || [], c, x);
+    validate(f, { title: title, data: data, files: files, orgId: x.orgId });
+    var before = x.data || {}, changed = [];
+    if (title !== x.title) changed.push('제목');
+    (f.fields || []).forEach(function (fd) { if (JSON.stringify(before[fd.key] == null ? '' : before[fd.key]) !== JSON.stringify(data[fd.key] == null ? '' : data[fd.key])) changed.push(fd.label); });
+    if (JSON.stringify((x.files || []).map(function (q) { return q.fileId || q.url; })) !== JSON.stringify(files.map(function (q) { return q.fileId || q.url; }))) changed.push('첨부');
+    if (!changed.length) return getDoc(x.docId, c);
+    Db.update('Docs', x, { title: title, data: data, files: files, amount: f.amountField ? num(data[f.amountField]) : '', category: String(data.category || ''), updatedAt: nowIso_() });
+    var y = doc(x.docId);
+    log(x.docId, c.email, '내용 수정', '결재 전 수정 · ' + changed.join(', '));
+    learnOptions(f, data, c);
+    var tell = {}; st.forEach(function (r) { if (r.status === 'pending') tell[r.approver] = 1; });
+    delete tell[c.email];
+    Object.keys(tell).forEach(function (e) { Out.notify(e, y, '기안자 내용 수정'); });
+    return getDoc(x.docId, c);
+  }
   function docEdit(d, c) {
     var x = doc(d.docId), f = form(x.formId);
+    if (x.formId !== 'SHP' && x.formId !== 'B2B' && x.source !== 'sample' && x.source !== 'legacy') return preEdit(d, c, x, f);
     if (x.formId !== 'SHP' || x.source === 'sample' || x.source === 'legacy') throw err_('invalid', '출고요청서만 상신 후 내용을 고칠 수 있습니다 (예시 문서 제외)');
     if (x.author !== c.email && !has(c.user, 'admin')) throw err_('forbidden', '기안자나 최고관리자만 고칠 수 있습니다');
     if (x.status !== 'progress' && x.status !== 'done') throw err_('closed', '진행 중이거나 완료된 문서만 고칠 수 있습니다');
@@ -2739,6 +3109,110 @@ var Engine = (function () {
     tell[x.author] = 1; delete tell[c.email];
     Object.keys(tell).forEach(function (e) { Out.notify(e, y, '내용 수정'); });
     return getDoc(x.docId, c);
+  }
+
+  // ---------- v0.29 세금계산서 후발행 (2026-12-18, 개선 요청 R-012) ----------
+  /** 후발행으로 표시한 지급처 줄 번호 */
+  function lateRows(x) {
+    var rows = ((x && x.data) || {}).payees;
+    return Array.isArray(rows) ? rows.map(function (r, i) { return r && r.later ? i : -1; }).filter(function (i) { return i >= 0; }) : [];
+  }
+  /** 후발행인데 아직 증빙이 없는 줄 */
+  function latePending(x) { var rows = ((x && x.data) || {}).payees || []; return lateRows(x).filter(function (i) { return !((rows[i].files || []).length); }); }
+  /** 증빙 추가 가능: 후발행 줄이 있는 진행 중·완료 문서 + 기안자·재무·최고관리자 */
+  function lateCan(x, c) {
+    if (!x || x.source === 'sample' || x.source === 'legacy' || (x.status !== 'progress' && x.status !== 'done') || !lateRows(x).length) return false;
+    return x.author === c.email || has(c.user, 'admin') || has(c.user, 'finance');
+  }
+  /**
+   * 후발행 증빙 추가 {docId, row, files:[upload 결과·드라이브 링크], note}. 기존 첨부는 그대로 두고 뒤에 붙이기만 한다(삭제 API 없음).
+   * 본문 첨부 + 그 지급처 줄 첨부 + 댓글('[후발행 증빙 첨부] …') + 처리 이력에 남고, 완료 문서면 보관 PDF를 다시 만든다.
+   */
+  function lateAttach(d, c) {
+    var x = doc(d.docId);
+    if (!lateCan(x, c)) throw err_('forbidden', '후발행 지급처가 있는 진행 중·완료 문서에 기안자·재무·최고관리자만 증빙을 추가할 수 있어요');
+    var data = x.data || {}, rows = data.payees || [], i = Number(d.row);
+    if (!(i >= 0 && i < rows.length) || !rows[i] || !rows[i].later) throw err_('invalid', '후발행으로 표시한 지급처를 골라 주세요');
+    var add = Out.checkFiles((d.files || []).filter(function (q) { return q && (q.fileId || q.url); }), c, null);
+    var have = {}; (x.files || []).forEach(function (q) { have[q.fileId || q.url] = 1; });
+    add = add.filter(function (q) { return !have[q.fileId || q.url]; });
+    if (!add.length) throw err_('invalid', '추가할 파일이나 링크를 넣어 주세요');
+    var files = (x.files || []).concat(add);
+    if (files.length > 40) throw err_('invalid', '첨부는 문서당 40개까지예요');
+    var r = rows[i], t = nowIso_(), names = add.map(function (q) { return q.name; });
+    r.files = (r.files || []).concat(names);
+    if (!r.lateDone) r.lateDone = { at: t, by: c.email, byName: c.user.name };
+    data.payees = rows;
+    Db.update('Docs', x, { files: files, data: data, updatedAt: t });
+    var note = String(d.note || '').trim().slice(0, 500), who = '지급처 ' + (i + 1) + ' ' + String(r.payee || '');
+    log(x.docId, c.email, '후발행 첨부', who + ' · ' + names.join(', ') + (note ? ' · ' + note : ''));
+    Db.insert('Comments', { docId: x.docId, at: t, author: c.email, authorName: c.user.name, text: '[후발행 증빙 첨부] ' + who + ' · ' + names.join(', ') + (note ? '\n' + note : '') });
+    var y = doc(x.docId), st = steps(y.docId);
+    if (y.status === 'done') {
+      try { Db.update('Docs', y, { pdfFileId: Out.pdf(y, st, form(y.formId)) }); } catch (e) { log(x.docId, 'system', 'PDF 다시 저장 실패', String(e && e.message || e)); }
+    }
+    // 알림: 기안자 + 재무(잠금 단계) + 지금 결재 차례인 사람. 올린 본인 제외
+    try {
+      var left = latePending(y).length, tell = {};
+      tell[y.author] = 1;
+      st.forEach(function (s) { if (s.locked === 'Y' || s.status === 'pending') tell[s.approver] = 1; });
+      delete tell[c.email];
+      var extra = '후발행 증빙 첨부 (' + c.user.name + ')\n- ' + who + ' · ' + names.join(', ') + (note ? '\n메모: ' + note : '') + '\n' + (left ? '아직 증빙 없는 후발행 지급처 ' + left + '곳' : '후발행 증빙 모두 첨부됨');
+      Object.keys(tell).forEach(function (e) { if (String(e).indexOf('@') > 0) Out.notify(e, y, '후발행 증빙 첨부', extra); });
+    } catch (e) { console.error('lateAttach notify', e); }
+    return getDoc(x.docId, c);
+  }
+  /** 알림 날(상신 후 며칠째): Config lateRemindDays 기본 '3,7'. 마지막 날 뒤로는 lateRemindEvery(기본 7)일마다, lateRemindMax(기본 60)일까지 */
+  function lateDays_() {
+    var a = String(Db.cfg('lateRemindDays', '3,7')).split(/[,\s]+/).map(Number).filter(function (n) { return n > 0; }).sort(function (p, q) { return p - q; });
+    return a.length ? a : [3, 7];
+  }
+  /**
+   * 매일(평일) daily()에서: 후발행 증빙이 아직 없는 문서의 기안자에게 플로우 오토봇으로 '후발행 증빙을 첨부해 주세요' 알림.
+   * 날마다 한 번만, 같은 알림 날은 한 번만(data.lateRemind에 기록). 끄기: Config lateRemindOn=off. opts.dry = 보내지 않고 대상만
+   */
+  function lateRemind(now, opts) {
+    opts = opts || {};
+    if (String(Db.cfg('lateRemindOn', 'on')) === 'off' && !opts.force) return null;
+    now = now || new Date();
+    if (Number(Utilities.formatDate(now, 'Asia/Seoul', 'u')) > 5 && !opts.force) return null; // 주말 쉼 (월요일에 밀린 알림 한 번)
+    var days = lateDays_(), every = Number(Db.cfg('lateRemindEvery', 7)) || 0, maxD = Number(Db.cfg('lateRemindMax', 60)) || 60;
+    var last = days[days.length - 1], today = Utilities.formatDate(now, 'Asia/Seoul', 'yyyy-MM-dd'), url0 = prop_('APP_URL') || '', out = [];
+    Db.rows('Docs').forEach(function (x) {
+      if ((x.status !== 'progress' && x.status !== 'done') || x.source === 'sample' || x.source === 'legacy' || !x.submittedAt) return;
+      var pend = latePending(x); if (!pend.length) return;
+      var sub = Utilities.formatDate(new Date(x.submittedAt), 'Asia/Seoul', 'yyyy-MM-dd');
+      var age = Math.round((new Date(today + 'T00:00:00Z').getTime() - new Date(sub + 'T00:00:00Z').getTime()) / 86400000);
+      if (age > maxD) return;
+      var due = 0; days.forEach(function (n) { if (n <= age) due = n; });
+      if (every > 0 && age > last) due = last + Math.floor((age - last) / every) * every;
+      var data = x.data || {}, sent = Array.isArray(data.lateRemind) ? data.lateRemind.map(Number) : [];
+      if (!due || sent.indexOf(due) >= 0) return;
+      var u = Db.one('Users', 'email', x.author);
+      if (!u || u.status !== 'active') return;
+      var rows = data.payees || [];
+      var lines = pend.map(function (i) { var r = rows[i] || {}, amt = num(r.amount), cur = String(r.cur || ''); return '- ' + String(r.payee || ('지급처 ' + (i + 1))) + (amt === '' ? '' : ' · ' + (cur && cur !== '원화' ? cur + ' ' + Number(amt).toLocaleString('en-US') : Number(amt).toLocaleString('ko-KR') + '원')) + (r.evidence ? ' · ' + r.evidence : ''); }).join('\n');
+      var title = '후발행 증빙 첨부 요청 · ' + x.title;
+      var text = (x.docNo || '') + ' ' + x.title + '\n상신 ' + age + '일째 · 증빙(세금계산서 등)이 아직 없는 후발행 지급처 ' + pend.length + '곳\n' + lines +
+        '\n\n' + (age >= last ? '일주일이 지났어요. ' : '') + '후발행 내용을 첨부파일로 넣어 주세요. 문서를 열어 \'후발행 증빙\' 칸의 [파일]·[사진]·[링크] 또는 댓글 옆 [증빙 첨부]로 올리면 돼요 (기존 첨부는 지워지지 않아요).';
+      var url = url0 + '#/doc/' + x.docId, res = { ok: false, info: 'dry' }, ch = 'flow';
+      if (!opts.dry) {
+        if (String(Db.cfg('notifyMute', '')) === '1') { ch = 'mute'; res = { ok: true, info: '알림 일시 중지 중' }; }
+        else if (Notify.flowReachable(x.author)) { try { res = Notify.flowSend(u, title, text, url); } catch (e) { res = { ok: false, info: e && e.message }; } }
+        else { ch = 'send'; Notify.send(x.author, title, text, url, { event: '후발행 알림', skipPrefs: true }); res = { ok: true, info: '플로우 미연결 → 메일' }; }
+        if (ch !== 'send') try { Db.insert('NotifyLog', { at: nowIso_(), to: x.author, channel: ch, event: '후발행 알림', ok: res.ok ? 'Y' : 'N', info: String(res.info || '').slice(0, 200) }); } catch (e) { /* 로그 실패 무시 */ }
+        data.lateRemind = sent.concat([due]);
+        Db.update('Docs', x, { data: data });
+        log(x.docId, 'system', '후발행 알림', '상신 ' + age + '일째 · ' + u.name + '에게 오토봇 알림 · 남은 ' + pend.length + '곳' + (res.ok ? '' : ' (실패: ' + res.info + ')'));
+      }
+      out.push({ docNo: x.docNo, title: x.title, author: u.name, age: age, due: due, pending: pend.length, ok: res.ok, info: res.info });
+    });
+    return out;
+  }
+  /** 관리자: 지금 후발행 알림 돌리기 {dry} (미리보기는 dry=true) */
+  function lateRun(d, c) {
+    if (!has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 실행할 수 있습니다');
+    return { sent: lateRemind(new Date(), { dry: d.dry !== false && d.dry !== 'false', force: true }) };
   }
 
   // ---------- 예시 문서 (테스트 오픈용. 마이라이브 실제 문서를 정리해 라오 부서별로 올려 둔 견본) ----------
@@ -2925,7 +3399,7 @@ var Engine = (function () {
   }
 
   /** 최고관리자: 몇 가지 설정값 바꾸기 (허용된 키만) */
-  var CFG_KEYS = { shipMode: /^(one|seq)$/, expFixedLine: /^(on|off)$/, financeLine: /^([^@\s,]+@[^@\s,]+)(,\s*[^@\s,]+@[^@\s,]+)*$|^$/, financePosition: /^(first|beforeLast|last)$/, finalApprover: /^[^@\s]+@[^@\s]+$/, costMode: /^(off|preview|on)$/, costFrom: /^\d{4}-\d{2}-\d{2}$/, appVersion: /^[\w.]{1,20}$/, b2bApprovers: /^[^<>"]{0,300}$/ }; // b2bApprovers = 공동구매 발주 결재자(이름·이메일 쉼표, 비면 오미리,장재권)
+  var CFG_KEYS = { shipMode: /^(one|seq)$/, expFixedLine: /^(on|off)$/, financeLine: /^([^@\s,]+@[^@\s,]+)(,\s*[^@\s,]+@[^@\s,]+)*$|^$/, financePosition: /^(first|beforeLast|last)$/, finalApprover: /^[^@\s]+@[^@\s]+$/, costMode: /^(off|preview|on)$/, costFrom: /^\d{4}-\d{2}-\d{2}$/, appVersion: /^[\w.]{1,20}$/, b2bApprovers: /^[^<>"]{0,300}$/, hospOn: /^(on|off)$/, hospSheetId: /^[\w-]{20,80}$|^$/, hospTimes: /^\d{2}:\d{2}(,\s*\d{2}:\d{2})*$/, hospLine: /^[^<>"]{0,300}$/ }; // v0.26 hosp* = 라이브치과 병원 출고 자동 상신(Hosp.gs) // b2bApprovers = 공동구매 발주 결재자(이름·이메일 쉼표, 비면 오미리,장재권)
   function cfgSet(d, c) {
     if (!has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다');
     var k = String(d.key || ''), v = String(d.value == null ? '' : d.value).trim();
@@ -3131,11 +3605,13 @@ var Engine = (function () {
       var url = prop_('APP_URL') || '';
       Notify.send(to, '결재 대기 ' + digest[to].length + '건 (결재 안 함)', digest[to].map(function (it) { return '· ' + it.x.docNo + ' ' + it.x.title + ' (' + it.x.authorName + ', ' + it.days + '일째)'; }).join('\n'), url + '#/box/todo', { event: '리마인드' });
     });
+    try { lateRemind(new Date()); } catch (e) { console.error('lateRemind', e); } // v0.29 후발행 증빙 첨부 알림 (오토봇)
   }
 
   return {
     publicUser: publicUser, register: register, registerGuest: registerGuest, isGuest: isGuest, guides: guides, guideSave: guideSave, requests: requests, reqGet: reqGet, reqSave: reqSave, reqAct: reqAct, optionLists: optionLists, boot: boot, list: list, getDoc: getDoc, save: save, submit: submit, act: act,
-    bulkApprove: bulkApprove, shipFinanceClean: shipFinanceClean, isFinance: isFinance, shipExcluded: shipExcluded, shipLineSet: shipLineSet, skipPerson: skipPerson, shipGuideSync: shipGuideSync, onLeave: onLeave, leaveSync: leaveSync, docEdit: docEdit, sampleLoad: sampleLoad, sampleClear: sampleClear, legacyCheck: legacyCheck, legacyImport: legacyImport, legacyClear: legacyClear, withdraw: withdraw, addApprover: addApprover, comment: comment, remove: remove,
+    lateAttach: lateAttach, lateRemind: lateRemind, lateRun: lateRun, latePending: latePending,
+    bulkApprove: bulkApprove, finLastFix: finLastFix, payMark: payMark, payReopen: payReopen, shipFinanceClean: shipFinanceClean, isFinance: isFinance, shipExcluded: shipExcluded, shipLineSet: shipLineSet, skipPerson: skipPerson, shipGuideSync: shipGuideSync, onLeave: onLeave, leaveSync: leaveSync, docEdit: docEdit, sampleLoad: sampleLoad, sampleClear: sampleClear, legacyCheck: legacyCheck, legacyImport: legacyImport, legacyClear: legacyClear, withdraw: withdraw, addApprover: addApprover, comment: comment, remove: remove,
     lineSave: lineSave, lineDelete: lineDelete, shareSet: shareSet, visReset: visReset, optionsImport: optionsImport, cfgSet: cfgSet, daily: daily,
     _has: has
   };
@@ -3223,7 +3699,7 @@ var Out = (function () {
       var v = data[fd.key];
       if (fd.type === 'table' || fd.type === 'payees') {
         var cols = fd.columns || [];
-        var cell = function (r, cl) { var t = r[cl.key]; if (Array.isArray(t)) t = t.join(', '); if (cl.key === 'amount' && t !== '' && !isNaN(Number(t))) t = Number(t).toLocaleString('ko-KR') + (r.cur && r.cur !== '원화' ? ' ' + r.cur : '원'); return t; };
+        var cell = function (r, cl) { var t = r[cl.key]; if (Array.isArray(t)) t = t.join(', '); if (cl.key === 'files' && r.later) t = t ? t + ' (후발행)' : '후발행 · 첨부 대기'; if (cl.key === 'amount' && t !== '' && !isNaN(Number(t))) t = Number(t).toLocaleString('ko-KR') + (r.cur && r.cur !== '원화' ? ' ' + r.cur : '원'); return t; };
         var body = (v || []).map(function (r) { return '<tr>' + cols.map(function (cl) { return '<td>' + esc_(cell(r, cl)) + '</td>'; }).join('') + '</tr>'; }).join('');
         return '<tr><th>' + esc_(fieldLabel_(fd, data)) + '</th><td><table class="in"><tr>' + cols.map(function (cl) { return '<th>' + esc_(cl.label) + '</th>'; }).join('') + '</tr>' + body + '</table></td></tr>';
       }
@@ -3265,10 +3741,10 @@ var Out = (function () {
     return true;
   }
   /** 문서 관련 알림: 메일 + 사업장 메신저(플로우/구글챗). 자세한 규칙은 Notify.gs */
-  function notify(to, d, what) {
+  function notify(to, d, what, extra) { // extra = 본문 끝에 붙일 줄 (v0.24.2 업체별 이체 내역 등)
     if (d.formId === 'SHP' && Engine.shipExcluded(to)) return; // 출고요청서는 재무팀·인사팀에 알리지 않음
     var url = (prop_('APP_URL') || '') + '#/doc/' + d.docId;
-    var text = (d.docNo || '') + ' ' + d.title + '\n' + d.formName + ' · 기안자 ' + d.authorName + (d.amount ? ' · ' + Number(d.amount).toLocaleString('ko-KR') + '원' : '');
+    var text = (d.docNo || '') + ' ' + d.title + '\n' + d.formName + ' · 기안자 ' + d.authorName + (d.amount ? ' · ' + Number(d.amount).toLocaleString('ko-KR') + '원' : '') + (extra ? '\n\n' + extra : '');
     Notify.send(to, what + ' - ' + d.title, text, url, { event: what });
   }
 
@@ -3486,26 +3962,33 @@ var SEED_REQUESTS = [
 
 // ===== Cost.gs =====
 /**
- * 마이라이브에서 복사한 지출결의서 → [보안] 라브 부서별 사용비용 raw 시트 자동 기록.
+ * 지출결의서 → [보안] 라브 부서별 사용비용 raw 시트 자동 기록.
  *
- * 규칙 (사용자 확정 2026-12-04)
- *  - 대상: 마이라이브 복사 문서(source=legacy) 중 지출결의서, 라오 부서(Config costTabs에 있는 부서, 기안자의 지금 부서 기준)만, 금액 0원·빈칸 제외. 기안서·출고요청은 제외.
- *  - 외화(달러) 문서는 통화 USD·외화금액에 넣고 지급액은 비움(비고 '외화: 원화 지급액 입력 필요').
- *  - 시점: 최종 완료(완료·전결)된 것만. 마이라이브 문서번호가 시트(모든 부서 탭 N열)에 이미 있으면 넣지 않음(중복 방지).
- *  - 손익항목: 같은 부서·같은 거래처가 지금까지 받은 손익항목(가장 많이 쓴 것) → 없으면 다른 부서 기록 → 없으면 결제분류·제목으로 추정.
- *    추정한 줄은 비고에 '자동분류·확인 필요'.
- *  - 날짜: 세금계산서(전자·종이·계산서)는 귀속월 칸에 월을 넣고, 나머지는 지급일(처리기한) 기준(귀속월 비움 → 사용일의 월).
- *  - Config costMode: off(안 함) / preview(시트에 안 쓰고 미리보기만) / on(기록, 기본 — 사용자 확정 2026-12-04).
- * 시트 열 (3행 머리글, 4행부터 데이터, 1건 1행)
+ * v0.25 (사용자 결정 2026-12-15) 로우데이터 기준 = 상신일
+ *  - 2026-12-14까지 마이라이브에 상신된 지결 = 마이라이브 값 (Aside 루틴이 마이라이브를 읽어 costMylive로 보냄, 완료될 때까지 매일 확인)
+ *  - 2026-12-15부터 상신된 지결 = 라이브 전자결재 값 (Config costNewFrom, 매일 09:00 dailyJob이 Cost.sync 실행)
+ *
+ * 공통 규칙 (사용자 확정 2026-12-04)
+ *  - 라오 부서(Config costTabs에 있는 부서)만, 금액 0원·빈칸 제외, 기안서·출고요청·급여 지결 제외.
+ *  - 시점: 최종 완료(완료·전결)된 것만. 문서번호가 시트(모든 부서 탭 N열)·지결 제외 목록에 이미 있으면 넣지 않음(중복 방지).
+ *    제외 목록 검수 열에 '복원'이라고 적은 문서는 다시 넣을 수 있음.
+ *  - 손익항목: 같은 부서·같은 거래처 최다 → 다른 부서 기록 → 결제분류·제목으로 추정(비고 '자동분류·확인 필요').
+ *  - 날짜: 사용일 = 지급일(전자결재는 재무 이체일, 카드는 지급 요청일). 세금계산서는 귀속월(제목 'N월 귀속·마감·분' 또는 기안월 + 비고 플래그).
+ *  - 외화는 통화·외화금액, 지급액 비움(비고 '외화: 원화 지급액 입력 필요').
+ *  - Config costMode: off / preview(시트에 안 씀) / on(기록, 기본).
+ * 시트 열 (3행 머리글, 4행부터 데이터, 1건 1행 · 전자결재는 지급처 줄마다 1행)
  *  A 사용일 / B 귀속월 / C 손익항목 / D 채널·국가 / E 거래처 / F 사용내역(적요) / G 지급액 / H 과세구분 / I 결제수단 / J 카드·계좌 끝4자리
- *  K 통화 / L 외화금액 / M 증빙 / N 마이라이브 문서번호 / O 기안자 / P 비고
+ *  K 통화 / L 외화금액 / M 증빙 / N 문서번호(마이라이브·전자결재) / O 기안자 / P 비고
  */
 var Cost = (function () {
   var TABS = { T1: 1007117172, T2: 1389872792, T3: 1090375878, T101: 1618387744, T4: 2076804327, T5: 1408768344 };
+  var EXCL_GID = 1303815616, RECON_GID = 2094321417;
   var TAX_EVID = ['전자세금계산서', '종이세금계산서', '계산서', '종이계산서'];
   var bookHook = null; // 자동 테스트용
 
   function mode() { var m = String(Db.cfg('costMode', 'on') || 'on'); return /^(off|preview|on)$/.test(m) ? m : 'on'; }
+  function newFrom() { return String(Db.cfg('costNewFrom', '2026-12-15') || '2026-12-15'); }
+  function myliveTo() { var f = newFrom(), d = new Date(f + 'T00:00:00+09:00'); d.setDate(d.getDate() - 1); return Utilities.formatDate(d, 'Asia/Seoul', 'yyyy-MM-dd'); }
   function tabs() { try { var j = JSON.parse(String(Db.cfg('costTabs', '') || 'null')); if (j && typeof j === 'object') return j; } catch (e) { /* 기본값 */ } return TABS; }
   function book() { if (bookHook) return bookHook(); return SpreadsheetApp.openById(String(Db.cfg('costSheetId', '1JHTRG-vzh4V799aY4s1Z8yN9NdH2f60qhLz62Ix220g'))); }
   function tab(ss, gid) { var s = null; ss.getSheets().forEach(function (x) { if (x.getSheetId() === Number(gid)) s = x; }); return s; }
@@ -3517,10 +4000,20 @@ var Cost = (function () {
     if (m) return '20' + m[2] + '-' + ('0' + m[3]).slice(-2) + '-' + ('0' + m[4]).slice(-2);
     return fb || '';
   }
+  function kstDay(iso) { if (!iso) return ''; var d = new Date(iso); return isNaN(d.getTime()) ? String(iso).slice(0, 10) : Utilities.formatDate(d, 'Asia/Seoul', 'yyyy-MM-dd'); }
+  function num_(v) { var n = Number(String(v == null ? '' : v).replace(/[^\d.-]/g, '')); return isNaN(n) ? '' : n; }
+  /** A열 기준 마지막 데이터 행 (서식·수식만 있는 아래 빈 행은 무시) */
+  function lastA(s) { var n = s.getLastRow(); if (n < 1) return 0; var v = s.getRange(1, 1, n, 1).getDisplayValues(); for (var i = v.length - 1; i >= 0; i--) if (clean(v[i][0])) return i + 1; return 0; }
+  function putRows(s, rows) {
+    if (!rows.length) return;
+    var at = Math.max(lastA(s), 3) + 1, need = at + rows.length - 1;
+    if (need > s.getMaxRows()) s.insertRowsAfter(s.getMaxRows(), need - s.getMaxRows());
+    s.getRange(at, 1, rows.length, rows[0].length).setValues(rows);
+  }
 
-  /** 시트 읽기: 부서별 거래처 → 손익항목 기록, 이미 있는 문서번호 */
-  function load(ss) {
-    var T = tabs(), hist = {}, all = {}, nos = {}, sheets = {};
+  /** 시트 읽기: 부서별 거래처 → 손익항목 기록, 이미 있는 문서번호, 제외 목록, 마이라이브 대조 목록 */
+  function load(ss, more) {
+    var T = tabs(), hist = {}, all = {}, nos = {}, sheets = {}, skip = {}, recon = {};
     Object.keys(T).forEach(function (tid) {
       var s = tab(ss, T[tid]); if (!s) return; sheets[tid] = s;
       var last = s.getLastRow(); if (last < 4) return;
@@ -3531,7 +4024,15 @@ var Cost = (function () {
         all[p] = all[p] || {}; all[p][it] = (all[p][it] || 0) + 1;
       });
     });
-    return { hist: hist, all: all, nos: nos, sheets: sheets };
+    var L = { hist: hist, all: all, nos: nos, sheets: sheets, skip: skip, recon: recon };
+    var ex = tab(ss, EXCL_GID);
+    if (ex && ex.getLastRow() >= 4) ex.getRange(4, 1, ex.getLastRow() - 3, 10).getDisplayValues().forEach(function (r) { var no = noKey(r[1]); if (no && !/복원/.test(r[8])) skip[no] = clean(r[0]) || '제외'; });
+    L.exSheet = ex;
+    if (more) {
+      var rc = tab(ss, RECON_GID); L.reconSheet = rc;
+      if (rc && rc.getLastRow() >= 4) rc.getRange(4, 1, rc.getLastRow() - 3, 7).getDisplayValues().forEach(function (r, i) { var no = noKey(r[0]); if (no) recon[no] = { row: i + 4, status: clean(r[6]) }; });
+    }
+    return L;
   }
   function top(o) { var best = '', n = 0; Object.keys(o || {}).forEach(function (k) { if (o[k] > n) { best = k; n = o[k]; } }); return best; }
 
@@ -3540,7 +4041,7 @@ var Cost = (function () {
     var a = clean(acct), t = clean(title), ov = tid === 'T101';
     if (/특허|상표|디자인권|IP|지식재산/.test(a + t)) return '연구개발비 > IP(특허·상표·디자인)';
     if (/금형/.test(a + t)) return '연구개발비 > 금형';
-    if (/인플루언서|협찬|시딩/.test(a + t)) return ov ? '해외광고비 > 인플루언서' : '국내광고비 > 국내 인플루언서';
+    if (/인플루언서|협찬|시딩|PPL/i.test(a + t)) return ov ? '해외광고비 > 인플루언서' : '국내광고비 > 국내 인플루언서';
     if (/공구|공동구매/.test(t) && /수수료|정산/.test(a + t)) return '국내수수료 > 공동구매';
     if (/식대|야근|복리후생|회식|간식/.test(a + t)) return '기타 지출 > 복리후생(식대 등)';
     if (/구독|subscription|툴|SaaS/i.test(a + t)) return '기타 지출 > 공용 비용(유료툴)';
@@ -3548,31 +4049,50 @@ var Cost = (function () {
     if (/보험/.test(a + t)) return '기타 지출 > 보험료';
     if (/운반|운송|퀵|용차|화물|택배/.test(a + t)) return tid === 'T5' ? '국내 물류비 > B2B 납품(용차·퀵)' : '기타 지출 > 기타';
     if (/소모품|비품/.test(a)) return tid === 'T5' ? '국내 물류비 > 물류소모품' : '기타 지출 > 소모품·비품';
-    if (/재료비|상품|원부자재|발주/.test(a + t)) return '매출원가 > 재고 재료비(발주원가)';
+    if (/환불/.test(t)) return '기타 지출 > 기타';
+    if (/재료비|상품|원부자재|발주|납품|LOT|구매관리/i.test(a + t)) return '매출원가 > 재고 재료비(발주원가)';
     if (/광고/.test(a)) return ov ? '해외광고비 > 미국 아마존' : '국내광고비 > 메타';
     if (/지급수수료|수수료/.test(a)) return ov ? '지급수수료 등 > 해외' : '지급수수료 등 > 국내';
     return '기타 지출 > 기타';
   }
+  /** 제목의 'N월 귀속 / N월 마감 / N월분' → YYYY-MM, 없고 세금계산서면 기안월 + 플래그 */
+  function monthOf(title, regKst, tax, flags) {
+    var gm = clean(title).match(/(?:(\d{2,4})\s*년\s*)?(\d{1,2})\s*월\s*(?:분\s*)?(?:귀속|마감)|(?:(\d{2,4})\s*년\s*)?(\d{1,2})\s*월분/);
+    if (gm) {
+      var y = gm[1] || gm[3], mo = gm[2] || gm[4];
+      var gy = y ? (y.length === 2 ? '20' + y : y) : regKst.slice(0, 4);
+      if (!y && Number(mo) > Number(regKst.slice(5, 7)) + 1) gy = String(Number(gy) - 1); // 1월에 올린 '12월 마감' = 작년 12월
+      return gy + '-' + ('0' + mo).slice(-2);
+    }
+    var t = clean(title), am = /광고|메타|meta|페이스북/i.test(t) && t.match(/(?:(\d{2,4})\s*년\s*)?(\d{1,2})\s*월/); // 광고비 = 집행월 (사용자 규칙 2026-11-30)
+    if (am && Number(am[2]) >= 1 && Number(am[2]) <= 12) { var ay = am[1] ? (am[1].length === 2 ? '20' + am[1] : am[1]) : regKst.slice(0, 4); if (!am[1] && Number(am[2]) > Number(regKst.slice(5, 7)) + 1) ay = String(Number(ay) - 1); return ay + '-' + ('0' + am[2]).slice(-2); }
+    if (tax) { flags.push('세금계산서: 귀속월=기안월(작성월 다르면 수정)'); return regKst.slice(0, 7); }
+    return '';
+  }
+  function itemOf(L, tid, payee, acct, title, flags) {
+    var p = pkey(payee), item = top((L.hist[tid] || {})[p]);
+    if (!item) item = top(L.all[p]);
+    if (item === '연구개발비 > 금형' && !/금형/.test(clean(title))) item = ''; // 같은 업체(예: 에이도스)라도 납품·수수료는 금형이 아님
+    if (!item) { item = guess(tid, acct, title + ' ' + payee); flags.push('자동분류·확인 필요'); }
+    return item;
+  }
 
-  /** 문서 1건 → 시트 1행 */
-  /** 기안자의 지금 부서 (영업팀 분리처럼 부서가 바뀐 경우 대비) */
+  /** 기안자의 지금 부서 (영업팀 분리처럼 부서가 바뀐 경우 대비). 마이라이브 문서는 보낸 쪽이 정한 부서(teamId)를 그대로 쓴다 */
   function teamNow(x) {
+    if (x.fixedTeam) return x.teamId;
+    if (x.author && x.author !== 'legacy' && x.author !== 'sample') { var ue = Db.one('Users', 'email', x.author); if (ue) return (ue.status === 'active' ? ue.teamId : (ue.leftTeamId || ue.teamId)) || x.teamId; }
     var n = clean(x.authorName), u = Db.rows('Users').filter(function (v) { return v.status === 'active' && v.orgId === 'LAO' && (v.name === n || v.name === n.replace(/[A-Z0-9]+$/, '')); })[0];
     return (u && u.teamId) || x.teamId;
   }
   function payeeName(v) { return clean(v).split(/\s+\/\s+|\s*사업자등록번호/)[0].slice(0, 60); }
-  function rowOf(x, L) {
-    var d = x.data || {}, tid = teamNow(x), p = pkey(payeeName(d.payee)), flags = [];
-    var item = top((L.hist[tid] || {})[p]);
-    if (!item) item = top(L.all[p]);
-    if (!item) { item = guess(tid, d.acct, x.title); flags.push('자동분류·확인 필요'); }
-    var reg = String(x.submittedAt || x.createdAt || '').slice(0, 10);
-    var regKst = reg ? Utilities.formatDate(new Date(x.submittedAt || x.createdAt), 'Asia/Seoul', 'yyyy-MM-dd') : '';
+
+  /** 마이라이브 문서(복사본 또는 직접 읽은 것) 1건 → 시트 1행 */
+  function rowOf(x, L, tag) {
+    var d = x.data || {}, tid = teamNow(x), flags = [];
+    var item = itemOf(L, tid, payeeName(d.payee), d.acct, x.title, flags);
+    var regKst = kstDay(x.submittedAt || x.createdAt);
     var pay = ymd(d.payDate, regKst), evid = clean(d.evidence), tax = TAX_EVID.indexOf(evid) >= 0;
-    var month = '';
-    var gm = clean(x.title).match(/(?:(\d{2,4})\s*년\s*)?(\d{1,2})\s*월\s*(?:분\s*)?귀속/);
-    if (gm) { var gy = gm[1] ? (gm[1].length === 2 ? '20' + gm[1] : gm[1]) : regKst.slice(0, 4); month = gy + '-' + ('0' + gm[2]).slice(-2); }
-    else if (tax) { month = regKst.slice(0, 7); flags.push('세금계산서: 귀속월=기안월(작성월 다르면 수정)'); }
+    var month = monthOf(x.title, regKst, tax, flags);
     var amt = Number(num_(d.amount)) || '', cur = 'KRW', fxAmt = '';
     if (d.currency === '외화') { cur = clean(d.fxCur) || 'USD'; fxAmt = Number(num_(d.fxAmount)) || ''; if (!amt) flags.push('외화: 원화 지급액 입력 필요'); }
     else {
@@ -3584,16 +4104,42 @@ var Cost = (function () {
     var method = /환급/.test(pm) ? '개인카드(환급)' : (/카드|신한|롯데|하나|기업|BC|국민|현대|삼성/.test(pm) && !/계좌|이체/.test(pm)) ? '법인카드' : '계좌이체';
     var taxKind = /전자세금계산서|종이세금계산서|카드영수증|현금영수증/.test(evid) ? '과세(VAT 10%)' : '면세·영세';
     return [pay, month, item, '공통', payeeName(d.payee), clean(x.title).replace(/^\(복사\)\s*/, ''), amt, taxKind, method, card, cur, fxAmt, evid,
-      noKey(x.legacyNo || x.docNo), clean(x.authorName), ['마이라이브 복사 자동'].concat(flags).join(' · ')];
+      noKey(x.legacyNo || x.docNo), clean(x.authorName), [tag || '마이라이브 복사 자동'].concat(flags).join(' · ')];
   }
-  function num_(v) { var n = Number(String(v == null ? '' : v).replace(/[^\d.-]/g, '')); return isNaN(n) ? '' : n; }
 
-  /** 기록 대상 = 복사 문서 중 완료된 지출결의서, 기록 부서, 시트에 아직 없는 번호 */
+  /** 전자결재 지출결의서 1건 → 지급처 줄마다 1행 */
+  function rowsNative(x, L) {
+    var d = x.data || {}, tid = teamNow(x), regKst = kstDay(x.submittedAt || x.createdAt);
+    var pays = Array.isArray(d.payees) && d.payees.length ? d.payees : [{ payee: d.payee, method: '', card: '', cur: d.currency === '외화' ? (d.fxCur || 'USD') : '원화', amount: d.currency === '외화' ? d.fxAmount : d.amount, evidence: d.evidence }];
+    pays = pays.filter(function (r) { return Number(num_(r && r.amount)) > 0; });
+    return pays.map(function (r) {
+      var flags = [], payee = payeeName(r.payee), method = String(r.method || ''), evid = clean(r.evidence), tax = TAX_EVID.indexOf(evid) >= 0;
+      var item = itemOf(L, tid, payee, d.acct, x.title, flags);
+      var month = monthOf(x.title, regKst, tax, flags);
+      var paid = ymd((r.paid && r.paid.date) || d.paidDate, '');
+      var use = method === '카드결제' ? ymd(d.payDate, paid || regKst) : (paid || ymd(d.payDate, regKst));
+      var fx = r.cur && r.cur !== '원화' && r.cur !== 'KRW';
+      var n = Number(num_(r.amount)) || '';
+      if (fx) flags.push('외화: 원화 지급액 입력 필요');
+      var last4 = (((method === '카드결제' ? String(r.card || '') : String(r.wd || '')).match(/(\d+)\D*$/) || [])[1] || '').slice(-4);
+      var pm = method === '카드결제' ? (/^개인/.test(String(r.card || '')) ? '개인사업장카드' : '법인카드') : '계좌이체';
+      var taxKind = method === '해외이체' ? '해외결제(VAT 없음)' : /전자세금계산서|종이세금계산서|카드영수증|현금영수증/.test(evid) ? '과세(VAT 10%)' : '면세·영세';
+      var memo = clean(x.title) + (pays.length > 1 ? ' · ' + payee : '');
+      return [use, month, item, '공통', payee, memo.slice(0, 300), fx ? '' : n, taxKind, pm, last4, fx ? clean(r.cur) : 'KRW', fx ? n : '', evid,
+        x.docNo, clean(x.authorName), ['전자결재 자동'].concat(flags).join(' · ')];
+    });
+  }
+
+  function hasAmt(d) { d = d || {}; return Number(num_(d.amount)) > 0 || Number(num_(d.fxAmount)) > 0; }
+  /** 기록 대상 ① 마이라이브 복사 문서(예전 방식, 남아 있으면) ② 전자결재 지출결의서 (costNewFrom 이후 상신, 완료) */
   function targets(L) {
-    var T = tabs(), from = String(Db.cfg('costFrom', '2026-12-01'));
+    var T = tabs(), from = String(Db.cfg('costFrom', '2026-12-01')), nf = newFrom();
     return Db.rows('Docs').filter(function (x) {
-      return x.source === 'legacy' && x.status === 'done' && x.formId === 'EXP' && T[teamNow(x)] && (Number(num_((x.data || {}).amount)) > 0 || Number(num_((x.data || {}).fxAmount)) > 0) && !L.nos[noKey(x.legacyNo || x.docNo)] &&
-        String(x.submittedAt || x.createdAt || '').slice(0, 10) >= from;
+      if (x.formId !== 'EXP' || x.status !== 'done' || !hasAmt(x.data) || !T[teamNow(x)]) return false;
+      if (x.source === 'legacy') { var k = noKey(x.legacyNo || x.docNo); return !L.nos[k] && !L.skip[k] && String(x.submittedAt || x.createdAt || '').slice(0, 10) >= from; }
+      if (x.source === 'sample' || !x.docNo || L.nos[x.docNo] || L.skip[x.docNo]) return false;
+      var biz = clean((x.data || {}).biz);
+      return x.orgId === 'LAO' && (!biz || biz === '라브') && kstDay(x.submittedAt) >= nf;
     });
   }
 
@@ -3602,21 +4148,84 @@ var Cost = (function () {
     d = d || {};
     if (mode() === 'off') return { mode: 'off', rows: [] };
     var dry = d.dry || mode() !== 'on';
-    var ss = book(), L = load(ss), list = targets(L), out = [], T = tabs();
+    var ss = book(), L = load(ss), list = targets(L), out = [], byTab = {};
     list.forEach(function (x) {
-      var row = rowOf(x, L), tid = teamNow(x);
-      out.push({ docNo: x.legacyNo, team: Org.teamName(tid), row: row });
-      if (dry) return;
-      var s = L.sheets[tid]; if (!s) return;
-      s.appendRow(row);
-      L.nos[noKey(x.legacyNo)] = 1;
+      var tid = teamNow(x), native = x.source !== 'legacy';
+      var rows = native ? rowsNative(x, L) : [rowOf(x, L)];
+      rows.forEach(function (row) { out.push({ docNo: native ? x.docNo : x.legacyNo, team: Org.teamName(tid), row: row }); });
+      if (dry || !L.sheets[tid]) return;
+      (byTab[tid] = byTab[tid] || []).push.apply(byTab[tid], rows);
+      L.nos[native ? x.docNo : noKey(x.legacyNo)] = 1;
     });
-    if (!dry && out.length) { try { Db.insert('ShipLog', { at: nowIso_(), docNo: '', event: 'cost', ok: 'Y', info: '비용 시트 ' + out.length + '줄 기록' }); } catch (e) { /* 무시 */ } }
-    return { mode: mode(), dry: !!dry, count: out.length, rows: out };
+    Object.keys(byTab).forEach(function (tid) { putRows(L.sheets[tid], byTab[tid]); });
+    if (!dry && out.length) { try { Db.insert('ShipLog', { at: nowIso_(), docNo: '', event: 'cost', ok: 'Y', info: '비용 시트 ' + out.length + '줄 기록 (전자결재)' }); } catch (e) { /* 무시 */ } }
+    return { mode: mode(), dry: !!dry, from: newFrom(), count: out.length, rows: out };
   }
+
+  /**
+   * v0.25 마이라이브 상신분(costNewFrom 전날까지) 직접 기록. Aside 루틴(scripts/mylive_cost.js)이 마이라이브를 읽어 보낸다. 최고관리자만.
+   * d.docs   = [{ no, title, authorName, teamId, at:'YYYY-MM-DD', status:'done'|'progress'|'rejected'|'withdrawn', data:{acct,payee,amount,payMethod,payDate,evidence,body} }] (라오 부서 지출결의서)
+   * d.recon  = [[문서번호, 기안일, 기안자, 제목, 금액, 증빙, 상태]] 마이라이브 라브 지출 전체 → 대조_마이라이브 탭 (없으면 추가, '진행'이었으면 상태 갱신)
+   * d.excluded = [{ group, no, at, author, team, title, amount, state }] → 지결 제외 목록 (검수용, 없을 때만)
+   * d.dry = true면 쓰지 않고 결과만
+   */
+  function mylive(d, c) {
+    if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다');
+    d = d || {};
+    var dry = !!d.dry || mode() !== 'on', to = myliveTo(), T = tabs();
+    var ss = book(), L = load(ss, true), out = [], byTab = {}, skipped = [], pending = [];
+    (d.docs || []).slice(0, 500).forEach(function (s) {
+      var no = noKey(s.no), at = String(s.at || '').slice(0, 10);
+      if (!no) return;
+      if (at > to) { skipped.push({ no: no, why: newFrom() + ' 이후 상신 (전자결재 기준이라 제외)' }); return; }
+      if (L.nos[no]) return;
+      if (L.skip[no]) { skipped.push({ no: no, why: '제외 목록: ' + L.skip[no] }); return; }
+      if (s.status !== 'done') { if (s.status === 'progress') pending.push(no); return; }
+      if (!T[s.teamId]) { skipped.push({ no: no, why: '라오 기록 부서 아님' }); return; }
+      if (!hasAmt(s.data)) { skipped.push({ no: no, why: '금액 없음' }); return; }
+      var x = { fixedTeam: true, teamId: s.teamId, authorName: s.authorName, title: s.title, legacyNo: no, docNo: no, submittedAt: at + 'T09:00:00+09:00', data: s.data || {} };
+      var row = rowOf(x, L, '마이라이브 자동');
+      out.push({ docNo: no, team: Org.teamName(s.teamId), row: row });
+      (byTab[s.teamId] = byTab[s.teamId] || []).push(row); L.nos[no] = 1;
+    });
+    // 대조_마이라이브
+    var rcAdd = [], rcUpd = [];
+    (d.recon || []).slice(0, 1500).forEach(function (r) {
+      var no = noKey(r && r[0]); if (!no || String(r[1] || '').slice(0, 10) > to) return;
+      var ex = L.recon[no], st = clean(r[6]);
+      if (!ex) { rcAdd.push([no, String(r[1] || '').slice(0, 10), clean(r[2]), clean(r[3]).slice(0, 300), r[4] === '' || r[4] == null ? '' : Number(num_(r[4])) || '', clean(r[5]), st]); L.recon[no] = { status: st }; }
+      else if (ex.row && /^진행/.test(ex.status) && st && !/^진행/.test(st)) rcUpd.push({ row: ex.row, st: st });
+    });
+    // 지결 제외 목록
+    var exAdd = [];
+    (d.excluded || []).slice(0, 300).forEach(function (e) {
+      var no = noKey(e.no); if (!no || L.skip[no] || L.nos[no]) return;
+      exAdd.push([clean(e.group) || '9. 기타', no, String(e.at || '').slice(0, 10), clean(e.author), clean(e.team), clean(e.title).slice(0, 300), e.amount || '', clean(e.state), '', '자동 (마이라이브 루틴 ' + Utilities.formatDate(new Date(), 'Asia/Seoul', 'MM-dd') + ')']);
+      L.skip[no] = clean(e.group);
+    });
+    if (!dry) {
+      Object.keys(byTab).forEach(function (tid) { if (L.sheets[tid]) putRows(L.sheets[tid], byTab[tid]); });
+      if (L.reconSheet) { putRows(L.reconSheet, rcAdd); rcUpd.forEach(function (u) { L.reconSheet.getRange(u.row, 7).setValue(u.st); }); }
+      if (L.exSheet) putRows(L.exSheet, exAdd);
+      if (out.length) { try { Db.insert('ShipLog', { at: nowIso_(), docNo: '', event: 'cost', ok: 'Y', info: '비용 시트 ' + out.length + '줄 기록 (마이라이브)' }); } catch (e) { /* 무시 */ } }
+    }
+    return { mode: mode(), dry: dry, to: to, count: out.length, rows: out, pending: pending, skipped: skipped, recon: { added: rcAdd.length, updated: rcUpd.length }, excluded: exAdd.length };
+  }
+  /** 루틴이 본문을 덜 읽도록: 시트에 이미 있는 번호·제외 번호 */
+  function known(d, c) {
+    if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다');
+    var ss = book(), L = load(ss, true), rc = {}, T = tabs(), cnt = {}, authors = {};
+    Object.keys(L.recon).forEach(function (k) { rc[k] = L.recon[k].status; });
+    // 인원 관리에 없는 기안자(미등록·퇴사)도 부서를 알 수 있게: raw 탭 기안자(O열) → 가장 많이 나온 부서
+    Object.keys(L.sheets).forEach(function (tid) { var s = L.sheets[tid], n = s.getLastRow(); if (n < 4) return; s.getRange(4, 15, n - 3, 1).getDisplayValues().forEach(function (r) { var a = clean(r[0]); if (!a) return; cnt[a] = cnt[a] || {}; cnt[a][tid] = (cnt[a][tid] || 0) + 1; }); });
+    Object.keys(cnt).forEach(function (a) { var t = top(cnt[a]); if (T[t]) authors[a] = { teamId: t, team: Org.teamName(t) }; });
+    return { nos: Object.keys(L.nos), skip: L.skip, recon: rc, authors: authors, to: myliveTo(), from: newFrom(), mode: mode() };
+  }
+  /** 매일 09:00 dailyJob에서 호출 */
+  function daily() { try { return sync({}); } catch (e) { console.error('cost daily', e); try { Db.insert('ShipLog', { at: nowIso_(), docNo: '', event: 'cost', ok: 'N', info: String(e && e.message || e).slice(0, 200) }); } catch (e2) { /* 무시 */ } return { error: String(e && e.message || e) }; } }
   function preview(d, c) { if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다'); return sync({ dry: true }); }
   function run(d, c) { if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다'); return sync({ dry: mode() !== 'on' }); }
-  return { mode: mode, sync: sync, preview: preview, run: run, rowOf: rowOf, _hook: function (f) { bookHook = f; } };
+  return { mode: mode, sync: sync, preview: preview, run: run, mylive: mylive, known: known, daily: daily, rowOf: rowOf, rowsNative: rowsNative, _hook: function (f) { bookHook = f; } };
 })();
 
 // ===== Setup.gs =====
@@ -3859,16 +4468,57 @@ function upgrade_() {
 function digestJob() {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(20000)) return;
-  try { Notify.digestRun(); } finally { lock.releaseLock(); }
+  try {
+    Notify.digestRun();
+    try { Hosp.tick(); } catch (e) { console.error('hosp tick', e); } // v0.26 평일 09:45·13:45 라이브치과 병원 출고 자동 상신
+  } finally { dbCommit_(true); lock.releaseLock(); }
   try { PayMaster.autoSync(); } catch (e) { console.error('payMaster auto', e); } // v0.15 결제수단 시트가 바뀌었으면 자동 반영
+  dbCommit_(true);
 }
 
 function dailyJob() {
   var lock = LockService.getScriptLock();
   lock.waitLock(30000);
-  try { Engine.daily(); } finally { lock.releaseLock(); }
+  try { Engine.daily(); } finally { dbCommit_(true); lock.releaseLock(); }
   try { if (Drives.ready() && Db.cfg('drivesSyncedAt', '')) Drives.syncAll(null); } catch (e) { console.error('drive sync', e); } // 매일 부서 공유 드라이브 권한 맞추기
+  try { Cost.daily(); } catch (e) { console.error('cost daily', e); } // v0.25 완료된 전자결재 지출결의서 → 부서별 사용비용 raw 시트
+  dbCommit_(true);
 }
+
+// ---------- v0.27 속도 1단계 (2026-12-17): 캐시 유지 트리거 + DB 시트 직접 수정 감지 ----------
+/** 쓴 내용을 시트에 반영하고 캐시 버전 마무리 (잠금 풀기 전에 부른다). 실패해도 본 작업은 그대로 */
+function dbCommit_(ok) { try { return Db.commit(ok); } catch (e) { console.error('db commit', e); return null; } }
+/** 화면이 어느 탭을 읽는지 (boot·대시보드·목록·문서 열기). 쌓기만 하는 기록 탭(NotifyLog 등)은 뺀다 */
+var WARM_TABS = ['Users', 'Forms', 'MyLines', 'Teams', 'Config', 'Steps', 'Docs', 'Guides', 'GuideLog', 'MyAddrs', 'Options', 'Requests', 'Orgs', 'History', 'Comments'];
+/**
+ * 5분마다 (07~23시): 캐시가 비어 있는 탭을 미리 읽어 둔다 → 오래 안 쓰다 들어와도 첫 화면이 빠름.
+ * 매시 00~04분·30~34분 회차(또는 force)는 시트를 읽어 캐시와 대조하고 다르면 고친다(안전장치).
+ */
+function warmCache(force) {
+  force = force === true;
+  var now = new Date(), h = Number(Utilities.formatDate(now, 'Asia/Seoul', 'H')), m = Number(Utilities.formatDate(now, 'Asia/Seoul', 'mm'));
+  if (!force && (h < 7 || h >= 23)) return null;
+  var t0 = Date.now(), verify = force || (m % 30) < 5, tabs = null;
+  try { tabs = Db.warm(WARM_TABS, verify); } finally { Db.reset(); }
+  var prod = null; try { prod = Ship.products().length; } catch (e) { prod = 'err'; }
+  var out = { verify: verify, ms: Date.now() - t0, tabs: tabs, shipProducts: prod };
+  if (verify) console.log('warmCache ' + JSON.stringify(out));
+  return out;
+}
+/** DB 시트를 사람이 직접 고치면 (설치형 onChange 트리거) 모든 탭 캐시를 비운다. 서버가 쓰는 것은 이 트리거를 부르지 않는다 */
+function dbSheetChanged(e) { Db.flush(); dbCommit_(false); }
+/** 처음 한 번 (편집기 또는 API perfSetup): warmCache 5분 트리거 + DB 시트 onChange 트리거. 이미 있으면 그대로 */
+function perfSetup() {
+  var have = {};
+  ScriptApp.getProjectTriggers().forEach(function (t) { have[t.getHandlerFunction()] = (have[t.getHandlerFunction()] || 0) + 1; });
+  var made = [];
+  if (!have.warmCache) { ScriptApp.newTrigger('warmCache').timeBased().everyMinutes(5).create(); made.push('warmCache 5분'); }
+  if (!have.dbSheetChanged) { ScriptApp.newTrigger('dbSheetChanged').forSpreadsheet(prop_('DB_ID')).onChange().create(); made.push('dbSheetChanged onChange'); }
+  var w = warmCache(true);
+  Logger.log('perfSetup: ' + JSON.stringify({ made: made, warm: w }));
+  return { made: made, triggers: perfTriggers_(), warm: w };
+}
+function perfTriggers_() { return ScriptApp.getProjectTriggers().map(function (t) { return t.getHandlerFunction(); }); }
 
 /** 편집기에서 직접 실행: 부서별 첨부 공유 드라이브 만들기 + 권한 맞추기 (결과는 실행 로그) */
 function testDrives() {
@@ -4684,4 +5334,255 @@ var B2b = (function () {
   }
 
   return { ensureForm: ensureForm, approvers: approvers, serve: serve, onEvent: onEvent, info: info, AUTHOR: AUTHOR, FORM: FORM };
+})();
+
+// ===== Hosp.gs =====
+/**
+ * v0.26 라이브치과병원(강남점·인천점) 출고요청 자동 상신 (2026-12-16)
+ *
+ * 흐름
+ *  병원 자체 전자결재(송원장 구현)가 입력 시트(Config hospSheetId)의 지점 탭('강남점'·'인천점')에 줄을 쓴다.
+ *  → 평일 13:45(Config hospTimes, 2026-12-16 사용자 결정: 하루 1번) 이후 첫 digestJob(10분마다)에서 지점별로 새 줄을 모아 출고요청서(SHP) 1건씩 자동 상신
+ *  → 상신과 동시에 기존 발송리스트에 '예정'으로 들어감(Ship.sync, I열 구분 = '병원 출고(라이브치과 강남점)')
+ *  → 결재선 = Config hospLine(기본 '이재명,최정우') 차례 결재. 최종 승인되면 발송리스트 '승인'
+ *  → 이지어드민 송장생성 루틴(Aside, 평일 10·14시)이 '라이브치과' 판매처로 올린다(병원 건은 최종 승인된 것만).
+ *  → 결과(상신·승인·반려·회수)는 입력 시트의 X·Y·Z열에 되돌려 쓴다.
+ *
+ * 입력 시트 지점 탭 열 (발송리스트와 같은 A~Q + 금액 R~W + 라브 처리 X~Z)
+ *  병원이 쓰는 칸: A 물품명 · B 수량 · D 이름(요청 직원) · E 연락처 · H 요청사항 · J 병원 결재 상태 · N 병원 전자결재 문서번호 · P 품번(선택)
+ *  라브(이 서버)가 쓰는 칸: G 주소·I 구분(비어 있으면 지점 고정값) · X 라브 출고요청서 번호 · Y 라브 처리 상태 · Z 라브 처리 시각
+ *  가져가는 줄: A·B가 있고, Y가 비었고, J가 예정·반려·취소·회수·보류가 아닌 줄. Y를 지우면 다음 회차에 다시 가져간다.
+ *
+ * 받는 곳 = 지점 고정 주소. '지점 정보' 탭(지점 | 구분 | 받는 분 | 연락처 | 주소 | 탭 이름)이 있으면 그 값, 없으면 아래 기본값.
+ * 기안자 = 시스템 'hosp-intake'(사람 아님, 알림 없음). 기안자 본인 자동 승인이 생기지 않는다.
+ */
+var Hosp = (function () {
+  var AUTHOR = 'hosp-intake', AUTHOR_NAME = '라이브치과 발주';
+  var C = { name: 1, qty: 2, rname: 4, phone: 5, addr: 7, note: 8, gubun: 9, hstat: 10, hno: 14, code: 16, docNo: 24, state: 25, at: 26 };
+  var WIDTH = 26;
+  var HEAD = { 24: '라브 출고요청서', 25: '라브 처리 상태', 26: '라브 처리 시각' };
+  var DEF_SITES = [
+    { site: '강남점', label: '라이브치과 강남점', rname: '라이브치과병원 강남점', phone: '02-508-2279', addr: '서울특별시 강남구 논현로105길 48 라이브빌딩 1,2층', tab: '강남점' },
+    { site: '인천점', label: '라이브치과 인천점', rname: '라이브치과병원 인천점', phone: '032-502-2279', addr: '인천광역시 부평구 부평대로 52 라이브빌딩 2,3층', tab: '인천점' }
+  ];
+  var SKIP_J = /^(예정|반려|취소|회수|보류)/;
+  var bookHook = null; // 자동 테스트용
+
+  function s(v) { return String(v == null ? '' : v).trim(); }
+  function kst(fmt, d) { return Utilities.formatDate(d || new Date(), 'Asia/Seoul', fmt); }
+  function on() { return truthy_(Db.cfg('hospOn', '')) || Db.cfg('hospOn', '') === 'on'; }
+  function book() {
+    if (bookHook) return bookHook();
+    var id = s(Db.cfg('hospSheetId', ''));
+    if (!id) throw err_('invalid', '병원 입력 시트(Config hospSheetId)가 지정되지 않았습니다');
+    return SpreadsheetApp.openById(id);
+  }
+  function sheetUrl() { var id = s(Db.cfg('hospSheetId', '')); return id ? 'https://docs.google.com/spreadsheets/d/' + id + '/edit' : ''; }
+
+  /** 지점 목록: 기본값 + '지점 정보' 탭 덮어쓰기 */
+  function sites(ss) {
+    var out = DEF_SITES.map(function (x) { return JSON.parse(JSON.stringify(x)); });
+    try {
+      var t = ss.getSheetByName('지점 정보');
+      if (t && t.getLastRow() > 1) {
+        t.getRange(2, 1, t.getLastRow() - 1, 6).getValues().forEach(function (r) {
+          var k = s(r[0]); if (!k) return;
+          var o = out.filter(function (x) { return x.site === k; })[0];
+          if (!o) { o = { site: k, label: '라이브치과 ' + k, rname: '라이브치과병원 ' + k, phone: '', addr: '', tab: k }; out.push(o); }
+          if (s(r[1])) o.label = s(r[1]); if (s(r[2])) o.rname = s(r[2]); if (s(r[3])) o.phone = s(r[3]);
+          if (s(r[4])) o.addr = s(r[4]); if (s(r[5])) o.tab = s(r[5]);
+        });
+      }
+    } catch (e) { /* 기본값 사용 */ }
+    return out.filter(function (x) { return x.addr; });
+  }
+
+  /** 결재자: Config hospLine (이름 또는 이메일, 쉼표, 적힌 순서대로 차례 결재) */
+  function approvers() {
+    var want = String(Db.cfg('hospLine', '') || '이재명,최정우').split(/[,\n]+/).map(s).filter(String);
+    var users = Db.rows('Users').filter(function (u) { return u.status === 'active' && !Org.isGuest(u); }), out = [];
+    want.forEach(function (w) {
+      var hit = users.filter(function (u) { return String(u.email).toLowerCase() === w.toLowerCase() || u.name === w; })[0];
+      if (hit && out.indexOf(hit.email) < 0) out.push(hit.email);
+    });
+    return out;
+  }
+  function line(aps) {
+    return aps.map(function (e, i) { return { label: i === aps.length - 1 && aps.length > 1 ? '대표' : '결재', mode: 'AND', approvers: [e] }; });
+  }
+  /** 시스템 기안자. 사업장·부서는 첫 결재자를 따른다(문서번호 머리말 = 라브) */
+  function sysCtx(aps) {
+    var u0 = Db.one('Users', 'email', aps[0]) || {};
+    var user = { email: AUTHOR, name: AUTHOR_NAME, company: u0.company || '', team: u0.team || '', title: '', isLeader: '', roles: '', status: 'active', orgId: u0.orgId || '', teamId: u0.teamId || '', notify: {} };
+    return { email: AUTHOR, name: AUTHOR_NAME, user: user, system: true, fixedLine: true };
+  }
+
+  function qtyOf(v) { var n = Number(String(v == null ? '' : v).replace(/[^\d.]/g, '')); return n > 0 ? n : 0; }
+  function ensureCols(t) {
+    if (t.getMaxColumns && t.getMaxColumns() < WIDTH && t.insertColumnsAfter) t.insertColumnsAfter(t.getMaxColumns(), WIDTH - t.getMaxColumns());
+    var h = t.getRange(1, C.docNo, 1, 3).getValues()[0];
+    if (!s(h[0]) || !s(h[1]) || !s(h[2])) t.getRange(1, C.docNo, 1, 3).setValues([[HEAD[24], HEAD[25], HEAD[26]]]);
+  }
+  function readRows(t) {
+    var last = t.getLastRow();
+    if (last < 2) return [];
+    return t.getRange(2, 1, last - 1, WIDTH).getValues().map(function (v, i) { return { row: i + 2, v: v }; });
+  }
+  function marked(t, mark) { return readRows(t).filter(function (r) { return s(r.v[C.state - 1]) === mark; }).map(function (r) { return r.row; }); }
+
+  /** 한 지점 탭에서 새 줄 고르기 */
+  function pick(t, st, names) {
+    var ok = [], bad = [];
+    readRows(t).forEach(function (r) {
+      var v = r.v, name = s(v[C.name - 1]).replace(/\s+/g, ' ');
+      if (!name && !s(v[C.qty - 1])) return;             // 빈 줄
+      if (s(v[C.state - 1])) return;                       // 이미 처리(또는 오류 표시)
+      if (SKIP_J.test(s(v[C.hstat - 1]))) return;          // 병원 결재가 아직이거나 취소
+      var qty = qtyOf(v[C.qty - 1]), miss = [];
+      if (!name) miss.push('물품명 없음');
+      if (!qty) miss.push('수량 없음');
+      if (name && names && !names[name]) miss.push('목록에 없는 물품명(' + name + ')');
+      var rname = s(v[C.rname - 1]), phone = telOf(v[C.phone - 1]);
+      if (!rname) miss.push('이름(작성자) 없음');
+      if (!s(v[C.phone - 1])) miss.push('연락처 없음'); else if (!phone) miss.push('연락처 형식 오류(' + s(v[C.phone - 1]) + ')');
+      if (miss.length) { bad.push({ row: r.row, why: miss.join(', ') }); return; }
+      ok.push({ row: r.row, name: name, qty: qty, rname: rname, phone: phone, note: s(v[C.note - 1]), hno: s(v[C.hno - 1]),
+        fillAddr: !s(v[C.addr - 1]), fillGubun: !s(v[C.gubun - 1]) });
+    });
+    return { ok: ok, bad: bad };
+  }
+  /** 연락처: 숫자 9~11자리, 0으로 시작(시트가 앞 0을 지운 숫자면 붙임) → 010-1234-5678 꼴. 아니면 '' */
+  function telOf(v) {
+    var d = String(v == null ? '' : v).replace(/\D/g, '');
+    if (/^1\d{8,9}$/.test(d)) d = '0' + d;
+    if (!/^0\d{8,10}$/.test(d)) return '';
+    if (/^02/.test(d)) return d.length === 9 ? d.replace(/^(02)(\d{3})(\d{4})$/, '$1-$2-$3') : d.replace(/^(02)(\d{4})(\d{4})$/, '$1-$2-$3');
+    return d.length === 10 ? d.replace(/^(\d{3})(\d{3})(\d{4})$/, '$1-$2-$3') : d.replace(/^(\d{3})(\d{4})(\d{4})$/, '$1-$2-$3');
+  }
+  /** Config hospTimes: '13:45'가 시트에서 시간(Date)으로 바뀌어도 HH:mm으로 읽음. 기본 13:45 하루 1번 */
+  function times() {
+    var v = Db.cfg('hospTimes', '');
+    if (v instanceof Date) return [Utilities.formatDate(v, 'Asia/Seoul', 'HH:mm')];
+    return uniq(String(v || '13:45').split(',').map(s).filter(String).map(function (x) { return x.length === 4 ? '0' + x : x; })).sort();
+  }
+  /** 최고관리자: 지점 탭 입력 규칙 - D 이름·E 연락처 필수(머리글 표시·비면 빨간 칸), E 연락처 형식 검사(틀리면 거부), E 텍스트 서식 */
+  function format() {
+    var ss = book(), out = [];
+    sites(ss).forEach(function (st) {
+      var t = ss.getSheetByName(st.tab); if (!t || !t.setConditionalFormatRules) { out.push({ tab: st.tab, ok: false }); return; }
+      var n = Math.max(t.getMaxRows() - 1, 1);
+      t.getRange(1, C.rname).setValue('이름 (필수)').setNote('병원 발주 담당자(작성자) 이름. 비우면 라브 자동 상신에서 오류 처리됩니다.');
+      t.getRange(1, C.phone).setValue('연락처 (필수)').setNote('작성자 연락처. 예: 010-1234-5678 / 02-508-2279. 형식이 틀리면 입력이 거부됩니다.');
+      var e = t.getRange(2, C.phone, n, 1);
+      e.setNumberFormat('@');
+      e.setDataValidation(SpreadsheetApp.newDataValidation().requireFormulaSatisfied('=OR(E2="",REGEXMATCH(TO_TEXT(E2),"^0[0-9]{1,2}-?[0-9]{3,4}-?[0-9]{4}$"))').setAllowInvalid(false).setHelpText('연락처 형식: 010-1234-5678 / 02-508-2279').build());
+      var rules = (t.getConditionalFormatRules() || []).filter(function (r) { var f = r.getBooleanCondition && r.getBooleanCondition(); var v0 = f ? String((f.getCriteriaValues() || [])[0] || '') : ''; return !/^=AND\(\$A2<>"",[DE]2=""\)$/.test(v0); });
+      rules.push(SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied('=AND($A2<>"",D2="")').setBackground('#f4c7c3').setRanges([t.getRange(2, C.rname, n, 1)]).build());
+      rules.push(SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied('=AND($A2<>"",E2="")').setBackground('#f4c7c3').setRanges([t.getRange(2, C.phone, n, 1)]).build());
+      t.setConditionalFormatRules(rules);
+      out.push({ tab: st.tab, ok: true, rows: n });
+    });
+    return { sites: out };
+  }
+  function uniq(a) { var o = []; a.forEach(function (x) { if (x && o.indexOf(x) < 0) o.push(x); }); return o; }
+
+  function submitDoc(st, rows, aps) {
+    var refs = uniq(rows.map(function (p) { return p.hno; })), notes = uniq(rows.map(function (p) { return p.note; }));
+    var items = rows.map(function (p) { return { name: p.name, qty: String(p.qty), rname: p.rname, phone: p.phone, addr: st.addr }; });
+    var url = sheetUrl();
+    var data = {
+      category: '병원 출고', reason: st.label, items: items, note: notes.join(' / ').slice(0, 300), method: '택배', shipDate: kst('yyyy-MM-dd'),
+      body: '라이브치과병원 ' + st.site + ' 출고 요청 (병원 전자결재 → 입력 시트 → 자동 상신, ' + rows.length + '줄)\n병원 결재 문서번호: ' + (refs.join(', ') || '-') + (url ? '\n입력 시트: ' + url : ''),
+      hosp: { site: st.site, tab: st.tab, refs: refs, rows: rows.length }
+    };
+    var files = url ? [{ kind: 'link', url: url, name: '라이브치과 발주 입력 시트' }] : [];
+    var g = Engine.submit({ formId: 'SHP', title: '', data: data, files: files, cc: [], line: line(aps) }, sysCtx(aps));
+    return Db.one('Docs', 'docId', g.doc.docId);
+  }
+
+  /**
+   * 지점별로 새 줄을 모아 출고요청서 상신. opt.dry = 고르기만(시트·문서 안 바꿈), opt.site = 그 지점만
+   * 돌려줌: { at, sites:[{ site, tab, picked, bad:[{row,why}], docNo, docId, error }] }
+   */
+  function run(opt) {
+    opt = opt || {};
+    var out = { at: kst('yyyy-MM-dd HH:mm'), dry: !!opt.dry, sites: [] };
+    var ss = book(), aps = approvers();
+    if (aps.length < 1) throw err_('invalid', '결재자(Config hospLine)가 전자결재 사용자에 없습니다');
+    var names = null; try { var pl = Ship.productNames(); if (pl.length) { names = {}; pl.forEach(function (n) { names[n] = 1; }); } } catch (e) { names = null; }
+    sites(ss).forEach(function (st) {
+      if (opt.site && opt.site !== st.site) return;
+      var r = { site: st.site, tab: st.tab, picked: 0, bad: [], docNo: '', docId: '', error: '' };
+      out.sites.push(r);
+      var t = ss.getSheetByName(st.tab);
+      if (!t) { r.error = '탭 없음: ' + st.tab; return; }
+      var p = pick(t, st, names);
+      r.picked = p.ok.length; r.bad = p.bad;
+      if (opt.dry) { r.rows = p.ok.map(function (x) { return { row: x.row, name: x.name, qty: x.qty, rname: x.rname, hno: x.hno }; }); return; }
+      ensureCols(t);
+      var stamp = kst('yyyy-MM-dd HH:mm');
+      p.bad.forEach(function (b) { t.getRange(b.row, C.state, 1, 2).setValues([['오류: ' + b.why, stamp]]); });
+      if (!p.ok.length) return;
+      var mark = '처리 중 ' + kst('MMddHHmm') + '-' + st.site;
+      p.ok.forEach(function (x) {
+        t.getRange(x.row, C.state, 1, 1).setValue(mark);
+        if (x.fillAddr) t.getRange(x.row, C.addr, 1, 1).setValue(st.addr);
+        if (x.fillGubun) t.getRange(x.row, C.gubun, 1, 1).setValue(st.label);
+      });
+      try {
+        var d = submitDoc(st, p.ok, aps);
+        r.docNo = d.docNo; r.docId = d.docId;
+        marked(t, mark).forEach(function (row) { t.getRange(row, C.docNo, 1, 3).setValues([[d.docNo, '상신(결재 중)', stamp]]); });
+      } catch (e) {
+        r.error = String(e && e.message || e).slice(0, 200);
+        marked(t, mark).forEach(function (row) { t.getRange(row, C.state, 1, 2).setValues([['오류: ' + r.error, stamp]]); });
+      }
+    });
+    if (!opt.dry) Db.setCfg('hospLastRun', JSON.stringify(out.sites.map(function (x) { return { site: x.site, picked: x.picked, bad: x.bad.length, docNo: x.docNo, error: x.error }; })).slice(0, 480) + ' @' + out.at, '병원 출고 자동 상신 마지막 결과 (자동)');
+    return out;
+  }
+
+  /** digestJob(10분마다)이 부름: 평일, 정해진 시각이 지났고 그 회차를 아직 안 돌렸으면 한 번 실행 */
+  function tick(now) {
+    if (!on() || !s(Db.cfg('hospSheetId', '')) && !bookHook) return null;
+    now = now || new Date();
+    var dow = new Date(now.getTime() + 9 * 3600000).getUTCDay(); // 0=일 … 6=토 (한국 시간)
+    if (dow === 0 || dow === 6) return null;                      // 주말은 입력만, 처리는 평일
+    var hm = kst('HH:mm', now), day = kst('yyyyMMdd', now), slot = '';
+    times().forEach(function (x) { if (hm >= x) slot = x; });
+    if (!slot) return null;
+    var key = day + ' ' + slot;
+    if (s(Db.cfg('hospLastSlot', '')) >= key) return null;
+    Db.setCfg('hospLastSlot', key, '병원 출고 자동 상신 마지막 회차 (자동)');
+    return run({});
+  }
+
+  /** 결재 결과 → 입력 시트 Y·Z (Ship.onEvent가 부름) */
+  function onEvent(d, ev) {
+    var h = d && d.formId === 'SHP' && d.data && d.data.hosp;
+    if (!h || ev === 'submit' || ev === 'edit') return;
+    var st = ({ done: '승인', reject: '반려', unreject: '상신(결재 중)', withdraw: '회수' })[ev];
+    if (!st) return;
+    if (ev === 'reject') {
+      var rj = Db.find('Steps', 'docId', d.docId).filter(function (r) { return r.status === 'rejected'; })[0];
+      if (rj) st = ('반려 (' + rj.approverName + (s(rj.comment) ? ': ' + s(rj.comment) : '') + ')').slice(0, 200);
+    }
+    try {
+      var t = book().getSheetByName(h.tab); if (!t) return;
+      var stamp = kst('yyyy-MM-dd HH:mm');
+      readRows(t).forEach(function (r) { if (s(r.v[C.docNo - 1]) === d.docNo) t.getRange(r.row, C.state, 1, 2).setValues([[st, stamp]]); });
+    } catch (e) { console.error('hosp onEvent', e); }
+  }
+
+  /** 최고관리자: 연결 확인 (읽기만) */
+  function check() {
+    var r = { on: on(), sheetUrl: sheetUrl(), times: times().join(','), lastSlot: Db.cfg('hospLastSlot', ''), lastRun: Db.cfg('hospLastRun', ''), approvers: approvers().map(function (e) { var u = Db.one('Users', 'email', e); return u ? u.name : e; }), sites: [] };
+    try {
+      var ss = book();
+      sites(ss).forEach(function (st) { var t = ss.getSheetByName(st.tab); r.sites.push({ site: st.site, tab: st.tab, ok: !!t, rows: t ? Math.max(0, t.getLastRow() - 1) : 0, addr: st.addr, rname: st.rname, phone: st.phone, label: st.label }); });
+    } catch (e) { r.error = String(e && e.message || e); }
+    return r;
+  }
+
+  return { run: run, tick: tick, onEvent: onEvent, check: check, format: format, telOf: telOf, sites: sites, approvers: approvers, AUTHOR: AUTHOR, _hook: function (f) { bookHook = f; } };
 })();

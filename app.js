@@ -78,7 +78,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
   // ---------- 처리 중 표시 (모래시계) ----------
   const READS = new Set(['mapGet', 'userLog', 'drivesStatus', 'me', 'boot', 'list', 'get', 'dashboard', 'teams', 'orgChart', 'adminUsers', 'notifyStatus', 'requests', 'req', 'guides', 'file', 'guideLog']);
   const HOURGLASS = '<svg class="hg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2h12M6 22h12M7 2v4.5a5 5 0 0 0 2 4L12 12l-3 1.5a5 5 0 0 0-2 4V22M17 2v4.5a5 5 0 0 1-2 4L12 12l3 1.5a5 5 0 0 1 2 4V22"/></svg>';
-  const ACT_MSG = { upload: '파일을 올리는 중입니다', file: '파일을 받는 중입니다', submit: '상신하는 중입니다', save: '임시저장하는 중입니다', act: '결재 처리 중입니다', bulkApprove: '일괄 승인 중입니다',
+  const ACT_MSG = { lateAttach: '후발행 증빙을 첨부하는 중입니다', upload: '파일을 올리는 중입니다', file: '파일을 받는 중입니다', submit: '상신하는 중입니다', save: '임시저장하는 중입니다', act: '결재 처리 중입니다', bulkApprove: '일괄 승인 중입니다',
     withdraw: '회수하는 중입니다', remove: '삭제하는 중입니다', comment: '댓글을 올리는 중입니다', addApprover: '결재자를 추가하는 중입니다', shareSet: '공개 범위를 바꾸는 중입니다',
     docEdit: '문서를 고치는 중입니다', shipResync: '발송리스트에 다시 쓰는 중입니다', shipCheck: '발송리스트 연결을 확인하는 중입니다',
     drivesSync: '공유 드라이브를 만들고 권한을 맞추는 중입니다. 1~3분 걸릴 수 있어요', adminBulk: '승인 처리 중입니다 (공유 드라이브 권한 포함)', adminUpdateUser: '저장하는 중입니다 (공유 드라이브 권한 포함)', mapLink: '연결을 저장하는 중입니다', mapReqSave: '매칭 요청을 저장하는 중입니다', mapReqSet: '처리 중입니다', mapIgnore: '저장하는 중입니다', adminUpdateUsers: '인원 정보를 저장하는 중입니다 (공유 드라이브 권한 포함)',
@@ -498,10 +498,10 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
       fixPayeeRows({ payees: v, payMethod: '' });
       const detail = r => detail0(r) + (r.wd ? `<div><small class="sub">출금</small> ${esc(r.wd)}</div>` : '');
       const detail0 = r => r.method === '해외이체' ? OVS_FIELDS.concat([['from', '출금계좌']]).filter(o => (r.ovs || {})[o[0]]).map(o => `<div><small class="sub">${esc(o[1])}</small> ${esc(r.ovs[o[0]])}</div>`).join('') : (r.method === '카드결제' || r.method === '법인카드') ? esc(r.card) : /^계좌이체/.test(r.method) ? esc([r.account, r.holder].filter(Boolean).join(' · ')) : '';
-      const cell = (r, k) => k === 'amount' ? ((r.cur || '원화') === '원화' ? won(r.amount) : esc(r.cur + ' ' + Number(r.amount || 0).toLocaleString('en-US'))) : k === 'evidence' ? esc(r.evidence) + (r.reason ? `<br><small class="sub">${esc(r.reason)}</small>` : '') : k === 'files' ? esc((r.files || []).join(', ')) : k === 'paid' ? (r.paid && r.paid.date ? `<b class="paid-d">✓ ${esc(r.paid.date)}</b>` : '<span class="sub">미이체</span>') : k === 'detail' ? detail(r) : esc(r[k]);
+      const cell = (r, k) => k === 'amount' ? ((r.cur || '원화') === '원화' ? won(r.amount) : esc(r.cur + ' ' + Number(r.amount || 0).toLocaleString('en-US'))) : k === 'evidence' ? esc(r.evidence) + (r.reason ? `<br><small class="sub">${esc(r.reason)}</small>` : '') : k === 'files' ? esc((r.files || []).join(', ')) + (r.later ? ((r.files || []).length ? ' <small class="chip">후발행</small>' : '<b style="color:#b45309">후발행 · 첨부 대기</b>') : '') : k === 'paid' ? (r.paid && r.paid.date ? `<b class="paid-d">✓ ${esc(r.paid.date)}</b>` : '<span class="sub">미이체</span>') : k === 'detail' ? detail(r) : esc(r[k]);
       const ks = [['payee', '지급처'], ['method', '결제방식'], ['detail', '계좌·카드 정보'], ['amount', '금액'], ['evidence', '증빙'], ['files', '첨부']].concat(v.some(r => r && r.paid) ? [['paid', '이체']] : []); // v0.24 업체별 이체 표시
       // 모바일(1099px 이하)은 표 대신 지급처마다 카드 한 장 (금액이 옆으로 잘리지 않게)
-      const card = r => `<div class="pyc-i"><div class="pyc-h"><b>${esc(r.payee || '-')}</b><b class="pyc-a">${cell(r, 'amount')}</b></div>${r.paid && r.paid.date ? `<div><b class="paid-d">✓ 이체 완료 · ${esc(r.paid.date)}</b></div>` : ''}<div class="pyc-m">${esc(r.method || '')}${detail(r) ? ' · ' + detail(r) : ''}</div>${r.evidence || (r.files || []).length ? `<div class="pyc-e">${r.evidence ? '증빙 ' + esc(r.evidence) : ''}${r.reason ? ' (' + esc(r.reason) + ')' : ''}${(r.files || []).length ? `<span>${icon('clip')} ${esc(r.files.join(', '))}</span>` : ''}</div>` : ''}</div>`;
+      const card = r => `<div class="pyc-i"><div class="pyc-h"><b>${esc(r.payee || '-')}</b><b class="pyc-a">${cell(r, 'amount')}</b></div>${r.paid && r.paid.date ? `<div><b class="paid-d">✓ 이체 완료 · ${esc(r.paid.date)}</b></div>` : ''}<div class="pyc-m">${esc(r.method || '')}${detail(r) ? ' · ' + detail(r) : ''}</div>${r.evidence || (r.files || []).length ? `<div class="pyc-e">${r.evidence ? '증빙 ' + esc(r.evidence) : ''}${r.reason ? ' (' + esc(r.reason) + ')' : ''}${(r.files || []).length ? `<span>${icon('clip')} ${esc(r.files.join(', '))}</span>` : ''}${r.later ? ((r.files || []).length ? ' <small class="chip">후발행</small>' : ' <b style="color:#b45309">후발행 · 첨부 대기</b>') : ''}</div>` : ''}</div>`;
       return `<table class="mini pyv"><tr>${ks.map(k => `<th>${k[1]}</th>`).join('')}</tr>${v.map(r => `<tr>${ks.map(k => `<td>${cell(r, k[0])}</td>`).join('')}</tr>`).join('')}</table><div class="pyc">${v.map(card).join('')}</div>`;
     }
     if (fd.type === 'table') {
@@ -564,6 +564,28 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
   const PAIDRX = /^이체일 \d{4}-\d{2}-\d{2}/; // v0.23 재무 협조 = 이체일
   const paidSplit = cm => { const m = /^이체일 (\d{4}-\d{2}-\d{2}(?: ~ \d{4}-\d{2}-\d{2})?)(.*)$/.exec(cm || ''); return m ? { date: m[1], rest: m[2].replace(/^\s*·\s*/, '') } : { date: '', rest: cm || '' }; };
   // v0.24 재무: 업체별 이체 처리 상자 (대표 결재 뒤 재무 협조 차례에만)
+  /** v0.29 세금계산서 후발행: 상신 뒤 지급처별로 증빙 추가 (추가만, 기존 첨부 삭제 없음) */
+  function lateBox(g) {
+    const rows = (g.doc.data || {}).payees || [], idx = rows.map((r, i) => r && r.later ? i : -1).filter(i => i >= 0);
+    if (!idx.length) return '';
+    const pend = idx.filter(i => !(rows[i].files || []).length);
+    return `<section class="hint late-box" style="border-left:4px solid ${pend.length ? '#f59e0b' : '#16a34a'};margin:10px 0"><b>${pend.length ? `세금계산서 후발행 · 증빙 첨부 대기 ${pend.length}곳` : '세금계산서 후발행 · 증빙 모두 첨부됨'}</b>
+      <small class="sub" style="display:block;margin:2px 0 6px">받은 증빙을 지급처별로 추가하세요. 본문 첨부·댓글에 함께 남고, 이미 붙은 파일은 지워지지 않아요.${pend.length ? ' 첨부할 때까지 기안자에게 오토봇 알림이 가요 (상신 3일·7일째).' : ''}</small>
+      ${idx.map(i => { const r = rows[i], n = (r.files || []).length; return `<div class="late-r" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:4px 0"><span>${i + 1}. <b>${esc(r.payee || '')}</b> · ${esc(r.evidence || '')} · ${n ? `<span style="color:#15803d">✓ 첨부 ${n}개</span>` : '<span style="color:#b45309">첨부 대기</span>'}</span><span class="grow"></span>
+        <label class="btn sm" title="파일 추가">${icon('clip')} 파일<input type="file" multiple hidden data-lf="${i}"></label><label class="btn sm" title="사진 촬영">${icon('cam')} 사진<input type="file" accept="image/*" capture="environment" hidden data-lf="${i}"></label><button class="btn sm" data-a="late-link" data-i="${i}">${icon('link')} 링크</button></div>`; }).join('')}</section>`;
+  }
+  async function lateSend(row, list, links, note, b) {
+    const docId = S.doc && S.doc.doc.docId, files = [];
+    if (!docId) return;
+    for (const file of list || []) {
+      if (file.size > 15 * 1024 * 1024) { toast(file.name + ': 15MB를 넘습니다', true); continue; }
+      const r = await run(async () => api('upload', { name: file.name, mime: file.type, base64: await toB64(file) }), b);
+      if (r) files.push(r);
+    }
+    files.push(...(links || []));
+    if (!files.length) return;
+    afterAct(await run(() => api('lateAttach', { docId, row, files, note: note || '' }), b), '후발행 증빙을 첨부했어요');
+  }
   function payBox(g) {
     const rows = (g.doc.data || {}).payees || [], td = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
     const done = rows.filter(r => r.paid && r.paid.date), sum = a => a.reduce((s, r) => s + (Number(r.amount) || 0), 0);
@@ -620,6 +642,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
         ${line ? `<div class="line">${line}</div>` : ''}
         ${!ro && decide.length ? `<div class="decide-bar">${c.approve ? '<span class="dz-t">내 결재 차례예요</span>' : c.unreject ? '<span class="dz-t">반려를 풀면 다시 결재할 수 있어요</span>' : '<span class="dz-t">최종 승인 전이라 반려할 수 있어요</span>'}<span class="grow"></span>${decide.join('')}</div>` : ''}
         ${!ro && c.payMark ? payBox(g) : ''}
+        ${!ro && c.lateAttach ? lateBox(g) : ''}
         <dl class="fields">${fields}</dl>
         ${(g.related || []).length ? `<h4>연관 문서 ${g.related.length}</h4><div class="rel">${g.related.map(x => `<a href="#/doc/${esc(x.docId)}" data-a="open-rel" data-id="${esc(x.docId)}"><div><b>${esc(x.title || '(제목 없음)')}</b><small>${esc(x.dir)} · ${esc(x.formName)} · ${esc(x.docNo)}</small></div><span class="badge b-${x.status}">${ST[x.status] || x.status}</span></a>`).join('')}</div>${ro ? '' : '<p class="sub" style="font-size:12px;margin:6px 0 0">누르면 오른쪽에 나란히 열려요 (PC)</p>'}` : ''}
         ${d.source === 'legacy' ? `<p class="hint">마이라이브에서 <b>복사</b>한 문서입니다 (원본 번호 ${esc(d.legacyNo)}). 이전 기록이라 결재·알림·대시보드 통계에는 포함되지 않아요. 원본 첨부파일은 마이라이브에 있습니다.</p>` : ''}
@@ -628,7 +651,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
         ${files ? `<h4>첨부 ${d.files.length}</h4><div class="files">${files}</div>` : ''}
         ${d.pdfFileId ? `<h4>보관 문서</h4><div class="file">${icon('file')}<span>${esc(d.docNo)}.pdf</span><button class="btn sm" data-a="pv" data-f="${esc(d.pdfFileId)}" data-doc="${esc(d.docId)}">미리보기</button><button class="btn sm" data-a="dl" data-f="${esc(d.pdfFileId)}" data-doc="${esc(d.docId)}">받기</button></div>` : ''}
         ${d.status !== 'draft' ? `<h4>댓글 ${g.comments.length}</h4>${g.comments.map(x => `<div class="cmt"><b>${esc(x.authorName)}</b><small>${dtm(x.at)}</small><div>${esc(x.text)}</div></div>`).join('')}
-          ${c.comment ? `<div class="cmt-in"><textarea id="cmt" rows="1" placeholder="댓글 입력"></textarea><button class="btn sm" data-a="comment">등록</button></div>` : ''}` : ''}
+          ${c.comment ? `<div class="cmt-in"><textarea id="cmt" rows="1" placeholder="댓글 입력"></textarea>${c.lateAttach ? `<button class="btn sm" data-a="late-cmt" title="후발행 증빙(세금계산서 등)을 댓글과 함께 첨부">${icon('clip')} 증빙 첨부</button>` : ''}<button class="btn sm" data-a="comment">등록</button></div>` : ''}` : ''}
         ${g.history.length ? `<details><summary>처리 이력 ${g.history.length}</summary><ul>${g.history.map(h => `<li>${dtm(h.at)} · ${esc(h.actor === 'system' ? '시스템' : person(h.actor).name)} · ${esc(h.action)} ${esc(h.detail)}</li>`).join('')}</ul></details>` : ''}
       </div>
       ${paHtml}`;
@@ -1047,8 +1070,8 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
         if (r.evidence === '증빙없음' && !has(r.reason)) miss.push('reason');
         const first = miss[0];
         add('지급처' + n + (miss.length ? ' (' + miss.length + '칸 남음)' : ''), !miss.length, first ? `[data-pi="${i}"] ${/^ovs-/.test(first) ? '[data-ok=' + first.slice(4) + ']' : '[data-pk=' + first + ']'}` : '');
-        const needFile = r.evidence && r.evidence !== '증빙없음';
-        if (needFile) add('증빙 첨부' + n, c.files.some(x => x.row === i && (x.fileId || x.url)), `[data-pi="${i}"] .py-att`);
+        const needFile = r.evidence && r.evidence !== '증빙없음', hasF = c.files.some(x => x.row === i && (x.fileId || x.url));
+        if (needFile) add('증빙 첨부' + n + (r.later && !hasF ? ' (후발행)' : ''), hasF || r.later, `[data-pi="${i}"] .py-att`); // v0.29 후발행 = 나중에 첨부
       });
       const body = String(d.body || ''), line = body.split('\n').find(l => l.includes('사용 내용')) || '';
       add('사용 내용', has(line.split(':').slice(1).join(':')), '[data-k=body]');
@@ -1322,10 +1345,12 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
           <div class="py-c pc-file"><small>첨부${fcount(i) ? ` <b class="py-n">${fcount(i)}</b>` : ''}</small><div class="py-att">
             <label class="pa-b pa-file" title="파일 추가" aria-label="파일 추가">${icon('clip')}<i>파일</i><input type="file" multiple hidden data-pf="${i}"></label>
             <button type="button" class="pa-b pa-link" data-a="link-add" data-i="${i}" title="드라이브 링크 추가" aria-label="드라이브 링크 추가">${icon('link')}<i>링크</i></button>
-            <label class="pa-b pa-cam" title="사진 촬영" aria-label="사진 촬영">${icon('cam')}<i>사진</i><input type="file" accept="image/*" capture="environment" hidden data-pf="${i}"></label></div></div>
+            <label class="pa-b pa-cam" title="사진 촬영" aria-label="사진 촬영">${icon('cam')}<i>사진</i><input type="file" accept="image/*" capture="environment" hidden data-pf="${i}"></label>
+            ${r.evidence && r.evidence !== '증빙없음' && (!fcount(i) || r.lateDone) ? `<button type="button" class="pa-b pa-late${r.later ? ' on' : ''}" data-a="py-later" data-i="${i}" title="세금계산서를 나중에 받아 상신 뒤 첨부" aria-pressed="${r.later ? 'true' : 'false'}" style="flex:0 0 auto;padding:0 6px;white-space:nowrap;${r.later ? 'background:#fff4e5;border-color:#f59e0b;color:#b45309' : ''}">${r.later ? '✓' : '○'}<i>후발행</i></button>` : ''}</div></div>
           </div>` : ''}
           ${ready && fx ? `<div class="py-ovs"><div class="py-ovs-h">해외계좌 정보 <small>송금 받는 곳 · 은행에서 받은 영문 그대로 입력 (* 필수)</small></div>${OVS_FIELDS.map(o => lab('o-' + o[0], o[1], `<input data-ok="${o[0]}" placeholder="${esc(o[2])}" value="${esc(r.ovs[o[0]])}">`, o[3])).join('')}</div>` : ''}
           ${r.evidence === '증빙없음' ? `<input class="py-why" data-pk="reason" placeholder="증빙없음 사유 (필수)" value="${esc(r.reason)}">` : ''}
+          ${ready && r.later && r.evidence && r.evidence !== '증빙없음' && !fcount(i) ? `<small class="sub py-late" style="display:block;color:#b45309;margin-top:4px">후발행: 첨부 없이 상신돼요. 세금계산서를 받으면 문서의 '후발행 증빙' 칸(또는 댓글 옆 [증빙 첨부])으로 넣어 주세요. 일주일 안에 오토봇이 알려 드려요.</small>` : ''}
           ${cb && cb !== biz ? `<small class="bz-warn py-bzw">${esc(biz)} 문서인데 ${esc(cb)} 카드예요 · 관리를 같이 하는 경우만 그대로 두세요</small>` : ''}
           ${wb && wb !== bizNow ? `<small class="bz-warn py-bzw">${esc(bizNow)} 문서인데 ${esc(wb)} 계좌예요 · 관리를 같이 하는 경우만 그대로 두세요</small>` : ''}
           ${fileChips(x => x.row === i)}
@@ -1453,7 +1478,8 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     (f.fields || []).forEach(fd => {
       if ((fd.type === 'money' || fd.type === 'number') && data[fd.key] != null) data[fd.key] = String(data[fd.key]).replace(/[^\d.-]/g, '');
       if (fd.type === 'table' && Array.isArray(data[fd.key])) data[fd.key] = data[fd.key].filter(r => Object.values(r).some(v => String(v || '').trim()));
-      if (fd.type === 'payees' && Array.isArray(data[fd.key])) data[fd.key] = data[fd.key].map((r, i) => Object.assign({}, r, { wdAll: undefined, cardAll: undefined, amount: String(r.amount || '').replace(/[^\d.]/g, ''), files: S.cmp.files.filter(x => x.row === i && (x.fileId || x.url)).map(x => x.name) }));
+      if (fd.type === 'payees' && Array.isArray(data[fd.key])) data[fd.key] = data[fd.key].map((r, i) => Object.assign({}, r, { wdAll: undefined, cardAll: undefined, amount: String(r.amount || '').replace(/[^\d.]/g, ''), files: S.cmp.files.filter(x => x.row === i && (x.fileId || x.url)).map(x => x.name),
+        later: r.later && r.evidence && r.evidence !== '증빙없음' && (r.lateDone || !S.cmp.files.some(x => x.row === i && (x.fileId || x.url))) ? true : undefined })); // v0.29 후발행 (첨부를 올렸으면 자동으로 해제)
       if (fd.type === 'recipients' && Array.isArray(data[fd.key])) data[fd.key] = data[fd.key].map(r => ({ rname: String(r.rname || '').trim(), phone: String(r.phone || '').trim(), addr: String(r.addr || '').trim(), items: (r.items || []).filter(i => String(i.name || '').trim()).map(i => ({ name: String(i.name).trim(), qty: String(i.qty || '1').replace(/[^\d]/g, '') || '1' })) })).filter(r => r.rname || r.phone || r.addr || r.items.length);
     });
     // v0.14.1 위 칸 출금계좌 = 첫 계좌이체·해외이체 줄의 출금계좌 (서버·비용 시트 호환)
@@ -2221,6 +2247,31 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
       afterAct(await run(() => api('addApprover', { docId: S.doc.doc.docId, email: e, label: '승인', at: 'next' })), '결재자를 추가했습니다');
     },
     comment: async b => { const t = $('#cmt').value.trim(); if (!t) return; afterAct(await run(() => api('comment', { docId: S.doc.doc.docId, text: t }), b), '댓글을 등록했습니다'); },
+    // v0.29 후발행 증빙: 작성 화면 토글 / 문서의 링크 추가 / 댓글 옆 [증빙 첨부]
+    'py-later': b => { const r = S.cmp && S.cmp.data.payees[+b.dataset.i]; if (!r) return; r.later = !r.later; drawFields(); if (r.later) toast('후발행: 첨부 없이 상신할 수 있어요. 상신 뒤 문서에서 증빙을 추가하세요'); },
+    'late-link': async b => {
+      const i = +b.dataset.i, r = ((S.doc.doc.data || {}).payees || [])[i] || {};
+      const f = await formDialog('지급처 ' + (i + 1) + ' ' + (r.payee || '') + ' · 증빙 드라이브 링크', `<label class="fl req"><span>링크</span><input name="url" type="url" required placeholder="https://drive.google.com/..."></label>
+        <label class="fl"><span>이름 (선택)</span><input name="name" maxlength="120" placeholder="예: 12월 세금계산서"></label>
+        <label class="fl"><span>메모 (댓글로 남아요, 선택)</span><input name="note" maxlength="300"></label>`, '첨부');
+      if (!f) return;
+      if (!/^https:\/\/(drive|docs|sheets|slides|forms)\.google\.com\//i.test(f.url.trim())) return toast('구글 드라이브·문서 링크만 붙일 수 있어요', true);
+      await lateSend(i, [], [{ kind: 'link', url: f.url.trim(), name: f.name.trim() || '증빙 링크' }], f.note, b);
+    },
+    'late-cmt': async b => {
+      const rows = (S.doc.doc.data || {}).payees || [], idx = rows.map((r, i) => r && r.later ? i : -1).filter(i => i >= 0);
+      if (!idx.length) return;
+      const pend = idx.filter(i => !(rows[i].files || []).length), def = pend.length ? pend[0] : idx[0], t = ($('#cmt') || {}).value || '';
+      const f = await formDialog('후발행 증빙 첨부', `<label class="fl req"><span>지급처</span><select name="row">${idx.map(i => `<option value="${i}" ${i === def ? 'selected' : ''}>${i + 1}. ${esc(rows[i].payee || '')} · ${esc(rows[i].evidence || '')}${(rows[i].files || []).length ? ' (첨부 ' + rows[i].files.length + '개)' : ' (첨부 대기)'}</option>`).join('')}</select></label>
+        <label class="fl req"><span>파일 (여러 개 가능)</span><input type="file" name="f" multiple required></label>
+        <label class="fl"><span>메모 (댓글로 남아요)</span><textarea name="note" rows="2">${esc(t)}</textarea></label>
+        <p class="sub">본문 첨부·지급처 줄·댓글에 함께 남고, 이미 붙은 파일은 지워지지 않아요. 드라이브 링크는 위 '후발행 증빙' 칸의 [링크]로 넣어 주세요.</p>`, '첨부');
+      if (!f) return;
+      const inp = $('#dlg input[type=file]'), list = inp ? Array.from(inp.files || []) : [];
+      if (!list.length) return toast('파일을 골라 주세요', true);
+      if ($('#cmt')) $('#cmt').value = '';
+      await lateSend(+f.row, list, [], f.note, b);
+    },
     remove: async b => {
       const v = await ask('임시저장 문서를 삭제할까요?', { input: false, ok: '삭제', bad: true }); if (v === null) return;
       if (await run(() => api('remove', { docId: S.doc.doc.docId }), b)) { toast('삭제했습니다'); closePanel(); fetchList(); }
@@ -2565,6 +2616,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
   });
   document.addEventListener('input', e => { if (e.target.dataset && e.target.dataset.rqf === 'q') { S.rq.f.q = e.target.value.trim(); drawReqs(); } });
   document.addEventListener('change', e => {
+    if (e.target.dataset && e.target.dataset.lf != null && S.doc) { const list = Array.from(e.target.files || []); e.target.value = ''; if (list.length) lateSend(+e.target.dataset.lf, list, [], '', null); return; } // v0.29 후발행 증빙 파일·사진
     if (e.target.dataset && e.target.dataset.rqf && e.target.dataset.rqf !== 'q') { S.rq.f[e.target.dataset.rqf] = e.target.value; drawReqs(); return; }
     const s = e.target.closest('[data-sel]');
     if (!s) return;

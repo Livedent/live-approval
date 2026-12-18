@@ -650,12 +650,19 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
         ${d.formId === 'SHP' && d.docNo && d.source !== 'sample' ? '<p class="hint">발송리스트 시트에 이 문서번호로 입력됩니다 (상신 = 예정, 최종 승인 = 승인). 내용을 고칠 때는 위 "내용 수정"을 쓰세요.</p>' : ''}
         ${files ? `<h4>첨부 ${d.files.length}</h4><div class="files">${files}</div>` : ''}
         ${d.pdfFileId ? `<h4>보관 문서</h4><div class="file">${icon('file')}<span>${esc(d.docNo)}.pdf</span><button class="btn sm" data-a="pv" data-f="${esc(d.pdfFileId)}" data-doc="${esc(d.docId)}">미리보기</button><button class="btn sm" data-a="dl" data-f="${esc(d.pdfFileId)}" data-doc="${esc(d.docId)}">받기</button></div>` : ''}
-        ${d.status !== 'draft' ? `<h4>댓글 ${g.comments.length}</h4>${g.comments.map(x => `<div class="cmt"><b>${esc(x.authorName)}</b><small>${dtm(x.at)}</small><div>${esc(x.text)}</div></div>`).join('')}
-          ${c.comment ? `<div class="cmt-in"><textarea id="cmt" rows="1" placeholder="댓글 입력"></textarea>${c.lateAttach ? `<button class="btn sm" data-a="late-cmt" title="후발행 증빙(세금계산서 등)을 댓글과 함께 첨부">${icon('clip')} 증빙 첨부</button>` : ''}<button class="btn sm" data-a="comment">등록</button></div>` : ''}` : ''}
+        ${d.status !== 'draft' ? `<h4>댓글 ${g.comments.length}</h4>${g.comments.map(x => `<div class="cmt"><b>${esc(x.authorName)}</b><small>${dtm(x.at)}</small><div>${cmtText(x.text)}</div></div>`).join('')}
+          ${c.comment && !ro ? cmtToHtml(g) : ''}${c.comment ? `<div class="cmt-in"><textarea id="cmt" rows="1" placeholder="댓글 입력"></textarea>${c.lateAttach ? `<button class="btn sm" data-a="late-cmt" title="후발행 증빙(세금계산서 등)을 댓글과 함께 첨부">${icon('clip')} 증빙 첨부</button>` : ''}<button class="btn sm" data-a="comment">등록</button></div>` : ''}` : ''}
         ${g.history.length ? `<details><summary>처리 이력 ${g.history.length}</summary><ul>${g.history.map(h => `<li>${dtm(h.at)} · ${esc(h.actor === 'system' ? '시스템' : person(h.actor).name)} · ${esc(h.action)} ${esc(h.detail)}</li>`).join('')}</ul></details>` : ''}
       </div>
       ${paHtml}`;
   }
+  // v0.30 댓글 지정 알림: 지금 결재 차례인 사람(본인 제외)을 골라 댓글 → 오토봇 알림
+  function cmtWho(g) { const me = S.boot.me.email; return g.doc.status === 'progress' ? g.steps.filter(r => r.status === 'pending' && r.approver !== me && String(r.approver).includes('@')) : []; }
+  function cmtToHtml(g) {
+    const w = cmtWho(g); if (!w.length) return '';
+    return `<div class="cmt-to"><span class="cmt-to-h">${icon('bell')} 결재 차례인 사람에게 오토봇 알림</span>${w.map(r => { const n = dleft(r.pendingAt); return `<label class="cmt-tg"><input type="checkbox" name="cmt-to" value="${esc(r.approver)}"><b>@${esc(r.approverName)}</b><small>${esc(r.label)} · ${n > 0 ? n + '일째' : '오늘부터'}</small></label>`; }).join('')}<small class="sub">고른 사람에게 이 댓글이 플로우 오토봇 메시지로 바로 가요.</small></div>`;
+  }
+  function cmtText(t) { return esc(t).replace(/^((?:@[^\s@]+ )+)/, m => `<b class="mtn">${m.trim()}</b> `); }
   function renderDoc() { $('#panel').innerHTML = docHtml(S.doc, false); }
   /** 연관 문서를 오른쪽에 나란히 (PC). 목록은 잠시 접히고 문서 2개가 반반 */
   async function openDoc2(id) {
@@ -2246,7 +2253,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
       if (!e) return;
       afterAct(await run(() => api('addApprover', { docId: S.doc.doc.docId, email: e, label: '승인', at: 'next' })), '결재자를 추가했습니다');
     },
-    comment: async b => { const t = $('#cmt').value.trim(); if (!t) return; afterAct(await run(() => api('comment', { docId: S.doc.doc.docId, text: t }), b), '댓글을 등록했습니다'); },
+    comment: async b => { const t = $('#cmt').value.trim(), to = [...document.querySelectorAll('#panel input[name="cmt-to"]:checked')].map(x => x.value); if (!t) { if (to.length) toast('알릴 내용을 댓글 칸에 적어 주세요'); return; } const r = await run(() => api('comment', { docId: S.doc.doc.docId, text: t, to }), b); const m = (r && r.mentioned) || []; afterAct(r, m.length ? '댓글 등록 · ' + m.map(x => x.name + (x.via === 'flow' ? ' 오토봇 알림 보냄' : x.via === 'mail' ? ' 메일 알림 보냄(플로우 미연결)' : ' 알림 실패')).join(', ') : '댓글을 등록했습니다'); },
     // v0.29 후발행 증빙: 작성 화면 토글 / 문서의 링크 추가 / 댓글 옆 [증빙 첨부]
     'py-later': b => { const r = S.cmp && S.cmp.data.payees[+b.dataset.i]; if (!r) return; r.later = !r.later; drawFields(); if (r.later) toast('후발행: 첨부 없이 상신할 수 있어요. 상신 뒤 문서에서 증빙을 추가하세요'); },
     'late-link': async b => {

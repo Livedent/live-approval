@@ -1168,3 +1168,14 @@ b.paid-d { color: #1f7a3a; font-weight: 700; }
 .sp.s-drafted small { color: #3949ab; }
 .line .stp.me { background: none; }
 
+
+/* v0.30 댓글 지정 알림 */
+.cmt-to { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin-top: 10px; padding: 8px 10px; border: 1px dashed var(--line2); border-radius: 8px; }
+.cmt-to-h { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; font-weight: 600; margin-right: 4px; }
+.cmt-to-h svg { width: 14px; height: 14px; }
+.cmt-tg { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border: 1px solid var(--line2); border-radius: 999px; cursor: pointer; font-size: 13px; background: #fff; }
+.cmt-tg input { margin: 0; }
+.cmt-tg small { color: #b45309; }
+.cmt-tg:has(input:checked) { border-color: #2563eb; background: #eff6ff; }
+.cmt-to > small.sub { flex-basis: 100%; }
+.mtn { color: #2563eb; margin: 0; }

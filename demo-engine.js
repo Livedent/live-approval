@@ -3343,15 +3343,61 @@ var Engine = (function () {
   }
 
   function comment(d, c) {
-    var x = doc(d.docId);
-    if (!canView(x, steps(x.docId), c)) throw err_('forbidden', '열람 권한이 없습니다');
+    var x = doc(d.docId), st = steps(x.docId);
+    if (!canView(x, st, c)) throw err_('forbidden', '열람 권한이 없습니다');
     var text = String(d.text || '').trim().slice(0, 2000);
     if (!text) throw err_('invalid', '내용을 입력해 주세요');
-    Db.insert('Comments', { docId: x.docId, at: nowIso_(), author: c.email, authorName: c.user.name, text: text });
-    var who = {}; who[x.author] = 1; steps(x.docId).forEach(function (r) { who[r.approver] = 1; });
-    delete who[c.email];
-    Object.keys(who).forEach(function (e) { Out.notify(e, x, '새 댓글 (' + c.user.name + '): ' + text.slice(0, 80)); });
-    return getDoc(x.docId, c);
+    // v0.30 결재 차례인 사람 지정 (d.to = 이메일 목록) → 그 사람에게 플로우 오토봇으로 바로 알림
+    var cur = mentionable(x, st, c), to = [];
+    (Array.isArray(d.to) ? d.to : []).forEach(function (e) {
+      e = String(e || '').trim();
+      if (!e || to.indexOf(e) >= 0) return;
+      if (!cur.some(function (r) { return r.approver === e; })) throw err_('invalid', '지금 결재 차례인 사람만 지정할 수 있어요 (이미 결재했거나 아직 차례가 아니에요)');
+      to.push(e);
+    });
+    var stepOf = function (e) { return cur.filter(function (r) { return r.approver === e; })[0]; };
+    var saved = to.length ? to.map(function (e) { return '@' + (stepOf(e).approverName || e); }).join(' ') + ' ' + text : text;
+    Db.insert('Comments', { docId: x.docId, at: nowIso_(), author: c.email, authorName: c.user.name, text: saved });
+    var who = {}; who[x.author] = 1; st.forEach(function (r) { who[r.approver] = 1; });
+    delete who[c.email]; to.forEach(function (e) { delete who[e]; }); // 지정한 사람은 아래 오토봇 알림 하나만
+    Object.keys(who).forEach(function (e) { Out.notify(e, x, '새 댓글 (' + c.user.name + '): ' + saved.slice(0, 80)); });
+    var sent = to.map(function (e) { return mentionSend(e, x, stepOf(e), c, text); });
+    if (sent.length) log(x.docId, c.email, '댓글 지정 알림', sent.map(function (m) { return m.name + (m.via === 'flow' ? '(오토봇)' : m.via === 'mail' ? '(메일)' : '(' + m.info + ')'); }).join(', '));
+    var g = getDoc(x.docId, c);
+    if (sent.length) g.mentioned = sent;
+    return g;
+  }
+  /** 댓글로 지정할 수 있는 사람 = 진행 중 문서에서 지금 결재 차례(pending)인 사람 (본인 제외) */
+  function mentionable(x, st, c) {
+    if (x.status !== 'progress') return [];
+    return st.filter(function (r) { return r.status === 'pending' && r.approver !== c.email && String(r.approver || '').indexOf('@') > 0; });
+  }
+  function mentionSend(e, x, r, c, text) {
+    var name = r.approverName || e, ev = '댓글 지정';
+    var age = Math.floor((Date.now() - new Date(r.pendingAt || x.submittedAt || Date.now()).getTime()) / 86400000);
+    var url = (prop_('APP_URL') || '') + '#/doc/' + x.docId;
+    var title = '[결재 요청 댓글] ' + c.user.name + ' → ' + name;
+    var body = [name + '님, 결재 차례인 문서에 ' + c.user.name + '님이 댓글을 남겼어요.', '',
+      '문서: ' + (x.docNo || '') + ' ' + x.title,
+      (x.formName || '') + ' · 기안자 ' + (x.authorName || '') + (x.amount ? ' · ' + Number(x.amount).toLocaleString('ko-KR') + '원' : ''),
+      '내 차례: ' + (r.label || '결재') + ' · ' + (age > 0 ? age + '일째 결재 안 함' : '오늘부터'), '',
+      '댓글: ' + text, '',
+      '문서를 열어 승인·반려하거나 댓글로 답해 주세요.'].join('\n');
+    var nlog = function (ch, ok, info) { try { Db.insert('NotifyLog', { at: nowIso_(), to: e, channel: ch, event: ev, ok: ok ? 'Y' : 'N', info: String(info || '').slice(0, 200) }); } catch (er) { /* 무시 */ } };
+    if (String(Db.cfg('notifyMute', '')) === '1') { nlog('mute', true, '알림 일시 중지 중'); return { email: e, name: name, ok: false, via: 'mute', info: '알림 일시 중지' }; }
+    var info = '';
+    try {
+      var mu = Db.one('Users', 'email', e); // flowId가 없으면 이메일로 받는 사람 지정 (플로우 계정 이메일 = 회사 메일)
+      if (prop_('FLOW_API_KEY') && prop_('FLOW_BOT_ID') && mu && mu.status === 'active') {
+        var res = Notify.flowSend(mu, title, body, url);
+        nlog('flow', res.ok, res.info);
+        if (res.ok) return { email: e, name: name, ok: true, via: 'flow' };
+        info = res.info;
+      } else info = '플로우 미연결';
+    } catch (er) { info = er && er.message; nlog('flow', false, info); }
+    // 플로우로 못 보내면 메일(라이브는 구글챗)로 대신 보냄. 개인 설정과 상관없이.
+    try { Notify.send(e, title, body, url, { skipPrefs: true, event: ev }); return { email: e, name: name, ok: true, via: 'mail', info: info }; }
+    catch (er2) { return { email: e, name: name, ok: false, via: 'fail', info: er2 && er2.message }; }
   }
 
   function remove(d, c) {

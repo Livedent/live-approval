@@ -25,7 +25,7 @@ var WRITE_ACTIONS = {
   payMasterSync: 1, payMasterCreate: 1, payMasterLink: 1, certRequest: 1, certIssue: 1, sealUpload: 1, hrSet: 1,
   register: 1, save: 1, submit: 1, act: 1, bulkApprove: 1, withdraw: 1, addApprover: 1,
   comment: 1, remove: 1, lineSave: 1, lineDelete: 1, adminUpdateUser: 1, adminBulk: 1, teamSave: 1, orgSave: 1, visReset: 1, optionsImport: 1, costRun: 1, legacyImport: 1, cfgSet: 1, attachFolderSave: 1, docEdit: 1, adminUpdateUsers: 1, sampleLoad: 1, sampleClear: 1, notifyMute: 1, shipFlowSet: 1, flowDocSet: 1, mailSet: 1, dbFlush: 1, shipFinanceClean: 1, shipLineSet: 1, notifyUserSet: 1, flowMatch: 1, shipFlowTest: 1, reqFlowTest: 1, legacyCheck: 1, legacyImport: 1, legacyClear: 1, drivesSync: 1, drivesFind: 1, drivesMigrate: 1, drivesDeleteOld: 1, shipCheck: 1, shipResync: 1, shipCleanClosed: 1, shareSet: 1, prefsSave: 1, guideSave: 1, reqSave: 1, reqAct: 1, addrSave: 1, addrDelete: 1,
-  mapImport: 1, mapLink: 1, mapReqSave: 1, mapReqSet: 1, mapIgnore: 1, mapSetup: 1, stepSkipPerson: 1, userLeaveSync: 1, b2bSetup: 1, hospRun: 1, hospFormat: 1, finLastFix: 1, payMark: 1, payReopen: 1, lateAttach: 1, lateRun: 1, costMylive: 1
+  mapImport: 1, mapLink: 1, mapReqSave: 1, mapReqSet: 1, mapIgnore: 1, mapSetup: 1, stepSkipPerson: 1, userLeaveSync: 1, b2bSetup: 1, inbSetup: 1, hospRun: 1, hospFormat: 1, finLastFix: 1, payMark: 1, payReopen: 1, lateAttach: 1, lateRun: 1, costMylive: 1
 };
 
 var ROUTES = {
@@ -146,6 +146,7 @@ var ROUTES = {
   hospCheck: function (d, c) { if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다'); return Hosp.check(); },
   hospFormat: function (d, c) { if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다'); return Hosp.format(); },
   hospRun: function (d, c) { if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다'); return Hosp.run({ dry: !!d.dry, site: d.site || '' }); },
+  inbSetup: function (d, c) { if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다'); return Inb.setup(d); }, // v0.31 입고 확인: 연결 키·웹앱 주소 저장, 서식·결재선 점검
   b2bSetup: function (d, c) { if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다'); return { form: B2b.ensureForm(), approvers: B2b.approvers(), secret: !!prop_('B2B_SECRET'), portal: !!prop_('B2B_PORTAL_URL') }; }
 };
 
@@ -160,10 +161,20 @@ function doPost(e) {
   try { req = JSON.parse(e.postData.contents); } catch (x) { return json_({ ok: false, error: 'bad_request' }); }
   var lock = null, done = false;
   try {
+    if (req.action === 'inbIntake' || req.action === 'inbUpdate' || req.action === 'inbStatus') { // v0.31 입고 등록 웹앱(물류창고 거래명세서 사진)에서 오는 서버 간 호출 (server/Inb.gs)
+      if (req.action !== 'inbStatus') { lock = LockService.getScriptLock(); lock.waitLock(20000); }
+      var inb = Inb.serve(req); done = true;
+      return json_({ ok: true, data: inb });
+    }
     if (req.action === 'b2bIntake' || req.action === 'b2bStatus') { // v0.20 B2B 발주 접수함(별도 웹앱)에서 오는 서버 간 호출: 구글 로그인 대신 공유 비밀값 (server/B2b.gs)
       if (req.action === 'b2bIntake') { lock = LockService.getScriptLock(); lock.waitLock(20000); }
       var b2b = B2b.serve(req); done = true;
       return json_({ ok: true, data: b2b });
+    }
+    if (req.action === 'flowSubCreate' || req.action === 'flowSubConfig' || req.action === 'flowSubApi' || req.action === 'flowSubRotate') { // v0.32 외부 자동화(채널톡 ALF)가 플로우 하위업무를 만드는 서버 간 호출: 구글 로그인 대신 공유 비밀값 (server/FlowSub.gs)
+      lock = LockService.getScriptLock(); lock.waitLock(20000);
+      var fsub = FlowSub.serve(req); done = true;
+      return json_({ ok: true, data: fsub });
     }
     var auth = verifyToken_(req.token); PROF_.push('auth ' + (Date.now() - T0) + 'ms');
     var fn = ROUTES[req.action];
@@ -1475,6 +1486,7 @@ var Ship = (function () {
   /** 결재 엔진이 부르는 곳. ev = submit | done | reject | withdraw | edit(문서 상태에 맞춰 J 유지) */
   function onEvent(d, ev, opt) {
     if (d && d.formId === 'B2B') { if (typeof B2b !== 'undefined') B2b.onEvent(d, ev); return; } // v0.20 공동구매 발주 → 접수함에 결과 알림
+    if (d && d.formId === 'INB') { if (typeof Inb !== 'undefined') Inb.onEvent(d, ev); return; } // v0.31 입고 확인 → 입고 등록 웹앱에 결과 알림
     if (d && d.formId === 'SHP' && d.data && d.data.hosp && typeof Hosp !== 'undefined') { try { Hosp.onEvent(d, ev); } catch (e) { /* 병원 입력 시트 표시는 실패해도 결재는 그대로 */ } } // v0.26 라이브치과 병원 출고
     if (ev === 'submit' && d && d.formId === 'SHP') { try { addrTouch(d); } catch (e) { /* 주소록 사용 횟수는 실패해도 무시 */ } }
     if (ev === 'done' && d && d.formId === 'SHP' && d.orgId !== 'GUEST' && !(opt && opt.quiet)) flowDone(d); // quiet = 결재자 제외로 완료(이미 출고된 건 중복 방지) // 시트 연결과 상관없이 플로우 알림
@@ -2509,7 +2521,7 @@ var Engine = (function () {
     var tn = String(u.team || Org.teamName(u.teamId) || '').trim();
     return teams.indexOf(tn) >= 0;
   }
-  function formAllowed(f, c) { if (f.formId === 'B2B') return !!(c && c.system); return f.formId !== 'PAY' || payAllowed(c); } // B2B = 접수함 자동 상신 전용(새 문서 목록에 안 보임)
+  function formAllowed(f, c) { if (f.formId === 'B2B' || f.formId === 'INB') return !!(c && c.system); return f.formId !== 'PAY' || payAllowed(c); } // B2B = 접수함 자동 상신 전용(새 문서 목록에 안 보임)
   function payCeoEmail(name) { var u = Db.rows('Users').filter(function (x) { return x.name === name && x.status === 'active' && !isGuest(x); })[0]; return u ? u.email : ''; }
   function payCeos() { var o = {}; Object.keys(PAY_GROUPS).forEach(function (k) { o[k] = payCeoEmail(PAY_GROUPS[k].ceo); }); return o; }
   /** 지급 내역 줄 정리 + 사업장별 합계 */
@@ -3059,7 +3071,7 @@ var Engine = (function () {
   /** v0.22 결재 시작 전 수정: 기안자 본인 + 진행 중 + 아직 아무도(기안자 본인·자동 승인 제외) 승인·반려하지 않은 지출결의서·기안서·급여 지결 */
   function humanActed(x, st) { return st.some(function (r) { return (r.status === 'approved' && r.approver !== x.author && !autoStep(r)) || r.status === 'rejected'; }); }
   function preEditable(x, st, c) {
-    return x.formId !== 'SHP' && x.formId !== 'B2B' && x.source !== 'sample' && x.source !== 'legacy' && x.author === c.email && x.status === 'progress' && !humanActed(x, st);
+    return x.formId !== 'SHP' && x.formId !== 'B2B' && x.formId !== 'INB' && x.source !== 'sample' && x.source !== 'legacy' && x.author === c.email && x.status === 'progress' && !humanActed(x, st);
   }
   function preEdit(d, c, x, f) {
     var st = steps(x.docId);
@@ -3088,7 +3100,7 @@ var Engine = (function () {
   }
   function docEdit(d, c) {
     var x = doc(d.docId), f = form(x.formId);
-    if (x.formId !== 'SHP' && x.formId !== 'B2B' && x.source !== 'sample' && x.source !== 'legacy') return preEdit(d, c, x, f);
+    if (x.formId !== 'SHP' && x.formId !== 'B2B' && x.formId !== 'INB' && x.source !== 'sample' && x.source !== 'legacy') return preEdit(d, c, x, f);
     if (x.formId !== 'SHP' || x.source === 'sample' || x.source === 'legacy') throw err_('invalid', '출고요청서만 상신 후 내용을 고칠 수 있습니다 (예시 문서 제외)');
     if (x.author !== c.email && !has(c.user, 'admin')) throw err_('forbidden', '기안자나 최고관리자만 고칠 수 있습니다');
     if (x.status !== 'progress' && x.status !== 'done') throw err_('closed', '진행 중이거나 완료된 문서만 고칠 수 있습니다');
@@ -3347,42 +3359,69 @@ var Engine = (function () {
     if (!canView(x, st, c)) throw err_('forbidden', '열람 권한이 없습니다');
     var text = String(d.text || '').trim().slice(0, 2000);
     if (!text) throw err_('invalid', '내용을 입력해 주세요');
-    // v0.30 결재 차례인 사람 지정 (d.to = 이메일 목록) → 그 사람에게 플로우 오토봇으로 바로 알림
-    var cur = mentionable(x, st, c), to = [];
+    // v0.30 결재 차례인 사람 지정 → v0.33 인명부(사용 중인 사람) 누구나 지정 (d.to = 이메일 목록, 한 번에 10명까지)
+    // 지정한 사람에게 플로우 오토봇으로 바로 알림. 결재 차례인 사람이면 '결재 요청 댓글', 아니면 '전자결재 댓글'.
+    var cur = mentionable(x, st, c), ppl = activePeople(c), to = [];
     (Array.isArray(d.to) ? d.to : []).forEach(function (e) {
       e = String(e || '').trim();
       if (!e || to.indexOf(e) >= 0) return;
-      if (!cur.some(function (r) { return r.approver === e; })) throw err_('invalid', '지금 결재 차례인 사람만 지정할 수 있어요 (이미 결재했거나 아직 차례가 아니에요)');
+      if (e === c.email) throw err_('invalid', '본인은 지정할 수 없어요');
+      if (!ppl[e]) throw err_('invalid', '인명부에 없는 사람은 지정할 수 없어요 (퇴사·승인 대기 등)');
       to.push(e);
     });
+    if (to.length > 10) throw err_('invalid', '한 번에 10명까지 지정할 수 있어요');
     var stepOf = function (e) { return cur.filter(function (r) { return r.approver === e; })[0]; };
-    var saved = to.length ? to.map(function (e) { return '@' + (stepOf(e).approverName || e); }).join(' ') + ' ' + text : text;
+    var nameOf = function (e) { var r = stepOf(e); return (r && r.approverName) || (ppl[e] && ppl[e].name) || e; };
+    // 문서를 못 보는 사람을 지정하면 그 사람에게 이 문서 열람 공유(u:이메일)를 더한다 → 알림의 '바로 열기'로 바로 열림
+    var granted = to.filter(function (e) { return !canView(x, st, { email: e, user: ppl[e] }); });
+    if (granted.length) {
+      var sw = x.shareWith; if (typeof sw === 'string') { try { sw = JSON.parse(sw || '[]'); } catch (er) { sw = []; } }
+      sw = Array.isArray(sw) ? sw.slice() : [];
+      granted.forEach(function (e) { if (sw.indexOf('u:' + e) < 0) sw.push('u:' + e); });
+      Db.update('Docs', x, { shareWith: sw, updatedAt: nowIso_() });
+      log(x.docId, c.email, '열람 추가 (댓글 지정)', granted.map(nameOf).join(', '));
+    }
+    var saved = to.length ? to.map(function (e) { return '@' + nameOf(e); }).join(' ') + ' ' + text : text;
     Db.insert('Comments', { docId: x.docId, at: nowIso_(), author: c.email, authorName: c.user.name, text: saved });
     var who = {}; who[x.author] = 1; st.forEach(function (r) { who[r.approver] = 1; });
     delete who[c.email]; to.forEach(function (e) { delete who[e]; }); // 지정한 사람은 아래 오토봇 알림 하나만
     Object.keys(who).forEach(function (e) { Out.notify(e, x, '새 댓글 (' + c.user.name + '): ' + saved.slice(0, 80)); });
-    var sent = to.map(function (e) { return mentionSend(e, x, stepOf(e), c, text); });
+    var sent = to.map(function (e) { var m = mentionSend(e, x, stepOf(e), c, text, { name: nameOf(e), granted: granted.indexOf(e) >= 0, steps: st }); if (granted.indexOf(e) >= 0) m.granted = true; return m; });
     if (sent.length) log(x.docId, c.email, '댓글 지정 알림', sent.map(function (m) { return m.name + (m.via === 'flow' ? '(오토봇)' : m.via === 'mail' ? '(메일)' : '(' + m.info + ')'); }).join(', '));
     var g = getDoc(x.docId, c);
     if (sent.length) g.mentioned = sent;
     return g;
   }
-  /** 댓글로 지정할 수 있는 사람 = 진행 중 문서에서 지금 결재 차례(pending)인 사람 (본인 제외) */
+  /** 지금 결재 차례(pending)인 사람 (본인 제외). v0.33부터 지정은 인명부 누구나, 이 목록은 '결재 요청 댓글' 문구·화면 빠른 선택용 */
   function mentionable(x, st, c) {
     if (x.status !== 'progress') return [];
     return st.filter(function (r) { return r.status === 'pending' && r.approver !== c.email && String(r.approver || '').indexOf('@') > 0; });
   }
-  function mentionSend(e, x, r, c, text) {
-    var name = r.approverName || e, ev = '댓글 지정';
-    var age = Math.floor((Date.now() - new Date(r.pendingAt || x.submittedAt || Date.now()).getTime()) / 86400000);
+  var DOC_ST = { progress: '결재 중', done: '결재 완료', rejected: '반려', withdrawn: '회수' };
+  function mentionSend(e, x, r, c, text, o) {
+    o = o || {};
+    var name = (r && r.approverName) || o.name || e, ev = '댓글 지정';
     var url = (prop_('APP_URL') || '') + '#/doc/' + x.docId;
-    var title = '[결재 요청 댓글] ' + c.user.name + ' → ' + name;
-    var body = [name + '님, 결재 차례인 문서에 ' + c.user.name + '님이 댓글을 남겼어요.', '',
-      '문서: ' + (x.docNo || '') + ' ' + x.title,
-      (x.formName || '') + ' · 기안자 ' + (x.authorName || '') + (x.amount ? ' · ' + Number(x.amount).toLocaleString('ko-KR') + '원' : ''),
-      '내 차례: ' + (r.label || '결재') + ' · ' + (age > 0 ? age + '일째 결재 안 함' : '오늘부터'), '',
-      '댓글: ' + text, '',
-      '문서를 열어 승인·반려하거나 댓글로 답해 주세요.'].join('\n');
+    var head = [(x.formName || '') + ' · 기안자 ' + (x.authorName || '') + (x.amount ? ' · ' + Number(x.amount).toLocaleString('ko-KR') + '원' : '')];
+    var title, body;
+    if (r) { // 지금 결재 차례인 사람
+      var age = Math.floor((Date.now() - new Date(r.pendingAt || x.submittedAt || Date.now()).getTime()) / 86400000);
+      title = '[결재 요청 댓글] ' + c.user.name + ' → ' + name;
+      body = [name + '님, 결재 차례인 문서에 ' + c.user.name + '님이 댓글을 남겼어요.', '',
+        '문서: ' + (x.docNo || '') + ' ' + x.title].concat(head, [
+        '내 차례: ' + (r.label || '결재') + ' · ' + (age > 0 ? age + '일째 결재 안 함' : '오늘부터'), '',
+        '댓글: ' + text, '',
+        '문서를 열어 승인·반려하거나 댓글로 답해 주세요.']).join('\n');
+    } else { // v0.33 결재선 밖 사람 (인명부 누구나)
+      var now = (o.steps || []).filter(function (s) { return s.status === 'pending'; }).map(function (s) { return (s.approverName || s.approver) + '(' + (s.label || '결재') + ')'; });
+      var stx = (DOC_ST[x.status] || x.status || '') + (x.status === 'progress' && now.length ? ' · 지금 차례: ' + now.join(', ') : '');
+      title = '[전자결재 댓글] ' + c.user.name + ' → ' + name;
+      body = [name + '님, ' + c.user.name + '님이 전자결재 문서 댓글에서 ' + name + '님을 지정했어요.', '',
+        '문서: ' + (x.docNo || '') + ' ' + x.title].concat(head, [
+        '상태: ' + stx].concat(o.granted ? ['(이 댓글로 문서 열람 권한이 추가됐어요)'] : [], ['',
+        '댓글: ' + text, '',
+        '문서를 열어 확인하고 댓글로 답해 주세요.'])).join('\n');
+    }
     var nlog = function (ch, ok, info) { try { Db.insert('NotifyLog', { at: nowIso_(), to: e, channel: ch, event: ev, ok: ok ? 'Y' : 'N', info: String(info || '').slice(0, 200) }); } catch (er) { /* 무시 */ } };
     if (String(Db.cfg('notifyMute', '')) === '1') { nlog('mute', true, '알림 일시 중지 중'); return { email: e, name: name, ok: false, via: 'mute', info: '알림 일시 중지' }; }
     var info = '';
@@ -3445,7 +3484,7 @@ var Engine = (function () {
   }
 
   /** 최고관리자: 몇 가지 설정값 바꾸기 (허용된 키만) */
-  var CFG_KEYS = { shipMode: /^(one|seq)$/, expFixedLine: /^(on|off)$/, financeLine: /^([^@\s,]+@[^@\s,]+)(,\s*[^@\s,]+@[^@\s,]+)*$|^$/, financePosition: /^(first|beforeLast|last)$/, finalApprover: /^[^@\s]+@[^@\s]+$/, costMode: /^(off|preview|on)$/, costFrom: /^\d{4}-\d{2}-\d{2}$/, appVersion: /^[\w.]{1,20}$/, b2bApprovers: /^[^<>"]{0,300}$/, hospOn: /^(on|off)$/, hospSheetId: /^[\w-]{20,80}$|^$/, hospTimes: /^\d{2}:\d{2}(,\s*\d{2}:\d{2})*$/, hospLine: /^[^<>"]{0,300}$/ }; // v0.26 hosp* = 라이브치과 병원 출고 자동 상신(Hosp.gs) // b2bApprovers = 공동구매 발주 결재자(이름·이메일 쉼표, 비면 오미리,장재권)
+  var CFG_KEYS = { shipMode: /^(one|seq)$/, expFixedLine: /^(on|off)$/, financeLine: /^([^@\s,]+@[^@\s,]+)(,\s*[^@\s,]+@[^@\s,]+)*$|^$/, financePosition: /^(first|beforeLast|last)$/, finalApprover: /^[^@\s]+@[^@\s]+$/, costMode: /^(off|preview|on)$/, costFrom: /^\d{4}-\d{2}-\d{2}$/, appVersion: /^[\w.]{1,20}$/, b2bApprovers: /^[^<>"]{0,300}$/, hospOn: /^(on|off)$/, hospSheetId: /^[\w-]{20,80}$|^$/, hospTimes: /^\d{2}:\d{2}(,\s*\d{2}:\d{2})*$/, hospLine: /^[^<>"]{0,300}$/, inbLine: /^[^<"]{0,300}$/ }; // v0.26 hosp* = 라이브치과 병원 출고 자동 상신(Hosp.gs) // b2bApprovers = 공동구매 발주 결재자(이름·이메일 쉼표, 비면 오미리,장재권)
   function cfgSet(d, c) {
     if (!has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다');
     var k = String(d.key || ''), v = String(d.value == null ? '' : d.value).trim();
@@ -3686,7 +3725,7 @@ var Out = (function () {
     return sub(sub(root(), '_첨부'), ym());
   }
   /** 구글 드라이브·문서 링크만 허용 */
-  var LINK_HOSTS = ['drive.google.com', 'docs.google.com', 'sheets.google.com', 'slides.google.com', 'forms.google.com'];
+  var LINK_HOSTS = ['drive.google.com', 'docs.google.com', 'sheets.google.com', 'slides.google.com', 'forms.google.com', 'script.google.com']; // script.google.com = 사내 웹앱(입고 등록 품번 확인 화면 등)
   function cleanLink(f) {
     var url = String(f.url || '').trim();
     var m = /^https:\/\/([a-z0-9.-]+)\/[^\s]*$/i.exec(url);
@@ -5631,4 +5670,225 @@ var Hosp = (function () {
   }
 
   return { run: run, tick: tick, onEvent: onEvent, check: check, format: format, telOf: telOf, sites: sites, approvers: approvers, AUTHOR: AUTHOR, _hook: function (f) { bookHook = f; } };
+})();
+
+// ===== Inb.gs =====
+/**
+ * 입고 확인 (물류창고 거래명세서 사진 → 입고 등록 웹앱 → 전자결재 자동 상신) (v0.31, 2026-12-18)
+ *
+ * - 창고 담당자가 입고 등록 웹앱(별도 Apps Script, 스킬 inbound-photo-intake)에서 이름·날짜·검수 결과를 고르고
+ *   거래명세서를 찍어 올리면, 웹앱이 사진을 읽고 이카운트 품번을 검증한 뒤 inbIntake로 이 서버를 부른다.
+ * - 기안자 = 시스템('inbound-intake', 사람 아님). 결재선 = Config inbLine (비면 '최성민>이재명>최정우').
+ *   '>' = 다음 단계(차례대로), ',' = 같은 단계 안에서 누구든 한 명(OR). 이름 또는 이메일.
+ *   이재명은 전결(decide) 권한이 있어 자기 차례에 전결하면 대표 단계는 생략되고 완료된다(Engine.act).
+ * - inbUpdate: 진행 중 문서의 품목표·검증 결과를 웹앱의 '품번 확인' 화면이 고칠 때. 처리 이력 '품번 확인'.
+ * - 완료·반려·반려 취소·회수는 웹앱(Script Property INB_PORTAL_URL)에 바로 알린다. 실패해도 웹앱이 10분마다 inbStatus로 맞춘다.
+ * - 서버 간 호출은 Script Property INB_SECRET(공유 비밀값). 구글 로그인 없음.
+ * - '새 문서' 서식 목록에는 나오지 않는다(Engine.formAllowed: 시스템만 작성).
+ */
+var Inb = (function () {
+  var AUTHOR = 'inbound-intake', FORM = 'INB', MAX_JSON = 40000;
+  var DEFAULT_LINE = '최성민>이재명>최정우';
+  var FIELDS = [
+    { key: 'inDate', label: '입고일', type: 'text', required: true },
+    { key: 'partner', label: '거래처 (명세서 공급자)', type: 'text' },
+    { key: 'checker', label: '검수자 (물류창고)', type: 'text', required: true },
+    { key: 'result', label: '검수 결과', type: 'text', required: true },
+    { key: 'memo', label: '이상 내용', type: 'textarea' },
+    { key: 'total', label: '명세서 합계', type: 'money' },
+    { key: 'summary', label: '이카운트 품번 검증', type: 'text' },
+    { key: 'warn', label: '확인 필요', type: 'textarea' },
+    { key: 'lines', label: '입고 품목 (거래명세서 → 이카운트 품번)', type: 'table', columns: [
+      { key: 'no', label: '줄' }, { key: 'item', label: '명세서 품명' }, { key: 'spec', label: '규격' }, { key: 'qty', label: '수량' },
+      { key: 'price', label: '단가', money: true }, { key: 'amount', label: '금액', money: true },
+      { key: 'code', label: '이카운트 품번' }, { key: 'name', label: '이카운트 품목명' }, { key: 'po', label: '발주 잔량' }, { key: 'check', label: '검증' }
+    ] },
+    { key: 'receipt', label: '접수번호', type: 'text', required: true },
+    { key: 'fixUrl', label: '품번 확인·수정 화면', type: 'text' }
+  ];
+  var GUIDE = '물류창고 담당자가 거래명세서를 찍어 올리면 자동으로 작성되는 입고 확인 문서입니다. 사진 원본은 첨부 링크에 있습니다. 첫 결재자는 이카운트 품번 검증 결과를 확인하고, "확인 필요" 줄은 첨부의 [품번 확인·수정 화면]에서 품번을 고른 뒤 승인해 주세요(고른 품번은 다음 입고부터 자동으로 맞춰집니다). 전결 권한자는 자기 차례에 전결로 끝낼 수 있습니다.';
+  var SEED = { formId: FORM, name: '입고 확인', kind: '입고', active: 'Y', order: 91, financeCoop: '', attach: 'optional', amountField: 'total', guide: GUIDE, fields: FIELDS, defaultLine: [] };
+
+  function cut(v, n) { return String(v == null ? '' : v).trim().slice(0, n); }
+  function money(v) { var s = String(v == null ? '' : v).replace(/[^\d.-]/g, ''); return s === '' || isNaN(Number(s)) ? '' : s; }
+
+  /** 서식 행이 없으면 만들고, 있으면 칸·안내만 맞춘다 */
+  function ensureForm() {
+    var f = Db.one('Forms', 'formId', FORM);
+    if (!f) { Db.insert('Forms', SEED); return 'created'; }
+    if (JSON.stringify(f.fields) !== JSON.stringify(FIELDS) || f.guide !== GUIDE || !truthy_(f.active) || f.amountField !== SEED.amountField) {
+      Db.update('Forms', f, { fields: FIELDS, guide: GUIDE, active: 'Y', name: SEED.name, kind: SEED.kind, amountField: SEED.amountField });
+      return 'updated';
+    }
+    return 'ok';
+  }
+
+  /** 결재선: Config inbLine '최성민>이재명>최정우' → [{label, mode, approvers}] (사용 중인 회사 사람만, 같은 사람은 앞 단계 한 번만) */
+  function lineCfg() {
+    var raw = String(Db.cfg('inbLine', '') || DEFAULT_LINE);
+    var users = Db.rows('Users').filter(function (u) { return u.status === 'active' && !Org.isGuest(u); });
+    var seen = {}, out = [], missing = [];
+    var groups = raw.split('>').map(function (s) { return s.split(/[,\n]+/).map(function (w) { return w.trim(); }).filter(String); }).filter(function (g) { return g.length; });
+    groups.forEach(function (names) {
+      var ap = [];
+      names.forEach(function (w) {
+        var hit = users.filter(function (u) { return String(u.email).toLowerCase() === w.toLowerCase() || u.name === w; });
+        if (!hit.length) { missing.push(w); return; }
+        hit.forEach(function (u) { if (!seen[u.email]) { seen[u.email] = 1; ap.push(u.email); } });
+      });
+      if (ap.length) out.push({ approvers: ap });
+    });
+    out.forEach(function (s, i) {
+      var ceo = s.approvers.some(function (e) { var u = Db.one('Users', 'email', e) || {}; return Engine._has(u, 'ceo') || String(u.title || '') === '대표'; });
+      s.label = i === 0 && out.length > 1 ? '확인' : (ceo ? '대표' : '결재');
+      s.mode = s.approvers.length > 1 ? 'OR' : 'AND';
+    });
+    return { line: out, missing: missing, raw: raw };
+  }
+
+  /** 시스템 기안자 실행 정보. 사업장·부서는 첫 결재자를 따른다(문서번호 머리말·열람 범위) */
+  function sysCtx(first) {
+    var u0 = Db.one('Users', 'email', first) || {};
+    var user = { email: AUTHOR, name: '입고 등록 (물류창고)', company: u0.company || '', team: u0.team || '', title: '', isLeader: '', roles: '', status: 'active', orgId: u0.orgId || '', teamId: u0.teamId || '', notify: {} };
+    return { email: AUTHOR, name: user.name, user: user, system: true };
+  }
+
+  function checkSecret(req) {
+    var s = prop_('INB_SECRET');
+    if (!s || String(req.secret || '') !== s) throw err_('forbidden', '입고 등록 연결 키가 맞지 않습니다');
+  }
+
+  function findByReceipt(receipt) {
+    if (!receipt) return null;
+    return Db.rows('Docs').filter(function (x) { return x.formId === FORM && x.status !== 'deleted' && (x.data || {}).receipt === receipt; })[0] || null;
+  }
+
+  function normLines(arr) {
+    return (Array.isArray(arr) ? arr : []).slice(0, 200).map(function (r, i) {
+      r = r || {};
+      return { no: cut(r.no || (i + 1), 6), item: cut(r.item, 120), spec: cut(r.spec, 60), qty: cut(r.qty, 14).replace(/[^\d.,-]/g, '').replace(/,/g, ''),
+        price: money(r.price), amount: money(r.amount), code: cut(r.code, 40), name: cut(r.name, 120), po: cut(r.po, 20), check: cut(r.check, 80) };
+    }).filter(function (r) { return r.item || r.code || r.qty; });
+  }
+  /** 검증 결과가 '일치'로 시작하지 않는 줄 수 */
+  function needCount(lines) { return lines.filter(function (r) { return !/^일치/.test(r.check || ''); }).length; }
+  function mmdd(s) { s = String(s || ''); return /^\d{4}-\d{2}-\d{2}/.test(s) ? Number(s.slice(5, 7)) + '/' + Number(s.slice(8, 10)) : s; }
+  function titleOf(data) {
+    var n = (data.lines || []).length, need = needCount(data.lines || []);
+    var parts = [data.partner || '거래처 확인 필요', mmdd(data.inDate), n ? n + '품목' : '품목 인식 안 됨'];
+    if (data.result && data.result !== '이상없음') parts.push(data.result);
+    if (n && need) parts.push('품번 확인 ' + need);
+    return ('[입고] ' + parts.filter(String).join(' · ')).slice(0, 200);
+  }
+  function fitLines(data) {
+    var total = data.lines.length, more = '';
+    while (data.lines.length > 1 && JSON.stringify(data.lines).length > MAX_JSON) data.lines.pop(); // 시트 한 칸 한도(5만 자) 안으로
+    if (data.lines.length < total) more = '문서에는 ' + data.lines.length + '줄까지만 넣었습니다. 나머지 ' + (total - data.lines.length) + '줄은 입고 등록 시트에서 확인해 주세요.';
+    if (more) data.warn = (data.warn ? data.warn + '\n' : '') + more;
+  }
+
+  /** 입고 등록 웹앱 → 문서 자동 상신. 같은 접수번호로 다시 오면 새로 만들지 않고 기존 문서를 돌려준다(재시도 안전) */
+  function intake(req) {
+    var d = req.data || {}, receipt = cut(d.receipt, 60);
+    if (!receipt) throw err_('invalid', '접수번호가 없습니다');
+    ensureForm();
+    var old = findByReceipt(receipt);
+    if (old) return info(old);
+    var lc = lineCfg();
+    if (!lc.line.length) throw err_('invalid', '결재자(Config inbLine)가 전자결재 사용자에 없습니다: ' + lc.raw);
+    var result = /있음|이상/.test(String(d.result || '')) && !/없음/.test(String(d.result || '')) ? '이상있음' : '이상없음';
+    var data = { inDate: cut(d.inDate, 10) || Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyy-MM-dd'), partner: cut(d.partner, 60), checker: cut(d.checker, 40) || '물류창고',
+      result: result, memo: cut(d.memo, 2000), total: money(d.total), summary: cut(d.summary, 300), warn: cut(d.warn, 3000), lines: normLines(d.lines), receipt: receipt, fixUrl: cut(d.fixUrl, 500) };
+    if (!data.lines.length) data.warn = ('사진에서 품목을 읽지 못했습니다. 첨부 사진을 보고 품번 확인 화면에서 품목을 넣어 주세요.\n' + data.warn).trim();
+    fitLines(data);
+    var files = [];
+    (Array.isArray(d.files) ? d.files : []).slice(0, 15).forEach(function (f) {
+      if (f && /^https:\/\/(drive|docs)\.google\.com\//.test(String(f.url || ''))) files.push({ kind: 'link', url: String(f.url), name: cut(f.name, 120) || '거래명세서 사진' });
+    });
+    if (/^https:\/\/script\.google\.com\//.test(data.fixUrl)) files.push({ kind: 'link', url: data.fixUrl, name: '품번 확인·수정 화면 (입고 등록)' });
+    var c = sysCtx(lc.line[0].approvers[0]);
+    var g = Engine.submit({ formId: FORM, title: titleOf(data), data: data, files: files, cc: [], line: lc.line }, c);
+    return info(Db.one('Docs', 'docId', g.doc.docId));
+  }
+
+  /** 품번 확인 화면에서 고친 품목표·검증 결과를 문서에 반영 (진행 중 문서만) */
+  function update(req) {
+    var d = req.data || {};
+    var x = findByReceipt(cut(d.receipt, 60)) || (d.docId ? Db.one('Docs', 'docId', d.docId) : null);
+    if (!x || x.formId !== FORM) throw err_('not_found', '입고 확인 문서를 찾을 수 없습니다');
+    if (x.status !== 'progress') throw err_('closed', '결재가 끝난 문서는 고칠 수 없습니다 (' + x.status + ')');
+    var data = JSON.parse(JSON.stringify(x.data || {})), changed = [];
+    if (d.lines) { data.lines = normLines(d.lines); changed.push('품목 ' + data.lines.length + '줄'); }
+    ['partner', 'summary', 'warn'].forEach(function (k) { if (d[k] !== undefined) { var v = cut(d[k], k === 'warn' ? 3000 : 300); if (v !== (data[k] || '')) { data[k] = v; changed.push(k); } } });
+    if (d.total !== undefined) data.total = money(d.total);
+    if (data.lines && data.lines.length && data.warn) { // 품목을 사람이 넣었으면 '품목을 읽지 못했다'·'자동 읽기 연결 전' 안내는 지운다
+      var w2 = String(data.warn).split('\n').filter(function (l) { return !/^사진에서 품목을 읽지 못했습니다|^사진 자동 읽기/.test(l); }).join('\n');
+      if (w2 !== data.warn) { data.warn = w2; changed.push('warn'); }
+    }
+    fitLines(data);
+    var t = nowIso_();
+    Db.update('Docs', x, { data: data, title: titleOf(data), amount: data.total === '' ? '' : Number(data.total), updatedAt: t });
+    Db.insert('History', { docId: x.docId, at: t, actor: AUTHOR, action: '품번 확인', detail: (cut(d.by, 40) || '입고 등록') + ' · ' + (data.summary || changed.join(', ')) });
+    return info(Db.one('Docs', 'docId', x.docId));
+  }
+
+  /** 문서 결과 요약 (웹앱에 넘기는 값) */
+  function info(x) {
+    var st = Db.find('Steps', 'docId', x.docId);
+    var acted = st.filter(function (r) { return (r.status === 'approved' || r.status === 'rejected') && r.approver !== x.author; })
+      .sort(function (a, b) { return String(a.actedAt || '').localeCompare(String(b.actedAt || '')); });
+    var last = acted[acted.length - 1];
+    var pend = st.filter(function (r) { return r.status === 'pending'; }).map(function (r) { return r.approverName; });
+    var url = prop_('APP_URL') ? prop_('APP_URL') + '#/doc/' + x.docId : '';
+    var decided = st.some(function (r) { return /^\[전결\]/.test(String(r.comment || '')); });
+    return { receipt: (x.data || {}).receipt || '', docId: x.docId, docNo: x.docNo, url: url, status: x.status, decided: decided,
+      byName: last ? last.approverName : '', by: last ? last.approver : '', at: last ? (last.actedAt || '') : '', comment: last ? String(last.comment || '') : '',
+      pending: pend, doneAt: x.doneAt || '' };
+  }
+
+  /** 웹앱이 상태를 물을 때: receipts 또는 docIds */
+  function status(req) {
+    var d = req.data || {}, want = {}, out = [];
+    (d.receipts || []).forEach(function (k) { want['r:' + k] = 1; });
+    (d.docIds || []).forEach(function (k) { want['d:' + k] = 1; });
+    Db.rows('Docs').forEach(function (x) {
+      if (x.formId !== FORM) return;
+      if (want['d:' + x.docId] || want['r:' + (x.data || {}).receipt]) out.push(info(x));
+    });
+    return { items: out };
+  }
+
+  /** 서버 간 호출 입구 (Code.gs doPost가 로그인 확인 전에 넘김) */
+  function serve(req) {
+    checkSecret(req);
+    if (req.action === 'inbIntake') return intake(req);
+    if (req.action === 'inbUpdate') return update(req);
+    if (req.action === 'inbStatus') return status(req);
+    throw err_('unknown_action', '알 수 없는 요청입니다');
+  }
+
+  /** 결재 결과를 웹앱에 바로 알림 (Ship.onEvent에서 부름). 실패해도 결재는 그대로, 웹앱이 10분마다 다시 맞춤 */
+  function onEvent(d, ev) {
+    if (!d || d.formId !== FORM) return;
+    if (['done', 'reject', 'unreject', 'withdraw'].indexOf(ev) < 0) return;
+    var url = prop_('INB_PORTAL_URL');
+    if (!url) return;
+    try {
+      UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+        payload: JSON.stringify({ action: 'inbDecision', secret: prop_('INB_SECRET'), items: [info(d)] }) });
+    } catch (e) { console.error('inb push', e); }
+  }
+
+  /** 최고관리자 설정·점검: {secret?, portalUrl?} 를 주면 스크립트 속성에 저장(값은 돌려주지 않음) */
+  function setup(d) {
+    d = d || {};
+    var P = PropertiesService.getScriptProperties();
+    if (d.secret) { if (String(d.secret).length < 24) throw err_('invalid', '연결 키는 24자 이상'); P.setProperty('INB_SECRET', String(d.secret)); }
+    if (d.portalUrl) { if (!/^https:\/\/script\.google\.com\/\S+\/exec$/.test(String(d.portalUrl))) throw err_('invalid', '웹앱 주소(/exec) 형식이 아닙니다'); P.setProperty('INB_PORTAL_URL', String(d.portalUrl)); }
+    var lc = lineCfg();
+    return { form: ensureForm(), line: lc.line.map(function (s) { return { label: s.label, mode: s.mode, names: s.approvers.map(function (e) { return (Db.one('Users', 'email', e) || {}).name || e; }) }; }), missing: lc.missing,
+      secret: !!prop_('INB_SECRET'), portal: !!prop_('INB_PORTAL_URL') };
+  }
+
+  return { ensureForm: ensureForm, lineCfg: lineCfg, serve: serve, onEvent: onEvent, info: info, setup: setup, AUTHOR: AUTHOR, FORM: FORM };
 })();

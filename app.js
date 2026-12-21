@@ -657,10 +657,26 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
       ${paHtml}`;
   }
   // v0.30 댓글 지정 알림: 지금 결재 차례인 사람(본인 제외)을 골라 댓글 → 오토봇 알림
+  // v0.33 인명부 누구나: 결재 차례인 사람은 바로 고르고, 다른 사람은 [＋ 사람 지정] 또는 댓글 칸에 '@'를 쳐서 인명부에서 찾기 (모든 상태의 문서)
   function cmtWho(g) { const me = S.boot.me.email; return g.doc.status === 'progress' ? g.steps.filter(r => r.status === 'pending' && r.approver !== me && String(r.approver).includes('@')) : []; }
   function cmtToHtml(g) {
-    const w = cmtWho(g); if (!w.length) return '';
-    return `<div class="cmt-to"><span class="cmt-to-h">${icon('bell')} 결재 차례인 사람에게 오토봇 알림</span>${w.map(r => { const n = dleft(r.pendingAt); return `<label class="cmt-tg"><input type="checkbox" name="cmt-to" value="${esc(r.approver)}"><b>@${esc(r.approverName)}</b><small>${esc(r.label)} · ${n > 0 ? n + '일째' : '오늘부터'}</small></label>`; }).join('')}<small class="sub">고른 사람에게 이 댓글이 플로우 오토봇 메시지로 바로 가요.</small></div>`;
+    const w = cmtWho(g);
+    return `<div class="cmt-to" id="cmt-to"><span class="cmt-to-h">${icon('bell')} 댓글로 알릴 사람 (플로우 오토봇)</span>${w.map(r => { const n = dleft(r.pendingAt); return `<label class="cmt-tg"><input type="checkbox" name="cmt-to" value="${esc(r.approver)}"><b>@${esc(r.approverName)}</b><small>${esc(r.label)} · ${n > 0 ? n + '일째' : '오늘부터'}</small></label>`; }).join('')}<button type="button" class="btn sm cmt-add" data-a="cmt-pick">＋ 사람 지정</button><small class="sub">${w.length ? '결재 차례인 사람은 바로 고르고, ' : ''}누구든 [＋ 사람 지정]이나 댓글 칸에 @를 쳐서 인명부에서 찾아요. 고른 사람에게 이 댓글이 오토봇 메시지로 바로 가고, 문서를 못 보는 사람은 열람 권한이 함께 추가돼요.</small></div>`;
+  }
+  /** 인명부에서 고른 사람을 댓글 지정 칩으로 (이미 있으면 체크만) */
+  function cmtAddTo(e) {
+    const box = document.querySelector('#panel #cmt-to'); if (!box || !e) return;
+    const have = [...box.querySelectorAll('input[name="cmt-to"]')].find(x => x.value === e);
+    if (have) { have.checked = true; return; }
+    const p = person(e), l = document.createElement('label'); l.className = 'cmt-tg';
+    l.innerHTML = `<input type="checkbox" name="cmt-to" value="${esc(e)}" checked><b>@${esc(p.name)}</b><small class="tm">${esc([p.team, p.title].filter(Boolean).join(' '))}</small>`;
+    box.insertBefore(l, box.querySelector('.cmt-add'));
+  }
+  async function cmtPick() {
+    const me = S.boot.me.email, on = [...document.querySelectorAll('#panel input[name="cmt-to"]:checked')].map(x => x.value);
+    const e = await pickPerson('댓글로 알릴 사람 (인명부)', [me, ...on]);
+    if (e) cmtAddTo(e);
+    return e;
   }
   function cmtText(t) { return esc(t).replace(/^((?:@[^\s@]+ )+)/, m => `<b class="mtn">${m.trim()}</b> `); }
   function renderDoc() { $('#panel').innerHTML = docHtml(S.doc, false); }
@@ -2253,7 +2269,21 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
       if (!e) return;
       afterAct(await run(() => api('addApprover', { docId: S.doc.doc.docId, email: e, label: '승인', at: 'next' })), '결재자를 추가했습니다');
     },
-    comment: async b => { const t = $('#cmt').value.trim(), to = [...document.querySelectorAll('#panel input[name="cmt-to"]:checked')].map(x => x.value); if (!t) { if (to.length) toast('알릴 내용을 댓글 칸에 적어 주세요'); return; } const r = await run(() => api('comment', { docId: S.doc.doc.docId, text: t, to }), b); const m = (r && r.mentioned) || []; afterAct(r, m.length ? '댓글 등록 · ' + m.map(x => x.name + (x.via === 'flow' ? ' 오토봇 알림 보냄' : x.via === 'mail' ? ' 메일 알림 보냄(플로우 미연결)' : ' 알림 실패')).join(', ') : '댓글을 등록했습니다'); },
+    comment: async b => {
+      const t = $('#cmt').value.trim(), to = [...new Set([...document.querySelectorAll('#panel input[name="cmt-to"]:checked')].map(x => x.value))];
+      if (!t) { if (to.length) toast('알릴 내용을 댓글 칸에 적어 주세요'); return; }
+      if (to.length > 10) return toast('한 번에 10명까지 지정할 수 있어요', true);
+      // 비공개 문서에 결재선·참조·공유 밖 사람을 지정하면 열람 권한이 추가된다는 것을 한 번 확인
+      const g = S.doc, d = g.doc, sh = g.share || {};
+      if (sh.visibility === 'private') {
+        const known = new Set([d.author, ...g.steps.map(r => r.approver), ...(d.cc || []), ...(sh.with || []).filter(w => String(w.key).startsWith('u:')).map(w => w.key.slice(2))]);
+        const out = to.filter(e => !known.has(e));
+        if (out.length && await ask('비공개 문서예요', { input: false, ok: '열람 추가하고 보내기', text: out.map(e => person(e).name).join(', ') + '님이 이 문서를 못 볼 수 있어요. 보내면 열람 권한이 함께 추가돼요 (처리 이력에 남아요).' }) === null) return;
+      }
+      const r = await run(() => api('comment', { docId: d.docId, text: t, to }), b); const m = (r && r.mentioned) || [];
+      afterAct(r, m.length ? '댓글 등록 · ' + m.map(x => x.name + (x.via === 'flow' ? ' 오토봇 알림 보냄' : x.via === 'mail' ? ' 메일 알림 보냄(플로우 미연결)' : ' 알림 실패') + (x.granted ? '(열람 추가)' : '')).join(', ') : '댓글을 등록했습니다');
+    },
+    'cmt-pick': () => cmtPick(),
     // v0.29 후발행 증빙: 작성 화면 토글 / 문서의 링크 추가 / 댓글 옆 [증빙 첨부]
     'py-later': b => { const r = S.cmp && S.cmp.data.payees[+b.dataset.i]; if (!r) return; r.later = !r.later; drawFields(); if (r.later) toast('후발행: 첨부 없이 상신할 수 있어요. 상신 뒤 문서에서 증빙을 추가하세요'); },
     'late-link': async b => {
@@ -2622,6 +2652,14 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     if (row) location.hash = '#/doc/' + row.dataset.doc;
   });
   document.addEventListener('input', e => { if (e.target.dataset && e.target.dataset.rqf === 'q') { S.rq.f.q = e.target.value.trim(); drawReqs(); } });
+  // v0.33 댓글 칸에 '@'(맨 앞 또는 띄어쓴 뒤)를 치면 인명부에서 사람 고르기 → 고르면 '@'는 지우고 지정 칩으로
+  document.addEventListener('input', async e => {
+    const el = e.target; if (el.id !== 'cmt' || e.data !== '@' || !el.closest('#panel') || !document.querySelector('#panel #cmt-to')) return;
+    const at = el.selectionStart - 1; if (at < 0 || el.value[at] !== '@' || (at > 0 && !/\s/.test(el.value[at - 1]))) return;
+    const pick = await cmtPick();
+    if (pick && el.value[at] === '@') { el.value = el.value.slice(0, at) + el.value.slice(at + 1); el.setSelectionRange(at, at); }
+    el.focus();
+  });
   document.addEventListener('change', e => {
     if (e.target.dataset && e.target.dataset.lf != null && S.doc) { const list = Array.from(e.target.files || []); e.target.value = ''; if (list.length) lateSend(+e.target.dataset.lf, list, [], '', null); return; } // v0.29 후발행 증빙 파일·사진
     if (e.target.dataset && e.target.dataset.rqf && e.target.dataset.rqf !== 'q') { S.rq.f[e.target.dataset.rqf] = e.target.value; drawReqs(); return; }

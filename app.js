@@ -1644,7 +1644,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
   function closeReq() { S.req = null; closePanel(); if (S.view === 'requests') drawReqs(); }
   function renderReq() {
     const g = S.req, r = g.req, ver = (S.boot.config2 && S.boot.config2.appVersion) || '';
-    const tl = g.logs.map(l => `<li class="tl-${l.action === '댓글' ? 'c' : 's'}"><div><b>${esc(l.byName)}</b> <span>${esc(l.action)}</span>${l.to ? ` ${l.from ? rsBadge(l.from) + ' → ' : ''}${rsBadge(l.to)}` : ''}<small>${dtm(l.at)}</small></div>${l.note ? `<p>${esc(l.note)}</p>` : ''}</li>`).join('');
+    const tl = g.logs.map(l => `<li class="tl-${l.action === '댓글' ? 'c' : l.action === '개선완료 공유' ? 'd' : 's'}"><div><b>${esc(l.byName)}</b> <span>${esc(l.action)}</span>${l.to ? ` ${l.from ? rsBadge(l.from) + ' → ' : ''}${rsBadge(l.to)}` : ''}<small>${dtm(l.at)}</small></div>${l.note ? `<p>${cmtText(l.note)}</p>` : ''}</li>`).join('');
     const people = S.boot.people.filter(p => p.company !== '게스트');
     const mgr = g.canManage ? `<h4>처리 (관리자·재무)</h4><div class="mgr">
         <div class="two"><label class="fl"><span>상태</span><select id="rq-st">${RQ_ST.map(t => `<option ${t === r.status ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
@@ -1658,9 +1658,28 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
         ${r.status === '반영완료' ? `<div class="rdone"><b>반영 완료 · ${esc(r.release)} · ${day(r.resolvedAt)}</b><p>${esc(r.response)}</p>${r.guideId ? `<a href="#/rules/${esc(r.guideId)}">규칙·매뉴얼에서 보기 ›</a>` : ''}</div>` : (r.response ? `<div class="rnote"><b>답변</b><p>${esc(r.response)}</p></div>` : '')}
         ${mgr}
         <h4>처리 이력 ${g.logs.length}</h4><ul class="tl">${tl}</ul>
-        <div class="cmt-in"><textarea id="rq-cmt" rows="1" placeholder="댓글 입력"></textarea><button class="btn sm" data-a="rq-comment">등록</button></div></div>
+        ${rqToHtml(g)}<div class="cmt-in"><textarea id="rq-cmt" rows="2" placeholder="댓글 입력 (@를 치면 알릴 사람 고르기)"></textarea><button class="btn sm" data-a="rq-comment">등록</button></div></div>
       <div class="pa">${g.canWithdraw ? '<button class="btn bad" data-a="rq-withdraw">요청 취하</button>' : ''}${g.canEdit ? '<button class="btn" data-a="rq-edit">수정</button>' : ''}</div>`;
     const sel = $('#rq-st'); if (sel) sel.onchange = () => { $('#rq-relw').style.display = sel.value === '반영완료' ? 'block' : 'none'; };
+    const dn = $('#rq-done'); if (dn) dn.onchange = () => {
+      if (dn.checked) { const q = [...document.querySelectorAll('#panel input[name="cmt-to"]')].find(x => x.value === r.requester); if (q) q.checked = true; }
+      $('#rq-cmt').placeholder = dn.checked ? '반영한 내용·업데이트 사항 (알릴 사람에게 개선 완료 알림)' : '댓글 입력 (@를 치면 알릴 사람 고르기)';
+      const bt = $('#panel [data-a="rq-comment"]'); if (bt) bt.textContent = dn.checked ? '완료 공유' : '등록';
+    };
+  }
+  // v0.38 개선 요청 댓글: 알릴 사람(요청자·담당·댓글 쓴 사람 바로 고르기 + 인명부 @) → 오토봇, 관리자·재무는 '개선완료로 공유'
+  function rqWho(g) {
+    const me = S.boot.me.email, r = g.req, out = [], seen = {};
+    const add = (e, tag) => { if (!e || e === me || seen[e] || !S.boot.people.some(p => p.email === e)) return; seen[e] = 1; out.push({ e, tag }); };
+    add(r.requester, '요청자');
+    const as = r.assignee && S.boot.people.find(p => p.name === r.assignee); if (as) add(as.email, '담당');
+    g.logs.forEach(l => { if (l.action === '댓글' || l.action === '개선완료 공유') add(l.by, '댓글'); });
+    g.logs.forEach(l => { const m = String(l.note || '').match(/^((?:@[^\s@]+ )+)/); if (m) m[1].trim().split(/\s+/).forEach(x => { const p = S.boot.people.find(q => '@' + q.name === x); if (p) add(p.email, '지정했던 사람'); }); });
+    return out.slice(0, 8);
+  }
+  function rqToHtml(g) {
+    const r = g.req, w = rqWho(g);
+    return `<div class="cmt-to" id="cmt-to"><span class="cmt-to-h">${icon('bell')} 댓글로 알릴 사람 (플로우 오토봇)</span>${w.map(x => `<label class="cmt-tg"><input type="checkbox" name="cmt-to" value="${esc(x.e)}"><b>@${esc(person(x.e).name)}</b><small class="tm">${esc(x.tag)}</small></label>`).join('')}<button type="button" class="btn sm cmt-add" data-a="cmt-pick">＋ 사람 지정</button><small class="sub">고른 사람에게 이 댓글이 오토봇 메시지로 바로 가요. 다른 사람은 [＋ 사람 지정]이나 댓글 칸에 @를 쳐서 인명부에서 찾아요.</small>${g.canManage ? `<label class="rq-done"><input type="checkbox" id="rq-done"><b>개선완료로 공유</b><small>${r.status === '반영완료' ? "업데이트 내용을 '개선 완료' 알림으로 보내요" : '상태가 반영완료로 바뀌고 이 댓글이 반영 내용이 돼요 (요청자에게도 알림)'}</small></label>` : ''}</div>`;
   }
   function reqSheet(x) {
     x = x || { reqId: '', title: '', type: '개선', area: '지출결의서', priority: '보통', body: '' };
@@ -2548,7 +2567,17 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
       if (!g) return; S.req = g; renderReq(); toast('저장했어요. 이력에 남았습니다');
       const l = await run(() => api('requests')); if (l) { S.rq.items = l.items; S.boot.requests = l.summary; refreshReqBadge(); drawReqs(); }
     },
-    'rq-comment': async b => { const t = $('#rq-cmt').value.trim(); if (!t) return; const g = await run(() => api('reqAct', { reqId: S.req.req.reqId, op: 'comment', note: t }), b); if (g) { S.req = g; renderReq(); toast('댓글을 등록했어요'); } },
+    'rq-comment': async b => {
+      const t = $('#rq-cmt').value.trim(); if (!t) return toast('댓글 내용을 입력해 주세요', true);
+      const r = S.req.req, to = [...document.querySelectorAll('#panel input[name="cmt-to"]:checked')].map(x => x.value);
+      const dn = $('#rq-done'), done = !!(dn && dn.checked), rel = ($('#rq-rel') && $('#rq-rel').value.trim()) || r.release || '';
+      if (done && r.status !== '반영완료' && await ask('개선완료로 공유할까요?', { input: false, ok: '반영완료로 공유', text: "상태가 '" + r.status + "' → '반영완료'" + (rel ? '(' + rel + ')' : '') + '로 바뀌고 이 댓글이 반영 내용으로 남아요.' + (to.length ? ' 고른 ' + to.length + '명에게 개선 완료 알림이 가요.' : '') }) === null) return;
+      const g = await run(() => api('reqAct', { reqId: r.reqId, op: 'comment', note: t, to, done, release: rel }), b); if (!g) return;
+      S.req = g; renderReq();
+      const m = g.mentioned || [];
+      toast((done ? '개선완료로 공유했어요' : '댓글을 등록했어요') + (m.length ? ' · ' + m.map(x => x.name + (x.via === 'flow' ? ' 오토봇 알림' : x.via === 'mail' ? ' 메일 알림(플로우 미연결)' : ' 알림 못 보냄')).join(', ') : ''));
+      if (done) { const l = await run(() => api('requests')); if (l) { S.rq.items = l.items; S.boot.requests = l.summary; refreshReqBadge(); drawReqs(); } }
+    },
     'rq-withdraw': async b => {
       const v = await ask('요청을 취하할까요?', { input: false, ok: '취하', bad: true }); if (v === null) return;
       const g = await run(() => api('reqAct', { reqId: S.req.req.reqId, op: 'withdraw' }), b); if (g) { S.req = g; renderReq(); toast('취하했어요'); const l = await run(() => api('requests')); if (l) { S.rq.items = l.items; drawReqs(); } }
@@ -2730,7 +2759,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
   document.addEventListener('input', e => { if (e.target.dataset && e.target.dataset.rqf === 'q') { S.rq.f.q = e.target.value.trim(); drawReqs(); } });
   // v0.33 댓글 칸에 '@'(맨 앞 또는 띄어쓴 뒤)를 치면 인명부에서 사람 고르기 → 고르면 '@'는 지우고 지정 칩으로
   document.addEventListener('input', async e => {
-    const el = e.target; if (el.id !== 'cmt' || e.data !== '@' || !el.closest('#panel') || !document.querySelector('#panel #cmt-to')) return;
+    const el = e.target; if ((el.id !== 'cmt' && el.id !== 'rq-cmt') || e.data !== '@' || !el.closest('#panel') || !document.querySelector('#panel #cmt-to')) return;
     const at = el.selectionStart - 1; if (at < 0 || el.value[at] !== '@' || (at > 0 && !/\s/.test(el.value[at - 1]))) return;
     const pick = await cmtPick();
     if (pick && el.value[at] === '@') { el.value = el.value.slice(0, at) + el.value.slice(at + 1); el.setSelectionRange(at, at); }

@@ -309,6 +309,15 @@ dialog::backdrop { background: rgba(16, 24, 40, .45); }
 .tl li small { margin-left: 8px; }
 .tl li p { margin: 4px 0 0; white-space: pre-wrap; background: #fff; border: 1px solid var(--line2); border-radius: 8px; padding: 6px 10px; }
 .tl li span { color: var(--sub); }
+/* v0.38 개선 요청 댓글: 개선완료 공유 */
+.tl li.tl-d::before { background: var(--ok); }
+.tl li.tl-d > div > span { color: var(--ok); font-weight: 600; }
+.tl li.tl-d p { background: var(--ok-w); border-color: #bfe8d6; }
+.rq-done { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 2px; padding-top: 8px; border-top: 1px dashed var(--line2); font-size: 13px; cursor: pointer; }
+.rq-done input { margin: 0; }
+.rq-done b { color: var(--ok); }
+.rq-done small { color: var(--sub); }
+.rq-done:has(input:checked) { color: var(--ok); }
 @media (max-width: 760px) { .rq-sum { grid-template-columns: repeat(2, 1fr); } }
 
 /* 태블릿·모바일: 문서 보기는 오른쪽 오버레이 */

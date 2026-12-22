@@ -3659,6 +3659,10 @@ var Engine = (function () {
         '댓글: ' + text, '',
         '문서를 열어 확인하고 댓글로 답해 주세요.'])).join('\n');
     }
+    return mentionDeliver(e, name, ev, title, body, url);
+  }
+  /** v0.38 지정 알림 보내기 (문서 댓글·개선 요청 댓글 공용): 플로우 오토봇 → 못 보내면 메일 */
+  function mentionDeliver(e, name, ev, title, body, url) {
     var nlog = function (ch, ok, info) { try { Db.insert('NotifyLog', { at: nowIso_(), to: e, channel: ch, event: ev, ok: ok ? 'Y' : 'N', info: String(info || '').slice(0, 200) }); } catch (er) { /* 무시 */ } };
     if (String(Db.cfg('notifyMute', '')) === '1') { nlog('mute', true, '알림 일시 중지 중'); return { email: e, name: name, ok: false, via: 'mute', info: '알림 일시 중지' }; }
     var info = '';
@@ -3854,14 +3858,53 @@ var Engine = (function () {
     });
     return reqGet({ reqId: nr.reqId }, c);
   }
+  // v0.38 개선 요청 댓글: 알릴 사람 지정(같은 공간 사용 중인 사람, 한 번에 10명) → 플로우 오토봇 (못 보내면 메일)
+  function reqTo(list, c) {
+    var ppl = activePeople(c), to = [];
+    (Array.isArray(list) ? list : []).forEach(function (e) {
+      e = String(e || '').trim();
+      if (!e || to.indexOf(e) >= 0) return;
+      if (e === c.email) throw err_('invalid', '본인은 지정할 수 없어요');
+      if (!ppl[e]) throw err_('invalid', '인명부에 없는 사람은 지정할 수 없어요 (퇴사·승인 대기 등)');
+      to.push(e);
+    });
+    if (to.length > 10) throw err_('invalid', '한 번에 10명까지 지정할 수 있어요');
+    return to;
+  }
+  function reqMention(e, r, c, text, o) {
+    o = o || {};
+    var name = o.name || e, ev = o.done ? '개선완료 공유' : '개선 요청 댓글';
+    var url = (prop_('APP_URL') || '') + '#/req/' + r.reqId;
+    var title = '[' + (o.done ? '개선 완료' : '개선 요청 댓글') + ' ' + (r.no || '') + '] ' + c.user.name + ' → ' + name;
+    var st = (r.status || '') + (r.status === '반영완료' && r.release ? ' (버전 ' + r.release + ')' : '');
+    var lead = !o.done ? name + '님, ' + c.user.name + '님이 개선 요청 댓글에서 ' + name + '님을 지정했어요.'
+      : (e === r.requester && o.flip ? name + '님, 올려 주신 개선 요청이 반영 완료됐어요. ' + c.user.name + '님이 반영 내용을 공유했어요.'
+        : name + '님, ' + c.user.name + '님이 개선 요청의 ' + (o.flip ? '반영 완료' : '업데이트') + ' 내용을 공유했어요.');
+    var body = [lead, '', '요청: ' + (r.no || '') + ' ' + (r.title || ''), '요청자: ' + (r.requesterName || '') + (r.assignee ? ' · 담당 ' + r.assignee : ''), '상태: ' + st, '',
+      (o.done ? '업데이트 내용: ' : '댓글: ') + text, '',
+      o.done ? '확인해 보고 더 필요한 점이 있으면 요청 화면에 댓글로 남겨 주세요.' : '요청 화면을 열어 확인하고 댓글로 답해 주세요.'].join('\n');
+    return mentionDeliver(e, name, ev, title, body, url);
+  }
   /** 상태 변경(관리자·재무) / 댓글(누구나) / 취하(요청자) */
   function reqAct(d, c) {
     var r = reqDoc(d.reqId, c), note = String(d.note || '').trim().slice(0, 1000), t = nowIso_();
     if (d.op === 'comment') {
       if (!note) throw err_('invalid', '내용을 입력해 주세요');
-      reqLog(r.reqId, c, '댓글', '', '', note);
-      Db.update('Requests', r, { updatedAt: t });
-      return reqGet({ reqId: r.reqId }, c);
+      // v0.38 d.to = 알릴 사람(이메일 목록), d.done = '개선완료로 공유'(관리자·재무): 아직 반영완료가 아니면 반영완료로 바꾸고 댓글이 반영 내용이 됨
+      var to = reqTo(d.to, c), done = d.done === true || d.done === 'true' || d.done === 1;
+      if (done && !canManageReq(c)) throw err_('forbidden', '개선완료 공유는 관리자·재무만 할 수 있습니다');
+      var ppl = activePeople(c), nm = function (e) { return (ppl[e] && ppl[e].name) || e; };
+      var prev = r.status, flip = done && prev !== '반영완료', patch = { updatedAt: t };
+      if (flip) { patch.status = '반영완료'; patch.release = String(d.release || r.release || Db.cfg('appVersion', '0.5.0')).slice(0, 20); patch.response = note; patch.resolvedAt = t; }
+      var saved = (to.length ? to.map(function (e) { return '@' + nm(e); }).join(' ') + ' ' : '') + note;
+      reqLog(r.reqId, c, done ? '개선완료 공유' : '댓글', flip ? prev : '', flip ? '반영완료' : '', saved + (flip ? ' (' + patch.release + ')' : ''));
+      Db.update('Requests', r, patch);
+      var rr = Db.one('Requests', 'reqId', r.reqId) || r;
+      var sent = to.map(function (e) { return reqMention(e, rr, c, note, { done: done, flip: flip, name: nm(e) }); });
+      if (flip && to.indexOf(rr.requester) < 0) { try { Notify.reqResult(rr, '반영완료', note, rr.release, c); } catch (er) { console.error('reqResult', er); } } // 요청자를 안 골랐으면 예전처럼 결과 알림
+      var gq = reqGet({ reqId: r.reqId }, c);
+      if (sent.length) gq.mentioned = sent;
+      return gq;
     }
     if (d.op === 'withdraw') {
       if (r.requester !== c.email || !REQ_OPEN[r.status] || r.status === '반영예정') throw err_('forbidden', '취하할 수 없는 상태입니다');

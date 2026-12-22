@@ -828,7 +828,10 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
   const inbStOf = x => x.status === 'rejected' ? ['반려', 'bad'] : x.status === 'withdrawn' ? ['회수', 'gray'] : /입력 완료/.test(x.ecount) ? ['이카운트 입력 완료', 'ok'] : x.ready ? ['이카운트 입력 대기', 'pri'] : ['결재 중' + (x.pending && x.pending.length ? ' · ' + x.pending.join('·') : ''), 'warn'];
   async function renderInbound() {
     if (!S.boot.inbBoard) return location.replace('#/dashboard');
-    S.view = 'inbound'; markNav(); closePanel();
+    const again = S.view === 'inbound' && document.querySelector('#inb-board');
+    S.view = 'inbound'; markNav();
+    if (again) return; // 로그인 정보 새로고침 등으로 다시 불려도 열린 문서·표는 그대로
+    closePanel();
     S.inbF = S.inbF || { q: '', st: '' };
     $('#main').innerHTML = `<div class="tb"><h2>입고 현황</h2><span class="grow"></span><button class="btn sm" data-a="inb-reload">새로고침</button></div>
       <div class="inb-fl"><input data-inbf="q" placeholder="거래처·품명·품번·문서번호 찾기" value="${esc(S.inbF.q)}"><select data-inbf="st">${['', '결재 중', '이카운트 입력 대기', '이카운트 입력 완료', '품목 미입력'].map(v => `<option value="${v}"${v === S.inbF.st ? ' selected' : ''}>${v || '전체 상태'}</option>`).join('')}</select></div>

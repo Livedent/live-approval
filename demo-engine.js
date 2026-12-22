@@ -25,7 +25,7 @@ var WRITE_ACTIONS = {
   payMasterSync: 1, payMasterCreate: 1, payMasterLink: 1, certRequest: 1, certIssue: 1, sealUpload: 1, hrSet: 1,
   register: 1, save: 1, submit: 1, act: 1, bulkApprove: 1, withdraw: 1, addApprover: 1,
   comment: 1, remove: 1, lineSave: 1, lineDelete: 1, adminUpdateUser: 1, adminBulk: 1, teamSave: 1, orgSave: 1, visReset: 1, optionsImport: 1, costRun: 1, legacyImport: 1, cfgSet: 1, attachFolderSave: 1, docEdit: 1, adminUpdateUsers: 1, sampleLoad: 1, sampleClear: 1, notifyMute: 1, shipFlowSet: 1, flowDocSet: 1, mailSet: 1, dbFlush: 1, shipFinanceClean: 1, shipLineSet: 1, notifyUserSet: 1, flowMatch: 1, shipFlowTest: 1, reqFlowTest: 1, legacyCheck: 1, legacyImport: 1, legacyClear: 1, drivesSync: 1, drivesFind: 1, drivesMigrate: 1, drivesDeleteOld: 1, shipCheck: 1, shipResync: 1, shipCleanClosed: 1, shareSet: 1, prefsSave: 1, guideSave: 1, reqSave: 1, reqAct: 1, addrSave: 1, addrDelete: 1,
-  mapImport: 1, mapLink: 1, mapReqSave: 1, mapReqSet: 1, mapIgnore: 1, mapSetup: 1, stepSkipPerson: 1, userLeaveSync: 1, b2bSetup: 1, inbSetup: 1, hospRun: 1, hospFormat: 1, finLastFix: 1, payMark: 1, payReopen: 1, lateAttach: 1, lateRun: 1, costMylive: 1, flowRoster: 1
+  mapImport: 1, mapLink: 1, mapReqSave: 1, mapReqSet: 1, mapIgnore: 1, mapSetup: 1, stepSkipPerson: 1, userLeaveSync: 1, b2bSetup: 1, inbSetup: 1, hospRun: 1, hospFormat: 1, finLastFix: 1, payMark: 1, payReopen: 1, lateAttach: 1, lateRun: 1, costMylive: 1, flowRoster: 1, inbLines: 1, inbEcountSet: 1
 };
 
 var ROUTES = {
@@ -35,7 +35,7 @@ var ROUTES = {
   sessionRevoke: function (d, c) { return sessionRevoke_(d, c); },
   teams: function () { return Org.publicTeams(); },
   register: function (d, c) { return Org.register(d, c); },
-  boot: function (d, c) { var b = Engine.boot(c); if (d.withDash && !b.guest) b.dash = Dash.mine(d, c); if (typeof ProdMap !== 'undefined') b.prodMap = ProdMap.bootInfo(c); return b; },
+  boot: function (d, c) { var b = Engine.boot(c); if (d.withDash && !b.guest) b.dash = Dash.mine(d, c); if (typeof ProdMap !== 'undefined') b.prodMap = ProdMap.bootInfo(c); if (typeof Inb !== 'undefined') b.inbBoard = Inb.canBoard(c); return b; },
   payMasterGet: function (d, c) { return PayMaster.get(d, c); },
   payMasterSync: function (d, c) { return PayMaster.sync(d, c); },
   payMasterCreate: function (d, c) { return PayMaster.create(d, c); },
@@ -148,6 +148,10 @@ var ROUTES = {
   hospFormat: function (d, c) { if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다'); return Hosp.format(); },
   hospRun: function (d, c) { if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다'); return Hosp.run({ dry: !!d.dry, site: d.site || '' }); },
   inbSetup: function (d, c) { if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다'); return Inb.setup(d); }, // v0.31 입고 확인: 연결 키·웹앱 주소 저장, 서식·결재선 점검
+  inbCatalogGet: function (d, c) { return Inb.catalogGet(d, c); }, // v0.39 입고 품목 카테고리·제품·발주 잔량
+  inbLines: function (d, c) { return Inb.saveLines(d, c); }, // v0.39 최성민·이재명: 문서 안에서 품목·수량 입력
+  inbBoard: function (d, c) { return Inb.board(d, c); }, // v0.39 입고 현황 (발주 대비 입고)
+  inbEcountSet: function (d, c) { return Inb.ecountSet(d, c); }, // v0.39 17:00 루틴: 이카운트 구매입력 결과 기록
   b2bSetup: function (d, c) { if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다'); return { form: B2b.ensureForm(), approvers: B2b.approvers(), secret: !!prop_('B2B_SECRET'), portal: !!prop_('B2B_PORTAL_URL') }; }
 };
 
@@ -162,7 +166,7 @@ function doPost(e) {
   try { req = JSON.parse(e.postData.contents); } catch (x) { return json_({ ok: false, error: 'bad_request' }); }
   var lock = null, done = false;
   try {
-    if (req.action === 'inbIntake' || req.action === 'inbUpdate' || req.action === 'inbStatus') { // v0.31 입고 등록 웹앱(물류창고 거래명세서 사진)에서 오는 서버 간 호출 (server/Inb.gs)
+    if ((req.action === 'inbIntake' || req.action === 'inbUpdate' || req.action === 'inbStatus' || req.action === 'inbCatalog' || req.action === 'inbNote')) { // v0.31 (v0.39 inbCatalog·inbNote) 입고 등록 웹앱(물류창고 거래명세서 사진)에서 오는 서버 간 호출 (server/Inb.gs)
       if (req.action !== 'inbStatus') { lock = LockService.getScriptLock(); lock.waitLock(20000); }
       var inb = Inb.serve(req); done = true;
       return json_({ ok: true, data: inb });
@@ -2415,6 +2419,7 @@ var Engine = (function () {
         coopWait: d.status === 'progress' && myCoop.some(function (r) { return OPEN[r.status]; }) // 협조자 = 진행 중에는 보기만
       },
       related: relatedDocs(d, c),
+      inb: d.formId === 'INB' && typeof Inb !== 'undefined' ? Inb.editInfo(d, c) : undefined, // v0.39 입고 품목 입력 (최성민·이재명)
       share: { visibility: d.visibility || Org.defaultVisibility(d.orgId, d.teamId), visLabel: Org.VIS[d.visibility || Org.defaultVisibility(d.orgId, d.teamId)], with: (d.shareWith || []).map(Org.shareLabel), org: Org.orgName(d.orgId), team: Org.teamName(d.teamId) }
     };
   }
@@ -3033,6 +3038,7 @@ var Engine = (function () {
       if (stepDone(cur)) { closeStep(cur); continue; }
       Db.update('Docs', d, { curSeq: seqs[i], updatedAt: nowIso_() });
       newly.forEach(function (r) { Out.notify(r.approver, d, '결재 요청'); });
+      if (d.formId === 'INB') Ship.onEvent(doc(d.docId), 'step'); // v0.39 입고: 이재명 승인 → 웹앱 '이카운트 입력 대기'
       return;
     }
     finish(d, opt);
@@ -5969,6 +5975,10 @@ var Hosp = (function () {
  * - 서버 간 호출은 Script Property INB_SECRET(공유 비밀값). 구글 로그인 없음.
  * - '새 문서' 서식 목록에는 나오지 않는다(Engine.formAllowed: 시스템만 작성).
  * - v0.34 (2026-12-21): 소비기한. 문서 칸 expiry(창고가 폰에서 넣은 값: 날짜·품목 또는 '소비기한 없음') + 품목표 열 expiry(YYYY-MM-DD 또는 '없음').
+ * - v0.39 (2026-12-22): 문서 안 '입고 품목 입력'. 최성민·이재명(Config inbEditors)이 자기 결재 전에 카테고리 → 제품(이카운트 품번) → 수량·소비기한을 넣는다(inbLines).
+ *   카테고리·제품 목록 = 입고 등록 웹앱 '입고 품목' 탭(사용자 지정 카테고리) + 품번표(이카운트 품목 전체) + 발주잔량 → 웹앱이 inbCatalog로 보내 Config inbCatalog에 저장.
+ *   이재명(Config inbEcountAfter) 승인 = ready → 웹앱 '이카운트 입력 대기' → 매일 17:00 어사이드 루틴이 이카운트 구매입력(발주 연결) → inbNote로 결과 기록.
+ *   '입고 현황'(inbBoard) = 발주 대비 입고 문서·품명·품번·수량·이카운트 입력 상태를 한 화면에.
  */
 var Inb = (function () {
   var AUTHOR = 'inbound-intake', FORM = 'INB', MAX_JSON = 40000;
@@ -5981,17 +5991,18 @@ var Inb = (function () {
     { key: 'memo', label: '이상 내용', type: 'textarea' },
     { key: 'expiry', label: '소비기한 (창고 확인)', type: 'text' },
     { key: 'total', label: '명세서 합계', type: 'money' },
-    { key: 'summary', label: '이카운트 품번 검증', type: 'text' },
+    { key: 'summary', label: '입고 품목 확인', type: 'text' },
     { key: 'warn', label: '확인 필요', type: 'textarea' },
-    { key: 'lines', label: '입고 품목 (거래명세서 → 이카운트 품번)', type: 'table', columns: [
-      { key: 'no', label: '줄' }, { key: 'item', label: '명세서 품명' }, { key: 'spec', label: '규격' }, { key: 'qty', label: '수량' }, { key: 'expiry', label: '소비기한' },
-      { key: 'price', label: '단가', money: true }, { key: 'amount', label: '금액', money: true },
-      { key: 'code', label: '이카운트 품번' }, { key: 'name', label: '이카운트 품목명' }, { key: 'po', label: '발주 잔량' }, { key: 'check', label: '검증' }
+    { key: 'ecount', label: '이카운트 입력', type: 'text' },
+    { key: 'lines', label: '입고 품목 (카테고리 · 이카운트 품명 · 품번 · 수량)', type: 'table', columns: [
+      { key: 'no', label: '줄' }, { key: 'cat', label: '카테고리' }, { key: 'name', label: '품명 (이카운트)' }, { key: 'code', label: '품번' }, { key: 'qty', label: '수량' },
+      { key: 'expiry', label: '소비기한' }, { key: 'po', label: '발주' }, { key: 'item', label: '명세서 품명' }, { key: 'check', label: '확인' }
     ] },
     { key: 'receipt', label: '접수번호', type: 'text', required: true },
     { key: 'fixUrl', label: '품번 확인·수정 화면', type: 'text' }
   ];
-  var GUIDE = '물류창고 담당자가 거래명세서를 찍어 올리면 자동으로 작성되는 입고 확인 문서입니다. 사진 원본은 첨부 링크에 있습니다. 첫 결재자는 이카운트 품번 검증 결과를 확인하고, "확인 필요" 줄은 첨부의 [품번 확인·수정 화면]에서 품번을 고른 뒤 승인해 주세요(고른 품번은 다음 입고부터 자동으로 맞춰집니다). 전결 권한자는 자기 차례에 전결로 끝낼 수 있습니다.';
+  var GUIDE = '물류창고 담당자가 거래명세서를 찍어 올리면 자동으로 작성되는 입고 확인 문서입니다. 사진 원본은 첨부 링크에 있습니다. 최성민·이재명은 자기 결재 전에 문서 안 [입고 품목 입력]에서 카테고리 → 제품(이카운트 품번) → 수량·소비기한을 넣고 저장한 뒤 승인해 주세요. 이재명 승인이 끝난 문서는 매일 17:00에 이카운트 구매입력(발주 연결)으로 들어갑니다.';
+  var EDITORS_DEFAULT = '최성민,이재명', ECOUNT_AFTER_DEFAULT = '이재명', CAT_MAX = 48000;
   var SEED = { formId: FORM, name: '입고 확인', kind: '입고', active: 'Y', order: 91, financeCoop: '', attach: 'optional', amountField: 'total', guide: GUIDE, fields: FIELDS, defaultLine: [] };
 
   function cut(v, n) { return String(v == null ? '' : v).trim().slice(0, n); }
@@ -6051,12 +6062,12 @@ var Inb = (function () {
   function normLines(arr) {
     return (Array.isArray(arr) ? arr : []).slice(0, 200).map(function (r, i) {
       r = r || {};
-      return { no: cut(r.no || (i + 1), 6), item: cut(r.item, 120), spec: cut(r.spec, 60), qty: cut(r.qty, 14).replace(/[^\d.,-]/g, '').replace(/,/g, ''),
-        expiry: cut(r.expiry, 20), price: money(r.price), amount: money(r.amount), code: cut(r.code, 40), name: cut(r.name, 120), po: cut(r.po, 20), check: cut(r.check, 80) };
+      return { no: cut(r.no || (i + 1), 6), cat: cut(r.cat, 30), item: cut(r.item, 120), spec: cut(r.spec, 60), qty: cut(r.qty, 14).replace(/[^\d.,-]/g, '').replace(/,/g, ''),
+        expiry: cut(r.expiry, 20), price: money(r.price), amount: money(r.amount), code: cut(r.code, 40), name: cut(r.name, 120), po: cut(r.po, 60), check: cut(r.check, 80) };
     }).filter(function (r) { return r.item || r.code || r.qty; });
   }
-  /** 검증 결과가 '일치'로 시작하지 않는 줄 수 */
-  function needCount(lines) { return lines.filter(function (r) { return !/^일치/.test(r.check || ''); }).length; }
+  /** 품번이 없거나 '확인 필요'인 줄 수 (v0.39: 사람이 고른 줄은 '입력: 이름'이라 '일치'가 아니어도 확인된 것) */
+  function needCount(lines) { return lines.filter(function (r) { return !r.code || /확인 필요/.test(r.check || ''); }).length; }
   function mmdd(s) { s = String(s || ''); return /^\d{4}-\d{2}-\d{2}/.test(s) ? Number(s.slice(5, 7)) + '/' + Number(s.slice(8, 10)) : s; }
   function titleOf(data) {
     var n = (data.lines || []).length, need = needCount(data.lines || []);
@@ -6118,6 +6129,148 @@ var Inb = (function () {
     return info(Db.one('Docs', 'docId', x.docId));
   }
 
+  // ---------------------------------------------------------------- v0.39 문서 안 입고 품목 입력 · 이카운트 입력 대기 · 입고 현황
+  /** '최성민,이재명' 같은 이름·이메일 목록 → 사용 중인 회사 사람 이메일 */
+  function namesToEmails(raw) {
+    var users = Db.rows('Users').filter(function (u) { return u.status === 'active' && !Org.isGuest(u); }), out = [];
+    String(raw || '').split(/[,>\n]+/).map(function (w) { return w.trim(); }).filter(String).forEach(function (w) {
+      users.forEach(function (u) { if ((String(u.email).toLowerCase() === w.toLowerCase() || u.name === w) && out.indexOf(u.email) < 0) out.push(u.email); });
+    });
+    return out;
+  }
+  function editorEmails() { return namesToEmails(Db.cfg('inbEditors', '') || EDITORS_DEFAULT); }
+  function afterEmails() { return namesToEmails(Db.cfg('inbEcountAfter', '') || ECOUNT_AFTER_DEFAULT); }
+  /** 이카운트에 넣어도 되는 상태: 결재 완료(전결 포함) 또는 이재명(inbEcountAfter)이 승인한 진행 중 문서 */
+  function readyOf(x, st) {
+    if (x.status === 'done') return true;
+    if (x.status !== 'progress') return false;
+    var af = afterEmails();
+    return (st || Db.find('Steps', 'docId', x.docId)).some(function (r) { return r.status === 'approved' && af.indexOf(r.approver) >= 0; });
+  }
+  /** 문서 화면용: 내가 품목을 입력할 수 있는지 (입력자 목록에 있고, 이 문서 결재선에 있고, 내 칸을 아직 승인 안 함) */
+  function editInfo(x, c) {
+    var st = Db.find('Steps', 'docId', x.docId), me = c.email, eds = editorEmails();
+    var mine = st.filter(function (r) { return r.approver === me; });
+    var can = x.status === 'progress' && eds.indexOf(me) >= 0 && mine.length > 0 && mine.every(function (r) { return r.status === 'pending' || r.status === 'wait'; });
+    return { canEdit: can, ready: readyOf(x, st), ecount: (x.data || {}).ecount || '',
+      editors: eds.map(function (e) { return (Db.one('Users', 'email', e) || {}).name || e; }) };
+  }
+  function catalog() {
+    var raw = Db.cfg('inbCatalog', '');
+    if (!raw) return { cats: [], all: [], po: [], at: '' };
+    try { var o = typeof raw === 'string' ? JSON.parse(raw) : raw; o.cats = o.cats || []; o.all = o.all || []; o.po = o.po || []; return o; } catch (e) { return { cats: [], all: [], po: [], at: '' }; }
+  }
+  /** 로그인한 회사 사람용: 카테고리·제품·발주 잔량 목록 */
+  function catalogGet(d, c) {
+    if (Org.isGuest(c.user)) throw err_('forbidden', '회사 사용자만 볼 수 있습니다');
+    return catalog();
+  }
+  /** 웹앱 → 저장 (서버 간 호출) */
+  function storeCatalog(req) {
+    var d = req.data || {};
+    var cat = { at: cut(d.at, 30) || nowIso_(), cats: [], all: [], po: [] };
+    (Array.isArray(d.cats) ? d.cats : []).slice(0, 40).forEach(function (g) {
+      var items = (Array.isArray(g.items) ? g.items : []).slice(0, 200).map(function (i) { return { code: cut(i.code, 40), label: cut(i.label, 100), name: cut(i.name, 120), bar: cut(i.bar, 20), note: cut(i.note, 120), use: i.use === 'N' ? 'N' : 'Y' }; }).filter(function (i) { return i.label || i.code; });
+      if (cut(g.name, 40) && items.length) cat.cats.push({ name: cut(g.name, 40), items: items });
+    });
+    cat.all = (Array.isArray(d.all) ? d.all : []).slice(0, 800).map(function (i) { return { code: cut(i.code, 40), name: cut(i.name, 120), type: cut(i.type, 10), group: cut(i.group, 20) }; }).filter(function (i) { return i.code; });
+    cat.po = (Array.isArray(d.po) ? d.po : []).slice(0, 300).map(function (p) { return { partner: cut(p.partner, 60), code: cut(p.code, 40), name: cut(p.name, 120), no: cut(p.no, 30), due: cut(p.due, 12), qty: cut(p.qty, 14), remain: cut(p.remain, 14) }; }).filter(function (p) { return p.name || p.code; });
+    var s = JSON.stringify(cat);
+    while (s.length > CAT_MAX && cat.all.length) { cat.all.pop(); s = JSON.stringify(cat); } // 시트 한 칸 한도 안으로 (전체 목록부터 줄임)
+    if (s.length > CAT_MAX) throw err_('invalid', '목록이 너무 큽니다 (' + s.length + '자)');
+    Db.setCfg('inbCatalog', s, '입고 품목 카테고리·제품·발주 잔량 (입고 등록 웹앱이 보냄, 직접 고치지 말 것)');
+    return { cats: cat.cats.length, items: cat.cats.reduce(function (a, g) { return a + g.items.length; }, 0), all: cat.all.length, po: cat.po.length, size: s.length };
+  }
+  function pushPortal(payload) {
+    var url = prop_('INB_PORTAL_URL');
+    if (!url) return false;
+    try {
+      var r = UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json', muteHttpExceptions: true, payload: JSON.stringify(Object.assign({ secret: prop_('INB_SECRET') }, payload)) });
+      return r.getResponseCode() === 200 && /"ok"\s*:\s*true/.test(r.getContentText());
+    } catch (e) { console.error('inb push', e); return false; }
+  }
+  function numQ(v) { var s = String(v == null ? '' : v).replace(/[^\d.-]/g, ''); return s === '' || isNaN(Number(s)) ? NaN : Number(s); }
+  /** 최성민·이재명: 문서 안에서 카테고리 → 제품 → 수량·소비기한 저장 */
+  function saveLines(d, c) {
+    var x = Db.one('Docs', 'docId', d.docId);
+    if (!x || x.formId !== FORM) throw err_('not_found', '입고 확인 문서를 찾을 수 없습니다');
+    if (!editInfo(x, c).canEdit) throw err_('forbidden', x.status !== 'progress' ? '결재가 끝난 문서는 고칠 수 없습니다' : '입고 품목은 자기 결재 전인 입력자(' + editorEmails().map(function (e) { return (Db.one('Users', 'email', e) || {}).name || e; }).join('·') + ')만 넣을 수 있습니다');
+    ensureForm();
+    var cat = catalog(), byCode = {};
+    cat.all.forEach(function (i) { byCode[String(i.code).toUpperCase()] = { name: i.name, cat: '' }; });
+    cat.cats.forEach(function (g) { g.items.forEach(function (i) { if (i.code && i.use !== 'N') byCode[String(i.code).toUpperCase()] = { name: i.name || i.label, cat: g.name }; }); });
+    var src = (Array.isArray(d.lines) ? d.lines : []).filter(function (l) { return l && (String(l.code || '').trim() || String(l.qty || '').trim()); });
+    if (!src.length) throw err_('invalid', '품목을 한 줄 이상 넣어 주세요');
+    if (src.length > 100) throw err_('invalid', '한 문서에 100줄까지 넣을 수 있습니다');
+    var who = (c.user && c.user.name) || c.email, lines = [];
+    src.forEach(function (l, i) {
+      var code = cut(l.code, 40).toUpperCase(), m = byCode[code], q = numQ(l.qty), exp = cut(l.expiry, 20);
+      if (!code || !m) throw err_('invalid', (i + 1) + '번 줄: 제품을 목록에서 골라 주세요' + (code ? ' (' + code + '는 품목 목록에 없음)' : ''));
+      if (!(q > 0)) throw err_('invalid', (i + 1) + '번 줄: 수량을 넣어 주세요');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(exp) && exp !== '없음') throw err_('invalid', (i + 1) + '번 줄: 소비기한 날짜를 넣거나 \'없음\'을 골라 주세요');
+      lines.push({ no: String(i + 1), cat: cut(l.cat, 30) || m.cat || '기타', item: cut(l.item, 120), spec: '', qty: String(q), expiry: exp, price: '', amount: '', code: code, name: m.name, po: cut(l.po, 60), check: '입력: ' + who });
+    });
+    var data = JSON.parse(JSON.stringify(x.data || {}));
+    var before = (data.lines || []).map(function (r) { return r.code + 'x' + r.qty; }).join(',');
+    data.lines = lines;
+    if (d.partner !== undefined && cut(d.partner, 60)) data.partner = cut(d.partner, 60);
+    var sum = lines.reduce(function (a, r) { return a + Number(r.qty); }, 0);
+    data.summary = lines.length + '품목 · 총 ' + sum.toLocaleString('en-US') + '개 (입력: ' + who + ' ' + Utilities.formatDate(new Date(), 'Asia/Seoul', 'M/d HH:mm') + ')';
+    if (data.warn) data.warn = String(data.warn).split('\n').filter(function (l) { return !/^사진에서 품목을 읽지 못했습니다|^사진 자동 읽기|^발주 잔량 대조는/.test(l); }).join('\n');
+    fitLines(data);
+    var t = nowIso_();
+    Db.update('Docs', x, { data: data, title: titleOf(data), updatedAt: t });
+    Db.insert('History', { docId: x.docId, at: t, actor: c.email, action: '입고 품목 입력', detail: (before ? '고침 · ' : '') + lines.map(function (r) { return r.name + ' ' + Number(r.qty).toLocaleString('en-US'); }).join(', ').slice(0, 300) });
+    var pushed = pushPortal({ action: 'inbLines', receipt: data.receipt || '', partner: data.partner || '', by: who, summary: data.summary, lines: lines });
+    var g = Engine.getDoc(x.docId, c);
+    g.inbPushed = pushed;
+    return g;
+  }
+  /** 웹앱(17:00 루틴 결과) → 문서 '이카운트 입력' 칸·처리 이력 (완료 문서에도 기록) */
+  function note(req) {
+    var d = req.data || {}, x = findByReceipt(cut(d.receipt, 60));
+    if (!x) throw err_('not_found', '입고 확인 문서를 찾을 수 없습니다');
+    var data = JSON.parse(JSON.stringify(x.data || {})), t = nowIso_();
+    data.ecount = cut(d.ecount, 300);
+    Db.update('Docs', x, { data: data, updatedAt: t });
+    Db.insert('History', { docId: x.docId, at: t, actor: AUTHOR, action: '이카운트 입력', detail: cut(d.detail || d.ecount, 300) });
+    return info(Db.one('Docs', 'docId', x.docId));
+  }
+  /** 17:00 루틴(이재명 계정)·관리자: 이카운트 구매입력 결과 기록 → 문서 '이카운트 입력' 칸 + 웹앱 시트 */
+  function ecountSet(d, c) {
+    if (!c || !c.user || !(Org.has(c.user, 'admin') || editorEmails().indexOf(c.email) >= 0)) throw err_('forbidden', '입고 담당자·관리자만 기록할 수 있습니다');
+    var x = Db.one('Docs', 'docId', (d || {}).docId);
+    if (!x || x.formId !== FORM) throw err_('not_found', '입고 확인 문서를 찾을 수 없습니다');
+    if (!readyOf(x) && !d.force) throw err_('invalid', '아직 이카운트 입력 대기 문서가 아닙니다 (이재명 승인 전)');
+    var data = JSON.parse(JSON.stringify(x.data || {})), t = nowIso_();
+    data.ecount = cut(d.ecount, 300);
+    Db.update('Docs', x, { data: data, updatedAt: t });
+    Db.insert('History', { docId: x.docId, at: t, actor: c.email, action: '이카운트 입력', detail: cut(d.detail || d.ecount, 300) });
+    var pushed = pushPortal({ action: 'inbEcount', receipt: data.receipt || '', ecount: data.ecount });
+    return { docId: x.docId, docNo: x.docNo, ecount: data.ecount, pushed: pushed };
+  }
+  /** 입고 현황 메뉴를 볼 수 있는 사람: 입력자 + 최고관리자 + Config inbViewers */
+  function canBoard(c) {
+    if (!c || !c.user || Org.isGuest(c.user)) return false;
+    if (Org.has(c.user, 'admin')) return true;
+    return editorEmails().concat(namesToEmails(Db.cfg('inbViewers', ''))).indexOf(c.email) >= 0;
+  }
+  /** 입고 현황: 발주(이카운트 미구매 잔량) 대비 입고 문서 품명·품번·수량·결재·이카운트 입력 상태 */
+  function board(d, c) {
+    if (!canBoard(c)) throw err_('forbidden', '입고 현황은 입고 담당자와 관리자만 볼 수 있습니다');
+    var days = Math.min(Math.max(Number((d || {}).days) || 90, 7), 400);
+    var from = Utilities.formatDate(new Date(Date.now() - days * 864e5), 'Asia/Seoul', 'yyyy-MM-dd');
+    var docs = Db.rows('Docs').filter(function (x) { return x.formId === FORM && x.status !== 'deleted' && x.status !== 'draft' && (x.status === 'progress' || String((x.data || {}).inDate || '') >= from); })
+      .map(function (x) {
+        var dt = x.data || {}, inf = info(x);
+        return { docId: x.docId, docNo: x.docNo, status: x.status, title: x.title, inDate: dt.inDate || '', partner: dt.partner || '', checker: dt.checker || '', result: dt.result || '', expiry: dt.expiry || '',
+          receipt: dt.receipt || '', ecount: dt.ecount || '', ready: inf.ready, pending: inf.pending, byName: inf.byName,
+          lines: (dt.lines || []).map(function (r) { return { no: r.no, cat: r.cat || '', code: r.code || '', name: r.name || '', item: r.item || '', qty: r.qty || '', expiry: r.expiry || '', po: r.po || '', check: r.check || '' }; }) };
+      }).sort(function (a, b) { return String(b.inDate).localeCompare(String(a.inDate)) || String(b.docNo).localeCompare(String(a.docNo)); });
+    var cat = catalog();
+    return { docs: docs, po: cat.po, at: cat.at, days: days };
+  }
+
   /** 문서 결과 요약 (웹앱에 넘기는 값) */
   function info(x) {
     var st = Db.find('Steps', 'docId', x.docId);
@@ -6129,7 +6282,7 @@ var Inb = (function () {
     var decided = st.some(function (r) { return /^\[전결\]/.test(String(r.comment || '')); });
     return { receipt: (x.data || {}).receipt || '', docId: x.docId, docNo: x.docNo, url: url, status: x.status, decided: decided,
       byName: last ? last.approverName : '', by: last ? last.approver : '', at: last ? (last.actedAt || '') : '', comment: last ? String(last.comment || '') : '',
-      pending: pend, doneAt: x.doneAt || '' };
+      pending: pend, doneAt: x.doneAt || '', ready: readyOf(x, st), ecount: (x.data || {}).ecount || '' };
   }
 
   /** 웹앱이 상태를 물을 때: receipts 또는 docIds */
@@ -6150,13 +6303,16 @@ var Inb = (function () {
     if (req.action === 'inbIntake') return intake(req);
     if (req.action === 'inbUpdate') return update(req);
     if (req.action === 'inbStatus') return status(req);
+    if (req.action === 'inbCatalog') return storeCatalog(req); // v0.39 카테고리·제품·발주 잔량
+    if (req.action === 'inbNote') return note(req); // v0.39 이카운트 구매입력 결과
     throw err_('unknown_action', '알 수 없는 요청입니다');
   }
 
   /** 결재 결과를 웹앱에 바로 알림 (Ship.onEvent에서 부름). 실패해도 결재는 그대로, 웹앱이 10분마다 다시 맞춤 */
   function onEvent(d, ev) {
     if (!d || d.formId !== FORM) return;
-    if (['done', 'reject', 'unreject', 'withdraw'].indexOf(ev) < 0) return;
+    if (['done', 'reject', 'unreject', 'withdraw', 'step'].indexOf(ev) < 0) return;
+    if (ev === 'step' && !readyOf(d)) return; // v0.39 중간 승인은 이재명(inbEcountAfter) 승인일 때만 바로 알림 (이카운트 입력 대기)
     var url = prop_('INB_PORTAL_URL');
     if (!url) return;
     try {
@@ -6176,5 +6332,6 @@ var Inb = (function () {
       secret: !!prop_('INB_SECRET'), portal: !!prop_('INB_PORTAL_URL') };
   }
 
-  return { ensureForm: ensureForm, lineCfg: lineCfg, serve: serve, onEvent: onEvent, info: info, setup: setup, AUTHOR: AUTHOR, FORM: FORM };
+  return { ensureForm: ensureForm, lineCfg: lineCfg, serve: serve, onEvent: onEvent, info: info, setup: setup, AUTHOR: AUTHOR, FORM: FORM,
+    editInfo: editInfo, catalogGet: catalogGet, saveLines: saveLines, board: board, canBoard: canBoard, readyOf: readyOf, ecountSet: ecountSet };
 })();

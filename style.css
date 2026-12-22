@@ -1195,3 +1195,52 @@ b.paid-d { color: #1f7a3a; font-weight: 700; }
 /* v0.33 댓글 지정: 인명부 누구나 */
 .cmt-tg small.tm { color: var(--sub); }
 .cmt-to .cmt-add { height: 28px; border-radius: 999px; border-style: dashed; color: var(--pri); }
+
+/* v0.39 입고 확인: 문서 안 입고 품목 입력 + 입고 현황 */
+.inb-st { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0 12px; font-size: 13px; }
+.inb-box { border: 1px solid #c7d2fe; background: #f8faff; border-radius: 12px; padding: 12px; margin: 4px 0 16px; }
+.inb-h { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.inb-h b { display: inline-flex; align-items: center; gap: 6px; color: #3730a3; }
+.inb-h small { color: var(--sub); font-size: 12px; }
+.inb-top { display: flex; align-items: flex-end; gap: 10px; margin-bottom: 8px; }
+.inb-top .inb-f { flex: 1; }
+.inb-sum { font-size: 13px; color: var(--sub); white-space: nowrap; padding-bottom: 10px; }
+.inb-dirty { color: var(--warn); }
+.inb-row { position: relative; display: grid; grid-template-columns: 22px 1fr 1fr; grid-template-areas: "n cat qty" "n code code" "n exp po" "n src src"; gap: 6px 8px; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 10px 38px 10px 10px; margin-bottom: 8px; }
+.inb-n { grid-area: n; font-weight: 700; color: var(--pri); padding-top: 18px; }
+.ia-cat { grid-area: cat; } .ia-code { grid-area: code; } .ia-qty { grid-area: qty; } .ia-exp { grid-area: exp; } .ia-po { grid-area: po; }
+.inb-f { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.inb-f > span { font-size: 11px; color: var(--sub); font-weight: 600; }
+.inb-f select, .inb-f input:not([type=checkbox]) { height: 36px; font-size: 13px; }
+.inb-exp { display: flex; align-items: center; gap: 6px; }
+.inb-exp input[type=date] { flex: 1; min-width: 0; }
+.inb-no { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; white-space: nowrap; }
+.inb-src { grid-area: src; color: var(--mute); font-size: 12px; }
+.inb-del { position: absolute; top: 6px; right: 4px; width: 30px; height: 30px; }
+.inb-act { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.inb-act .grow { flex: 1; }
+.inb-hint { margin: 10px 0 0; font-size: 12px; }
+.inb-fl { display: flex; gap: 8px; margin-bottom: 12px; max-width: 720px; }
+.inb-fl select { width: 200px; flex: none; }
+.inb-kpi { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 14px; max-width: 900px; }
+.inb-kpi div { background: var(--warn-w); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; }
+.inb-kpi div.k-pri { background: var(--pri-w); } .inb-kpi div.k-ok { background: var(--ok-w); } .inb-kpi div.k-warn { background: var(--gray-w); }
+.inb-kpi small { font-size: 12px; color: var(--sub); }
+.inb-kpi b { font-size: 22px; line-height: 1.2; }
+.inb-scroll { overflow-x: auto; margin-bottom: 18px; }
+.inb-t { min-width: 900px; }
+.inb-t td { vertical-align: top; }
+.inb-t td.num { text-align: right; white-space: nowrap; }
+.inb-t td.mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; white-space: nowrap; }
+.inb-t tr.inb-off td { color: var(--mute); text-decoration: line-through; }
+.inb-ec { font-size: 12px; color: var(--ok); }
+.inb-late { color: var(--bad); font-weight: 600; }
+.inb-chip { display: inline-block; padding: 2px 7px; border-radius: 6px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.inb-chip.c-warn { background: var(--warn-w); color: var(--warn); } .inb-chip.c-pri { background: var(--pri-w); color: var(--pri); }
+.inb-chip.c-ok { background: var(--ok-w); color: var(--ok); } .inb-chip.c-bad { background: var(--bad-w); color: var(--bad); } .inb-chip.c-gray { background: var(--gray-w); color: var(--sub); }
+@media (max-width: 700px) {
+  .inb-row { grid-template-columns: 1fr; grid-template-areas: "n" "cat" "code" "qty" "exp" "po" "src"; padding-right: 36px; }
+  .inb-n { padding-top: 0; }
+  .inb-kpi { grid-template-columns: repeat(2, 1fr); }
+  .inb-fl { flex-direction: column; } .inb-fl select { width: 100%; }
+}

@@ -76,7 +76,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
 
   // ---------- API ----------
   // ---------- 처리 중 표시 (모래시계) ----------
-  const READS = new Set(['mapGet', 'userLog', 'drivesStatus', 'me', 'boot', 'list', 'get', 'dashboard', 'teams', 'orgChart', 'adminUsers', 'notifyStatus', 'requests', 'req', 'guides', 'file', 'guideLog']);
+  const READS = new Set(['inbCatalogGet', 'inbBoard', 'mapGet', 'userLog', 'drivesStatus', 'me', 'boot', 'list', 'get', 'dashboard', 'teams', 'orgChart', 'adminUsers', 'notifyStatus', 'requests', 'req', 'guides', 'file', 'guideLog']);
   const HOURGLASS = '<svg class="hg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2h12M6 22h12M7 2v4.5a5 5 0 0 0 2 4L12 12l-3 1.5a5 5 0 0 0-2 4V22M17 2v4.5a5 5 0 0 1-2 4L12 12l3 1.5a5 5 0 0 1 2 4V22"/></svg>';
   const ACT_MSG = { flowRoster: '플로우 회사조직도와 비교하는 중입니다', lateAttach: '후발행 증빙을 첨부하는 중입니다', upload: '파일을 올리는 중입니다', file: '파일을 받는 중입니다', submit: '상신하는 중입니다', save: '임시저장하는 중입니다', act: '결재 처리 중입니다', bulkApprove: '일괄 승인 중입니다',
     withdraw: '회수하는 중입니다', remove: '삭제하는 중입니다', comment: '댓글을 올리는 중입니다', addApprover: '결재자를 추가하는 중입니다', shareSet: '공개 범위를 바꾸는 중입니다',
@@ -289,6 +289,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
             ${b.guest ? '' : `<a href="#/box/sample" data-box="sample">${icon('book')}예시 문서<small class="nb">작성 참고용</small></a><a href="#/box/legacy" data-box="legacy">${icon('inbox')}복사 문서<small class="nb">마이라이브에서 복사</small></a>`}
                         <a href="#/lines" data-v="lines">${icon('check')}내 결재선</a>
             ${b.prodMap ? `<a href="#/map" data-v="map">${icon('link')}상품 매핑<small class="nb">이카운트·이지어드민 매칭</small></a>` : ''}
+            ${b.inbBoard ? `<a href="#/inbound" data-v="inbound">${icon('inbox')}입고 현황<small class="nb">발주 대비 입고·이카운트 입력</small></a>` : ''}
             ${b.guest ? '' : `<a href="#/org" data-v="org">${icon('org')}조직도</a>`}</nav>
           ${(isMe('admin') || S.boot.canHr) ? `<a class="adminbtn" href="#/admin" data-v="admin">${icon('shield')}<span>관리자 모드<small>최고관리자만 보여요</small></span>${b.adminPending ? `<em>${b.adminPending}</em>` : ''}</a>` : ''}
           <div class="me"><b>${esc(b.me.name)}</b><span>${esc(b.me.company)} · ${esc(b.me.team)} ${esc(b.me.title)}</span><span><button class="link" data-a="logout">로그아웃</button></span></div>
@@ -340,6 +341,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     if (h[0] === 'requests') return renderRequests();
     if (h[0] === 'req' && h[1]) { if (S.view === 'requests' && S.rq.loaded) return openReq(h[1]); return renderRequests(h[1]); }
     if (h[0] === 'lines') return renderLines();
+    if (h[0] === 'inbound') return renderInbound(); // v0.39 입고 현황
     if (h[0] === 'map') { if (!(S.boot.prodMap && window.ProdMapUI)) return location.replace('#/dashboard'); S.view = 'map'; markNav(); closePanel(); return window.ProdMapUI.render(h[1]); }
     const box = h[0] === 'box' && h[1] ? h[1] : 'todo';
     closePanel();
@@ -649,6 +651,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
         ${!ro && c.coopWait ? '<p class="hint coop-hint">협조자예요. 지금은 내용만 볼 수 있고, 결재(대표)가 모두 끝나면 [협조]를 누를 수 있어요. 협조는 최종 승인을 막지 않아요.</p>' : ''}
         ${!ro && c.payMark ? payBox(g) : ''}
         ${!ro && c.lateAttach ? lateBox(g) : ''}
+        ${!ro && g.inb ? inbHtml(g) : ''}
         <dl class="fields">${fields}</dl>
         ${(g.related || []).length ? `<h4>연관 문서 ${g.related.length}</h4><div class="rel">${g.related.map(x => `<a href="#/doc/${esc(x.docId)}" data-a="open-rel" data-id="${esc(x.docId)}"><div><b>${esc(x.title || '(제목 없음)')}</b><small>${esc(x.dir)} · ${esc(x.formName)} · ${esc(x.docNo)}</small></div><span class="badge b-${x.status}">${ST[x.status] || x.status}</span></a>`).join('')}</div>${ro ? '' : '<p class="sub" style="font-size:12px;margin:6px 0 0">누르면 오른쪽에 나란히 열려요 (PC)</p>'}` : ''}
         ${d.source === 'legacy' ? `<p class="hint">마이라이브에서 <b>복사</b>한 문서입니다 (원본 번호 ${esc(d.legacyNo)}). 이전 기록이라 결재·알림·대시보드 통계에는 포함되지 않아요. 원본 첨부파일은 마이라이브에 있습니다.</p>` : ''}
@@ -685,7 +688,189 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     return e;
   }
   function cmtText(t) { return esc(t).replace(/^((?:@[^\s@]+ )+)/, m => `<b class="mtn">${m.trim()}</b> `); }
-  function renderDoc() { $('#panel').innerHTML = docHtml(S.doc, false); }
+  function renderDoc() { $('#panel').innerHTML = docHtml(S.doc, false); inbMount(S.doc); }
+
+  // ---------- v0.39 입고 확인: 문서 안 입고 품목 입력 (최성민·이재명, 자기 결재 전) ----------
+  // 카테고리 → 제품(이카운트 품번) → 수량 → 소비기한 → 발주 연결. 목록은 입고 등록 웹앱이 보낸 것(inbCatalogGet).
+  const INB_ETC = '기타 (전체 품목)';
+  const inbPn = s => String(s || '').replace(/\(주\)|㈜|주식회사|\s/g, '').toLowerCase();
+  const inbPm = (a, b) => { a = inbPn(a); b = inbPn(b); return !!a && !!b && (a.includes(b) || b.includes(a)); };
+  const inbNum = v => { const n = Number(String(v == null ? '' : v).replace(/[^\d.-]/g, '')); return isNaN(n) ? 0 : n; };
+  const inbFmt = v => String(v) === '' || v == null ? '' : inbNum(v).toLocaleString('ko-KR');
+  async function inbCat() {
+    if (S.inbCat && Date.now() - S.inbCat.t < 600000) return S.inbCat.c;
+    const c = await apiRun('inbCatalogGet', {});
+    S.inbCat = { c, t: Date.now() };
+    return c;
+  }
+  function inbItemsOf(cat, cname) {
+    if (cname === INB_ETC) return cat.all.map(i => ({ code: i.code, label: i.name, sub: [i.type, i.group].filter(Boolean).join(' · '), use: 'Y' }));
+    const g = cat.cats.find(x => x.name === cname);
+    return g ? g.items.map(i => ({ code: i.code, label: i.label, sub: i.name && i.name !== i.label ? i.name : '', use: i.use, note: i.note })) : [];
+  }
+  function inbCatOf(cat, code) { if (!code) return ''; const g = cat.cats.find(x => x.items.some(i => i.code === code && i.use !== 'N')); return g ? g.name : INB_ETC; }
+  function inbPos(cat, code, partner) {
+    return cat.po.filter(p => p.code === code).sort((a, b) => (inbPm(b.partner, partner) - inbPm(a.partner, partner)) || String(a.no).localeCompare(String(b.no)));
+  }
+  const inbBlank = cat => ({ cat: cat || '', code: '', qty: '', expiry: '', po: '', item: '' });
+  function inbHtml(g) {
+    const i = g.inb;
+    const ec = i.ecount ? `<span class="badge b-done">${esc(i.ecount)}</span>` : i.ready ? '<span class="badge b-progress">이카운트 입력 대기 · 매일 17:00</span>' : '';
+    if (!i.canEdit) return ec ? `<div class="inb-st">${icon('inbox')} <b>이카운트 구매입력</b> ${ec}</div>` : '';
+    return `<div class="inb-box" id="inb-box"><div class="inb-h"><b>${icon('inbox')} 입고 품목 입력</b><small>${esc(i.editors.join('·'))}이 자기 결재 전에 넣어요 · 카테고리 → 제품 → 수량 → 소비기한</small>${ec}</div><div class="inb-body"><div class="spin"></div></div></div>`;
+  }
+  async function inbMount(g) {
+    const box = document.querySelector('#panel #inb-box');
+    if (!box || !g || !g.inb || !g.inb.canEdit) return;
+    let cat;
+    try { cat = await inbCat(); } catch (e) { box.querySelector('.inb-body').innerHTML = `<p class="hint">품목 목록을 불러오지 못했어요: ${esc(e.message)}</p>`; return; }
+    if (!document.body.contains(box)) return;
+    if (!cat.cats.length && !cat.all.length) { box.querySelector('.inb-body').innerHTML = '<p class="hint">아직 품목 목록이 없어요. 입고 등록 웹앱에서 품목 목록을 먼저 보내 주세요.</p>'; return; }
+    const id = g.doc.docId;
+    if (!S.inbEd || S.inbEd.docId !== id) {
+      const d = g.doc.data || {};
+      const rows = (d.lines || []).filter(r => r.code || r.item || r.qty).map(r => ({ cat: r.cat === '기타' ? INB_ETC : (r.cat || inbCatOf(cat, r.code)), code: r.code || '', qty: String(r.qty || '').replace(/[^\d]/g, ''), expiry: r.expiry || '', po: r.po || '', item: r.item || '' }));
+      S.inbEd = { docId: id, partner: d.partner || '', rows: rows.length ? rows : [inbBlank()], dirty: false };
+    }
+    inbDraw(box, cat);
+    box.addEventListener('change', e => inbOnChange(e, box, cat));
+    box.addEventListener('input', e => inbOnInput(e, box));
+    box.addEventListener('click', e => inbOnClick(e, box, cat));
+  }
+  function inbSumText() {
+    const rows = S.inbEd.rows.filter(r => r.code), q = rows.reduce((a, r) => a + inbNum(r.qty), 0);
+    return `${rows.length}품목 · 총 ${q.toLocaleString('ko-KR')}개${S.inbEd.dirty ? ' · <b class="inb-dirty">저장 안 함</b>' : ''}`;
+  }
+  function inbDraw(box, cat) {
+    const ed = S.inbEd, poCodes = new Set(cat.po.filter(p => inbPm(p.partner, ed.partner)).map(p => p.code));
+    const catOpts = sel => ['<option value="">카테고리 선택</option>'].concat(cat.cats.map(x => x.name), cat.all.length ? [INB_ETC] : []).map(n => n.startsWith('<') ? n : `<option${n === sel ? ' selected' : ''}>${esc(n)}</option>`).join('');
+    const rowHtml = (r, i) => {
+      const items = r.cat ? inbItemsOf(cat, r.cat).slice().sort((a, b) => (poCodes.has(b.code) && b.use !== 'N') - (poCodes.has(a.code) && a.use !== 'N')) : [];
+      const prodOpts = `<option value="">${r.cat ? '제품 선택' : '카테고리부터 골라 주세요'}</option>` + items.map(it => it.use === 'N' || !it.code
+        ? `<option disabled>${esc(it.label)} · 입력 불가${it.note ? ' (' + esc(it.note) + ')' : ''}</option>`
+        : `<option value="${esc(it.code)}"${it.code === r.code ? ' selected' : ''}>${poCodes.has(it.code) ? '★ ' : ''}${esc(it.label)} · ${esc(it.code)}${it.sub ? ' · ' + esc(it.sub) : ''}</option>`).join('')
+        + (r.code && !items.some(it => it.code === r.code) ? `<option value="${esc(r.code)}" selected>${esc(r.code)} (목록에 없음)</option>` : '');
+      const pos = r.code ? inbPos(cat, r.code, ed.partner) : [];
+      // 같은 품번 발주 먼저, 그다음 이 거래처의 다른 발주(발주 품명이 이카운트 품명과 달라 품번을 못 맞춘 경우)
+      const others = r.code && ed.partner ? cat.po.filter(p => p.code !== r.code && inbPm(p.partner, ed.partner)) : [];
+      const inList = r.po && (pos.some(p => p.no === r.po) || others.some(p => p.no === r.po));
+      const poOpts = `<option value="">${pos.length || others.length ? '발주 연결 안 함' : r.code ? '이 품목 발주 잔량 없음' : '-'}</option>` + pos.map(p => `<option value="${esc(p.no)}"${p.no === r.po ? ' selected' : ''}>${esc(p.no)} · ${esc(p.partner)} · 잔량 ${inbFmt(p.remain)}${p.due ? ' · 납기 ' + esc(p.due) : ''}</option>`).join('')
+        + (others.length ? `<optgroup label="이 거래처의 다른 발주 (품명 확인)">${others.map(p => `<option value="${esc(p.no)}"${p.no === r.po && !pos.some(q => q.no === r.po) ? ' selected' : ''}>${esc(p.no)} · ${esc(p.name)} · 잔량 ${inbFmt(p.remain)}</option>`).join('')}</optgroup>` : '')
+        + (r.po && !inList ? `<option value="${esc(r.po)}" selected>${esc(r.po)}</option>` : '');
+      const none = r.expiry === '없음', dv = /^\d{4}-\d{2}-\d{2}$/.test(r.expiry) ? r.expiry : '';
+      return `<div class="inb-row" data-i="${i}"><div class="inb-n">${i + 1}</div>
+        <div class="inb-f ia-cat"><span>카테고리</span><select data-k="cat">${catOpts(r.cat)}</select></div>
+        <div class="inb-f ia-code"><span>제품 (이카운트 품번)</span><select data-k="code"${r.cat ? '' : ' disabled'}>${prodOpts}</select></div>
+        <div class="inb-f ia-qty"><span>수량</span><input data-k="qty" inputmode="numeric" placeholder="0" value="${esc(inbFmt(r.qty))}"></div>
+        <div class="inb-f ia-exp"><span>소비기한</span><div class="inb-exp"><input type="date" data-k="expiry" value="${dv}"${none ? ' disabled' : ''}><label class="inb-no"><input type="checkbox" data-k="noexp"${none ? ' checked' : ''}>없음</label></div></div>
+        <div class="inb-f ia-po"><span>발주 연결</span><select data-k="po"${r.code ? '' : ' disabled'}>${poOpts}</select></div>
+        ${r.item ? `<small class="inb-src">명세서: ${esc(r.item)}</small>` : ''}
+        <button type="button" class="ic inb-del" data-inb="del" title="이 줄 삭제" aria-label="이 줄 삭제">${icon('x')}</button></div>`;
+    };
+    box.querySelector('.inb-body').innerHTML = `
+      <div class="inb-top"><div class="inb-f"><span>거래처</span><input data-k="partner" value="${esc(ed.partner)}" placeholder="예: ㈜바이오에스텍"></div><div class="inb-sum" id="inb-sum">${inbSumText()}</div></div>
+      ${ed.rows.map(rowHtml).join('')}
+      <div class="inb-act"><button type="button" class="btn sm" data-inb="add">＋ 품목 추가</button><span class="grow"></span><button type="button" class="btn pri" data-inb="save">${icon('check')} 입고 품목 저장</button></div>
+      <p class="hint inb-hint">★ = 이 거래처 발주 잔량이 있는 제품. 저장한 뒤 승인을 눌러 주세요. 이재명 승인이 끝나면 매일 17:00에 이카운트 구매입력(발주 연결)으로 들어가요.${cat.at ? ' · 목록 갱신 ' + esc(cat.at) : ''}</p>`;
+  }
+  function inbOnChange(e, box, cat) {
+    const t = e.target, k = t.dataset && t.dataset.k; if (!k) return;
+    const ed = S.inbEd; ed.dirty = true;
+    if (k === 'partner') { ed.partner = t.value.trim(); return inbDraw(box, cat); }
+    const row = t.closest('[data-i]'); if (!row) return;
+    const r = ed.rows[+row.dataset.i]; if (!r) return;
+    if (k === 'cat') { r.cat = t.value; r.code = ''; r.po = ''; }
+    else if (k === 'code') { r.code = t.value; const pos = r.code ? inbPos(cat, r.code, ed.partner).filter(p => inbPm(p.partner, ed.partner)) : []; r.po = pos.length ? pos[0].no : ''; }
+    else if (k === 'noexp') r.expiry = t.checked ? '없음' : '';
+    else if (k === 'expiry') { r.expiry = t.value; return inbSum(); }
+    else if (k === 'po') { r.po = t.value; return inbSum(); }
+    else if (k === 'qty') { t.value = inbFmt(r.qty); return inbSum(); }
+    inbDraw(box, cat);
+  }
+  function inbSum() { const s = document.querySelector('#panel #inb-sum'); if (s) s.innerHTML = inbSumText(); }
+  function inbOnInput(e) {
+    const t = e.target, k = t.dataset && t.dataset.k; if (!k) return;
+    const ed = S.inbEd; ed.dirty = true;
+    if (k === 'partner') { ed.partner = t.value.trim(); return; }
+    const row = t.closest('[data-i]'), r = row && ed.rows[+row.dataset.i]; if (!r) return;
+    if (k === 'qty') { r.qty = t.value.replace(/[^\d]/g, ''); inbSum(); }
+    else if (k === 'expiry') r.expiry = t.value;
+  }
+  async function inbOnClick(e, box, cat) {
+    const b = e.target.closest('[data-inb]'); if (!b) return;
+    e.preventDefault(); e.stopPropagation();
+    const ed = S.inbEd;
+    if (b.dataset.inb === 'add') { const last = ed.rows[ed.rows.length - 1]; ed.rows.push(inbBlank(last ? last.cat : '')); ed.dirty = true; return inbDraw(box, cat); }
+    if (b.dataset.inb === 'del') { const i = +b.closest('[data-i]').dataset.i; ed.rows.splice(i, 1); if (!ed.rows.length) ed.rows.push(inbBlank()); ed.dirty = true; return inbDraw(box, cat); }
+    if (b.dataset.inb !== 'save') return;
+    const rows = ed.rows.filter(r => r.code || r.qty);
+    if (!rows.length) return toast('품목을 한 줄 이상 넣어 주세요', true);
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      if (!r.code) return toast(`${i + 1}번 줄: 제품을 골라 주세요`, true);
+      if (!(inbNum(r.qty) > 0)) return toast(`${i + 1}번 줄: 수량을 넣어 주세요`, true);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(r.expiry) && r.expiry !== '없음') return toast(`${i + 1}번 줄: 소비기한 날짜를 넣거나 '없음'을 체크해 주세요`, true);
+    }
+    const g = await run(() => api('inbLines', { docId: ed.docId, partner: ed.partner, lines: rows.map(r => ({ cat: r.cat === INB_ETC ? '기타' : r.cat, code: r.code, qty: r.qty, expiry: r.expiry, po: r.po, item: r.item })) }), b);
+    if (!g) return;
+    S.inbEd = null;
+    afterAct(g, g.inbPushed === false ? '입고 품목을 저장했어요 (입고 웹앱 표시는 다음에 맞춰져요)' : '입고 품목을 저장했어요. 확인하고 승인을 눌러 주세요');
+  }
+  /** 승인 전에: 저장 안 한 입고 품목이나 빈 품목표면 한 번 묻는다 */
+  async function inbBeforeApprove(g) {
+    if (!g || !g.inb || !g.inb.canEdit) return true;
+    if (S.inbEd && S.inbEd.docId === g.doc.docId && S.inbEd.dirty) return (await ask('저장하지 않은 입고 품목이 있어요', { text: '그대로 승인하면 방금 고친 품목·수량은 빠져요. 먼저 [입고 품목 저장]을 눌러 주세요.', input: false, ok: '저장 안 하고 승인', bad: true })) !== null;
+    if (!((g.doc.data || {}).lines || []).some(r => r.code)) return (await ask('입고 품목이 비어 있어요', { text: '제품·수량을 넣지 않고 승인하면 이카운트에 넣을 품목이 없어요. 그래도 승인할까요?', input: false, ok: '그래도 승인', bad: true })) !== null;
+    return true;
+  }
+
+  // ---------- v0.39 입고 현황: 발주 대비 입고 문서·품명·품번·수량·이카운트 입력 ----------
+  const inbStOf = x => x.status === 'rejected' ? ['반려', 'bad'] : x.status === 'withdrawn' ? ['회수', 'gray'] : /입력 완료/.test(x.ecount) ? ['이카운트 입력 완료', 'ok'] : x.ready ? ['이카운트 입력 대기', 'pri'] : ['결재 중' + (x.pending && x.pending.length ? ' · ' + x.pending.join('·') : ''), 'warn'];
+  async function renderInbound() {
+    if (!S.boot.inbBoard) return location.replace('#/dashboard');
+    S.view = 'inbound'; markNav(); closePanel();
+    S.inbF = S.inbF || { q: '', st: '' };
+    $('#main').innerHTML = `<div class="tb"><h2>입고 현황</h2><span class="grow"></span><button class="btn sm" data-a="inb-reload">새로고침</button></div>
+      <div class="inb-fl"><input data-inbf="q" placeholder="거래처·품명·품번·문서번호 찾기" value="${esc(S.inbF.q)}"><select data-inbf="st">${['', '결재 중', '이카운트 입력 대기', '이카운트 입력 완료', '품목 미입력'].map(v => `<option value="${v}"${v === S.inbF.st ? ' selected' : ''}>${v || '전체 상태'}</option>`).join('')}</select></div>
+      <div id="inb-board"><div class="placeholder"><div class="spin"></div></div></div>`;
+    const fl = $('#main .inb-fl');
+    fl.addEventListener('input', e => { if (e.target.dataset.inbf === 'q') { S.inbF.q = e.target.value.trim(); drawInbound(); } });
+    fl.addEventListener('change', e => { if (e.target.dataset.inbf === 'st') { S.inbF.st = e.target.value; drawInbound(); } });
+    const r = await run(() => api('inbBoard', { days: 120 }));
+    if (!r || S.view !== 'inbound') return;
+    S.inbB = r; drawInbound();
+  }
+  function drawInbound() {
+    const r = S.inbB, el = $('#inb-board'); if (!r || !el) return;
+    const f = S.inbF, q = f.q.toLowerCase(), live = x => x.status !== 'rejected' && x.status !== 'withdrawn';
+    const noItem = x => !x.lines.length || x.lines.some(l => !l.code);
+    const docs = r.docs.filter(x => (!f.st || (f.st === '품목 미입력' ? live(x) && noItem(x) : inbStOf(x)[0].startsWith(f.st)))
+      && (!q || [x.docNo, x.partner, x.title].concat(x.lines.map(l => l.name + ' ' + l.code + ' ' + l.item)).join(' ').toLowerCase().includes(q)));
+    const cnt = k => r.docs.filter(x => inbStOf(x)[0].startsWith(k)).length;
+    const kpi = `<div class="inb-kpi"><div><small>결재 중</small><b>${cnt('결재 중')}</b></div><div class="k-pri"><small>이카운트 입력 대기</small><b>${cnt('이카운트 입력 대기')}</b></div><div class="k-ok"><small>이카운트 입력 완료</small><b>${cnt('이카운트 입력 완료')}</b></div><div class="k-warn"><small>품목 미입력</small><b>${r.docs.filter(x => live(x) && noItem(x)).length}</b></div></div>`;
+    const rows = docs.map(x => {
+      const st = inbStOf(x), ls = x.lines.length ? x.lines : [null], n = ls.length;
+      const head = `<td rowspan="${n}">${esc(x.inDate)}</td><td rowspan="${n}"><a href="#" data-a="inb-open" data-id="${esc(x.docId)}">${esc(x.docNo)}</a></td><td rowspan="${n}">${esc(x.partner)}</td>`;
+      const tail = `<td rowspan="${n}"><span class="inb-chip c-${st[1]}">${esc(st[0])}</span></td><td rowspan="${n}" class="inb-ec">${esc(x.ecount || '')}</td>`;
+      return ls.map((l, i) => `<tr${x.status === 'rejected' || x.status === 'withdrawn' ? ' class="inb-off"' : ''}>${i ? '' : head}${l ? `<td>${esc(l.cat)}</td><td>${esc(l.name || l.item)}${!l.code ? ' <span class="inb-chip c-warn">품번 없음</span>' : ''}</td><td class="mono">${esc(l.code)}</td><td class="num">${inbFmt(l.qty)}</td><td>${esc(l.expiry)}</td><td class="mono">${esc(l.po)}</td>` : '<td colspan="6" class="sub">품목 미입력 (최성민·이재명이 문서에서 입력)</td>'}${i ? '' : tail}</tr>`).join('');
+    }).join('');
+    // 발주 대비: 이카운트 미구매 잔량 - 아직 이카운트에 안 들어간 입고 문서 수량 = 입고 후 예상 잔량
+    const open = r.docs.filter(x => live(x) && !/입력 완료/.test(x.ecount));
+    const today = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+    const poRows = r.po.filter(p => !q || [p.partner, p.name, p.code, p.no].join(' ').toLowerCase().includes(q)).map(p => {
+      const hit = []; open.forEach(x => x.lines.forEach(l => { if (l.code === p.code && l.po === p.no) hit.push({ x, l }); }));
+      const inQ = hit.reduce((a, h) => a + inbNum(h.l.qty), 0), rem = inbNum(p.remain), late = p.due && p.due < today;
+      return `<tr><td>${esc(p.partner)}</td><td class="mono">${esc(p.no)}</td><td${late ? ' class="inb-late"' : ''}>${esc(p.due)}${late ? ' · 납기 지남' : ''}</td><td>${esc(p.name)}</td><td class="mono">${esc(p.code)}</td><td class="num">${inbFmt(p.qty)}</td><td class="num">${inbFmt(p.remain)}</td>
+        <td class="num">${inQ ? `<b>${inQ.toLocaleString('ko-KR')}</b> <small class="sub">${hit.map(h => esc(h.x.docNo.replace(/^.*-(\d+)$/, '$1번'))).join(', ')}</small>` : ''}</td><td class="num${inQ && rem - inQ < 0 ? ' inb-late' : ''}">${inQ ? (rem - inQ).toLocaleString('ko-KR') : ''}</td></tr>`;
+    }).join('');
+    const loose = []; open.forEach(x => x.lines.forEach(l => { if (l.code && !l.po) loose.push(`${esc(x.docNo)} · ${esc(l.name)} ${inbFmt(l.qty)}`); }));
+    el.innerHTML = `${kpi}
+      <h4>입고 문서별 품목 <small class="sub">최근 ${r.days}일 + 진행 중 · ${docs.length}건</small></h4>
+      <div class="inb-scroll"><table class="mini inb-t"><tr><th>입고일</th><th>문서</th><th>거래처</th><th>카테고리</th><th>품명 (이카운트)</th><th>품번</th><th>수량</th><th>소비기한</th><th>발주</th><th>결재</th><th>이카운트</th></tr>${rows || '<tr><td colspan="11" class="sub">해당하는 입고 문서가 없어요</td></tr>'}</table></div>
+      <h4>발주 대비 입고 <small class="sub">이카운트 미구매 잔량 기준${r.at ? ' · 갱신 ' + esc(r.at) : ''}</small></h4>
+      <div class="inb-scroll"><table class="mini inb-t"><tr><th>거래처</th><th>발주번호</th><th>납기</th><th>품명</th><th>품번</th><th>발주 수량</th><th>잔량</th><th>이번 입고 (이카운트 전)</th><th>입고 후 잔량</th></tr>${poRows || '<tr><td colspan="9" class="sub">발주 잔량 목록이 없어요 (입고 등록 웹앱에서 보내면 보여요)</td></tr>'}</table></div>
+      ${loose.length ? `<p class="hint">발주 연결 없이 들어온 품목 ${loose.length}줄: ${loose.join(' / ')}</p>` : ''}`;
+  }
   /** 연관 문서를 오른쪽에 나란히 (PC). 목록은 잠시 접히고 문서 2개가 반반 */
   async function openDoc2(id) {
     document.body.classList.add('doc2-open');
@@ -2318,7 +2503,10 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
       fetchList();
     },
     coop: async b => { const v = await ask('협조할까요?', { text: '결재(최종 승인)는 이미 끝났어요. 내용을 확인했다는 협조 완료가 결재선 맨 끝에 남아요.', placeholder: '의견 (선택)', ok: '협조' }); if (v === null) return; afterAct(await run(() => api('act', { docId: S.doc.doc.docId, op: 'coop', comment: v }), b), '협조했습니다', true); }, // v0.36
+    'inb-reload': () => { S.inbCat = null; renderInbound(); },
+    'inb-open': b => { delete docCache[b.dataset.id]; $('#panel').classList.add('open'); openDoc(b.dataset.id); },
     approve: async b => {
+      if (!(await inbBeforeApprove(S.doc))) return; // v0.39 입고 품목 저장 전 승인 막기
       // v0.23 재무 협조가 맨 끝(대표 결재 뒤)이면 승인 = 이체 완료 → 이체일을 받는다
       const g = S.doc, me = S.boot.me.email, mx = apprMx(g), mine = g.steps.find(r => r.approver === me && r.status === 'pending');
       if (mine && mine.locked === 'Y' && Number(mine.seq) === mx && g.form.financeCoop) {
@@ -2346,7 +2534,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     undo: async b => { document.querySelectorAll('.more-w.open').forEach(x => x.classList.remove('open')); const v = await ask('내 승인을 풀까요?', { text: '최종 승인 전이라 되돌릴 수 있어요. 내 결재가 다시 "결재 안 함"으로 바뀌고, 다음 차례로 넘어갔던 결재는 나에게 돌아옵니다.', placeholder: '사유 (선택)', ok: '승인 풀기', bad: true }); if (v === null) return; afterAct(await run(() => api('act', { docId: S.doc.doc.docId, op: 'undo', comment: v }), b), '승인을 풀었습니다'); },
     unreject: async b => { const v = await ask('반려를 풀까요?', { text: '문서가 다시 진행 중으로 바뀌고, 반려했던 결재 차례가 다시 나에게 돌아옵니다. 이미 승인한 앞 단계는 그대로입니다.', placeholder: '사유 (선택)', ok: '반려 풀기' }); if (v === null) return; afterAct(await run(() => api('act', { docId: S.doc.doc.docId, op: 'unreject', comment: v }), b), '반려를 풀었습니다'); },
     reject: async b => { const v = await ask('반려 사유', { required: true, placeholder: '기안자가 고칠 수 있게 구체적으로 적어 주세요', ok: '반려', bad: true }); if (v === null) return; afterAct(await run(() => api('act', { docId: S.doc.doc.docId, op: 'reject', comment: v }), b), '반려했습니다', true); },
-    decide: async b => { const v = await ask('전결할까요?', { text: '남은 결재 단계는 생략됩니다. 재무 협조는 그대로 진행됩니다.', placeholder: '의견 (선택)', ok: '전결' }); if (v === null) return; afterAct(await run(() => api('act', { docId: S.doc.doc.docId, op: 'decide', comment: v }), b), '전결했습니다', true); },
+    decide: async b => { if (!(await inbBeforeApprove(S.doc))) return; const v = await ask('전결할까요?', { text: '남은 결재 단계는 생략됩니다. 재무 협조는 그대로 진행됩니다.', placeholder: '의견 (선택)', ok: '전결' }); if (v === null) return; afterAct(await run(() => api('act', { docId: S.doc.doc.docId, op: 'decide', comment: v }), b), '전결했습니다', true); },
     withdraw: async b => { const v = await ask('회수할까요?', { input: false, ok: '회수', bad: true, text: '최종 승인 전이면 이미 승인한 사람이 있어도 회수할 수 있어요. 회수한 문서는 "복제해서 작성"으로 다시 올릴 수 있습니다.' }); if (v === null) return; afterAct(await run(() => api('withdraw', { docId: S.doc.doc.docId }), b), '회수했습니다'); },
     'add-approver': async () => {
       const e = await pickPerson('추가할 결재자', S.doc.steps.map(s => s.approver));

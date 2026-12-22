@@ -693,7 +693,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
   // ---------- v0.39 입고 확인: 문서 안 입고 품목 입력 (최성민·이재명, 자기 결재 전) ----------
   // 카테고리 → 제품(이카운트 품번) → 수량 → 소비기한 → 발주 연결. 목록은 입고 등록 웹앱이 보낸 것(inbCatalogGet).
   const INB_ETC = '기타 (전체 품목)';
-  const inbPn = s => String(s || '').replace(/\(주\)|㈜|주식회사|\s/g, '').toLowerCase();
+  const inbPn = s => String(s || '').replace(/\(주\)|㈜|주식회사|\(유\)|유한회사|거래처 확인 필요/g, '').replace(/[\s.\-_,·()\[\]]/g, '').toLowerCase();
   const inbPm = (a, b) => { a = inbPn(a); b = inbPn(b); return !!a && !!b && (a.includes(b) || b.includes(a)); };
   const inbNum = v => { const n = Number(String(v == null ? '' : v).replace(/[^\d.-]/g, '')); return isNaN(n) ? 0 : n; };
   const inbFmt = v => String(v) === '' || v == null ? '' : inbNum(v).toLocaleString('ko-KR');
@@ -730,7 +730,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     if (!S.inbEd || S.inbEd.docId !== id) {
       const d = g.doc.data || {};
       const rows = (d.lines || []).filter(r => r.code || r.item || r.qty).map(r => ({ cat: r.cat === '기타' ? INB_ETC : (r.cat || inbCatOf(cat, r.code)), code: r.code || '', qty: String(r.qty || '').replace(/[^\d]/g, ''), expiry: r.expiry || '', po: r.po || '', item: r.item || '' }));
-      S.inbEd = { docId: id, partner: d.partner || '', rows: rows.length ? rows : [inbBlank()], dirty: false };
+      S.inbEd = { docId: id, partner: /확인 필요/.test(d.partner || '') ? '' : (d.partner || ''), rows: rows.length ? rows : [inbBlank()], dirty: false };
     }
     inbDraw(box, cat);
     box.addEventListener('change', e => inbOnChange(e, box, cat));
@@ -768,7 +768,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
         <button type="button" class="ic inb-del" data-inb="del" title="이 줄 삭제" aria-label="이 줄 삭제">${icon('x')}</button></div>`;
     };
     box.querySelector('.inb-body').innerHTML = `
-      <div class="inb-top"><div class="inb-f"><span>거래처</span><input data-k="partner" value="${esc(ed.partner)}" placeholder="예: ㈜바이오에스텍"></div><div class="inb-sum" id="inb-sum">${inbSumText()}</div></div>
+      <div class="inb-top"><div class="inb-f"><span>거래처 (발주 거래처에서 고르면 ★ 표시)</span><input data-k="partner" list="inb-partners" value="${esc(ed.partner)}" placeholder="예: ㈜바이오에스텍"><datalist id="inb-partners">${[...new Set(cat.po.map(p => p.partner).filter(Boolean))].map(p => `<option value="${esc(p)}">`).join('')}</datalist></div><div class="inb-sum" id="inb-sum">${inbSumText()}</div></div>
       ${ed.rows.map(rowHtml).join('')}
       <div class="inb-act"><button type="button" class="btn sm" data-inb="add">＋ 품목 추가</button><span class="grow"></span><button type="button" class="btn pri" data-inb="save">${icon('check')} 입고 품목 저장</button></div>
       <p class="hint inb-hint">★ = 이 거래처 발주 잔량이 있는 제품. 저장한 뒤 승인을 눌러 주세요. 이재명 승인이 끝나면 매일 17:00에 이카운트 구매입력(발주 연결)으로 들어가요.${cat.at ? ' · 목록 갱신 ' + esc(cat.at) : ''}</p>`;

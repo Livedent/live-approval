@@ -2827,6 +2827,29 @@ var Engine = (function () {
   function save(d, c) { return getDoc(upsert(d, c).docId, c); }
 
   function visible(fd, data) { return fieldShown_(fd, data); }
+  // 서식 필수 칸 검사 (v0.37 R-014). '■ 사용 내용 (무엇을 · 왜):' 줄의 ':' 뒤 + 다음 서식 머리줄(■ 관련 링크…) 전까지 아래 줄 전부를 그 칸 내용으로 본다.
+  // 줄 바꿔 '- 고객: …' 목록으로 적어도 통과. 서식 위에 따로 적은 글도 인정. 머리줄을 지웠으면 안내 문구를 뺀 글이 있으면 통과. 화면(app.js tplFilled)과 같은 규칙.
+  function tplFilled_(v, key, tpl) {
+    var heads = [];
+    String(tpl || '').split('\n').forEach(function (l) { var m = /^\s*■\s*([^(:：]+)/.exec(l); if (m && m[1].trim()) heads.push(m[1].trim()); });
+    if (heads.indexOf(key) < 0) heads.push(key);
+    var real = function (s) { return String(s || '').replace(/[\s\-–—·•*:：.,~_]/g, '') !== ''; };
+    var guideOff = function (s) { return s.replace(/^\s*\([^)]*\)/, '').replace(/^\s*[:：]/, ''); };
+    var lines = String(v || '').replace(/\r/g, '').split('\n'), cur = '', found = false, mine = '', free = '', other = '', pos = 0, caret = -1;
+    lines.forEach(function (l) {
+      var t = l.replace(/^\s*■?\s*/, ''), h = '';
+      heads.forEach(function (x) { if (!h && t.indexOf(x) === 0) h = x; });
+      if (h) {
+        cur = h;
+        if (h === key) { mine += ' ' + guideOff(t.slice(h.length)); if (!found) { found = true; caret = pos + l.length; } }
+        else other += ' ' + guideOff(t.slice(h.length));
+      } else if (cur === key) mine += ' ' + l;
+      else if (!cur) free += ' ' + l;
+      else other += ' ' + l;
+      pos += l.length + 1;
+    });
+    return { ok: found ? (real(mine) || real(free)) : real(free + other), found: found, caret: caret };
+  }
   function validate(f, d) {
     var errs = [], data = d.data || {};
     if (!d.title) errs.push('제목');
@@ -2838,8 +2861,7 @@ var Engine = (function () {
       if (fieldReq_(fd, data) && empty) errs.push(fieldLabel_(fd, data));
       if (!empty && fd.templateReq && typeof v === 'string') {
         fd.templateReq.forEach(function (key) {
-          var line = v.split('\n').filter(function (l) { return l.indexOf(key) >= 0; })[0];
-          if (line != null && !String(line.split(':').slice(1).join(':')).trim()) errs.push(fd.label + ' - ' + key);
+          if (!tplFilled_(v, key, fd.template).ok) errs.push(fd.label + ' - ' + key + '(■ ' + key + ' 줄 뒤나 아래 줄에 적어 주세요)');
         });
       }
       if (!empty && (fd.type === 'money' || fd.type === 'number') && num(v) === '') errs.push(fd.label + '(숫자)');

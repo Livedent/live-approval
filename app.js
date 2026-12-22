@@ -999,7 +999,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
   window.addEventListener('resize', () => { if (S.cmp) stepTag(); });
   /** 작성 화면 단계 머리말 (어디부터 채우면 되는지 한눈에) */
   const STEP_HEADS = {
-    EXP: { category: [2, '기본 정보', '결제 사업장 · 구분 · 결제분류 · 지급 요청일'], payees: [3, '지급처 · 결제', '줄마다 ① 결제방식 → ② 출금계좌 또는 카드 → ③ 지급처 · 금액 · 증빙 · 첨부'], body: [4, '내용', '사용 내용을 적어 주세요'], refs: [5, '참조 문서', '선택 · 발주 사전승인 기안 등'] },
+    EXP: { category: [2, '기본 정보', '결제 사업장 · 구분 · 결제분류 · 지급 요청일'], payees: [3, '지급처 · 결제', '줄마다 ① 결제방식 → ② 출금계좌 또는 카드 → ③ 지급처 · 금액 · 증빙 · 첨부'], body: [4, '내용', '■ 사용 내용 줄 뒤나 아래 줄에 무엇을 · 왜를 적어 주세요 (목록으로 적어도 돼요)'], refs: [5, '참조 문서', '선택 · 발주 사전승인 기안 등'] },
     SHP: { category: [2, '출고 정보', '출고 목적 · 구분 상세'], recipients: [3, '받는 사람 · 제품', '사람마다 이름·연락처·주소 → 제품·수량'], note: [4, '배송 · 메모', '발송 방법 · 출고 희망일'] }
   };
   const stepHead = (fid, key) => { const h = (STEP_HEADS[fid] || {})[key]; return h ? `<div class="stephd full" data-step="${h[0]}"><span class="stepn">${h[0]}</span><b>${esc(h[1])}</b><small>${esc(h[2])}</small></div>` : ''; };
@@ -1079,6 +1079,29 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     }
     return `<div class="fl full req bz-f"><span>결제 사업장</span><div class="bz-row">${row}</div></div>`;
   }
+  // 서식 필수 칸 검사 (v0.37 R-014). '■ 사용 내용 (무엇을 · 왜):' 줄의 ':' 뒤 + 다음 서식 머리줄(■ 관련 링크…) 전까지 아래 줄 전부를 그 칸 내용으로 본다.
+  // 줄 바꿔 '- 고객: …' 목록으로 적어도 통과. 서식 위에 따로 적은 글도 인정. 머리줄을 지웠으면 안내 문구를 뺀 글이 있으면 통과. 서버(Engine.gs tplFilled_)와 같은 규칙.
+  function tplFilled(v, key, tpl) {
+    var heads = [];
+    String(tpl || '').split('\n').forEach(function (l) { var m = /^\s*■\s*([^(:：]+)/.exec(l); if (m && m[1].trim()) heads.push(m[1].trim()); });
+    if (heads.indexOf(key) < 0) heads.push(key);
+    var real = function (s) { return String(s || '').replace(/[\s\-–—·•*:：.,~_]/g, '') !== ''; };
+    var guideOff = function (s) { return s.replace(/^\s*\([^)]*\)/, '').replace(/^\s*[:：]/, ''); };
+    var lines = String(v || '').replace(/\r/g, '').split('\n'), cur = '', found = false, mine = '', free = '', other = '', pos = 0, caret = -1;
+    lines.forEach(function (l) {
+      var t = l.replace(/^\s*■?\s*/, ''), h = '';
+      heads.forEach(function (x) { if (!h && t.indexOf(x) === 0) h = x; });
+      if (h) {
+        cur = h;
+        if (h === key) { mine += ' ' + guideOff(t.slice(h.length)); if (!found) { found = true; caret = pos + l.length; } }
+        else other += ' ' + guideOff(t.slice(h.length));
+      } else if (cur === key) mine += ' ' + l;
+      else if (!cur) free += ' ' + l;
+      else other += ' ' + l;
+      pos += l.length + 1;
+    });
+    return { ok: found ? (real(mine) || real(free)) : real(free + other), found: found, caret: caret };
+  } // tplFilled end
   /** 상신 전 체크리스트: 필수 칸이 채워졌는지 한눈에, 누르면 그 칸으로 이동 */
   function cmpChecks() {
     const c = S.cmp; if (!c) return [];
@@ -1102,8 +1125,11 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
         const needFile = r.evidence && r.evidence !== '증빙없음', hasF = c.files.some(x => x.row === i && (x.fileId || x.url));
         if (needFile) add('증빙 첨부' + n + (r.later && !hasF ? ' (후발행)' : ''), hasF || r.later, `[data-pi="${i}"] .py-att`); // v0.29 후발행 = 나중에 첨부
       });
-      const body = String(d.body || ''), line = body.split('\n').find(l => l.includes('사용 내용')) || '';
-      add('사용 내용', has(line.split(':').slice(1).join(':')), '[data-k=body]');
+      const bfd = ((formOf('EXP') || {}).fields || []).find(f => f.key === 'body') || {};
+      (bfd.templateReq || ['사용 내용']).forEach(key => { // v0.37 R-014: 줄 바꿔 아래에 적어도 인정, 비었으면 이유 표시
+        const tf = tplFilled(d.body, key, bfd.template);
+        out.push({ label: key + (tf.ok ? '' : tf.found ? ' (■ ' + key + ' 줄 뒤나 아래 줄에 적어 주세요)' : ' (무엇을 · 왜를 적어 주세요)'), ok: !!tf.ok, sel: '[data-k=body]', caret: tf.ok ? -1 : tf.caret });
+      });
     } else if (c.formId === 'SHP') {
       add('출고 목적', has(d.category), '[data-k=category]');
       (d.recipients || []).forEach((r, i) => {
@@ -1293,7 +1319,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
       return `<div class="fl${req}${fd.inline ? '' : ' full'}"><span>${esc(fd.label)}</span><div class="chipsel${fd.groups ? ' grp' : ''}" role="radiogroup">${inner}</div></div>`;
     }
     if (fd.type === 'select') return `<label class="fl${req}"><span>${esc(fd.label)}</span><select data-k="${k}"><option value="">선택</option>${(fd.options || []).map(o => `<option ${o === v ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>`;
-    if (fd.type === 'textarea') return `<label class="fl${req}"><span>${esc(fd.label)}${fd.templateReq ? ` <small class="sub">(${fd.templateReq.map(esc).join(' · ')} 필수)</small>` : ''}</span><textarea data-k="${k}" rows="${fd.template ? 5 : 4}">${esc(v)}</textarea></label>`;
+    if (fd.type === 'textarea') return `<label class="fl${req}"><span>${esc(fd.label)}${fd.templateReq ? ` <small class="sub">(${fd.templateReq.map(esc).join(' · ')} 필수 · 줄 바꿔 아래에 적어도 돼요)</small>` : ''}</span><textarea data-k="${k}" rows="${fd.template ? 5 : 4}">${esc(v)}</textarea></label>`;
     if (fd.type === 'date') return `<label class="fl${req}"><span>${esc(fd.label)}</span><div class="date-w"><button type="button" class="date-ic" data-a="date-pick" aria-label="달력 열기" tabindex="-1">${icon('cal')}</button><input type="date" data-k="${k}" value="${esc(v)}" max="9999-12-31"></div></label>`;
     if (fd.type === 'money' || fd.type === 'number') return `<label class="fl${req}"><span>${esc(fd.label)}</span><input inputmode="numeric" data-k="${k}" ${fd.type === 'money' ? 'data-money="1"' : ''}${fd.placeholder ? ` placeholder="${esc(fd.placeholder)}"` : ''} value="${esc(v != null && v !== '' && !isNaN(Number(v)) ? Number(v).toLocaleString('ko-KR') : v)}"></label>`;
     if (fd.type === 'table') {
@@ -2463,7 +2489,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     mfilt: b => b.closest('.tools').classList.toggle('open'),
     'f-del': b => { const k = b.dataset.k; if (k === 'per') { S.per = ''; S.from = ''; S.to = ''; } else if (k === 'fo') { S.fo = ''; S.ft = ''; } else S[k] = ''; loadList(); },
     'f-reset': () => { resetF(); loadList(); },
-    'ck-go': b => { const it = ($('#c-check')._list || [])[+b.dataset.i]; if (!it || !it.sel) return; const e = $(it.sel); if (!e) return; const es = e.closest('[data-st]'); if (es && S.cmp && $('#sheet').classList.contains('stepper') && +es.dataset.st !== S.cmp.step) { S.cmp.step = +es.dataset.st; stepTag(); } e.scrollIntoView({ block: 'center', behavior: 'smooth' }); setTimeout(() => { if (e.focus) e.focus(); e.classList.add('flash'); setTimeout(() => e.classList.remove('flash'), 1200); }, 250); },
+    'ck-go': b => { const it = ($('#c-check')._list || [])[+b.dataset.i]; if (!it || !it.sel) return; const e = $(it.sel); if (!e) return; const es = e.closest('[data-st]'); if (es && S.cmp && $('#sheet').classList.contains('stepper') && +es.dataset.st !== S.cmp.step) { S.cmp.step = +es.dataset.st; stepTag(); } e.scrollIntoView({ block: 'center', behavior: 'smooth' }); setTimeout(() => { if (e.focus) e.focus(); if (it.caret >= 0 && e.setSelectionRange) try { e.setSelectionRange(it.caret, it.caret); } catch (_) {} e.classList.add('flash'); setTimeout(() => e.classList.remove('flash'), 1200); }, 250); },
     'xl-save': async () => {
       const c = S.cmp, steps = (c.line || []).map(st => ({ label: '결재', mode: 'AND', approvers: st.approvers })).concat((c.coop || []).length ? [{ label: '협조', mode: 'AND', approvers: c.coop }] : []);
       if (!steps.length && !(c.cc || []).length) return toast('추가한 결재자·협조자·참조자가 없어요. 먼저 넣은 뒤 저장해 주세요', true);

@@ -4050,6 +4050,8 @@ var Out = (function () {
   function file(d, c) {
     var g = Engine.getDoc(d.docId, c);
     var ok = (g.doc.files || []).some(function (f) { return f.fileId === d.fileId; }) || g.doc.pdfFileId === d.fileId;
+    // v0.40 입고 확인: 창고가 올린 거래명세서 사진(드라이브 링크)을 본문에서 바로 보이게. 입고 문서의 링크 첨부에 그 파일 ID가 있을 때만
+    if (!ok && g.doc.formId === 'INB') ok = /^[\w-]{20,}$/.test(String(d.fileId || '')) && (g.doc.files || []).some(function (f) { return f.kind === 'link' && String(f.url || '').indexOf('/d/' + d.fileId + '/') >= 0; });
     if (!ok) throw err_('forbidden', '이 문서의 파일이 아닙니다');
     var f = DriveApp.getFileById(d.fileId), b = f.getBlob();
     return { name: f.getName(), mime: b.getContentType(), base64: Utilities.base64Encode(b.getBytes()) };
@@ -5963,7 +5965,7 @@ var Hosp = (function () {
 
 // ===== Inb.gs =====
 /**
- * 입고 확인 (물류창고 거래명세서 사진 → 입고 등록 웹앱 → 전자결재 자동 상신) (v0.31, 2026-12-18)
+ * 입고 확인 (물류창고 거래명세서 사진 → 입고 등록 웹앱 → 전자결재 자동 상신) (v0.31, 2026-12-18 · v0.40 사진 본문 표시 2026-12-22)
  *
  * - 창고 담당자가 입고 등록 웹앱(별도 Apps Script, 스킬 inbound-photo-intake)에서 이름·날짜·검수 결과를 고르고
  *   거래명세서를 찍어 올리면, 웹앱이 사진을 읽고 이카운트 품번을 검증한 뒤 inbIntake로 이 서버를 부른다.
@@ -6001,7 +6003,7 @@ var Inb = (function () {
     { key: 'receipt', label: '접수번호', type: 'text', required: true },
     { key: 'fixUrl', label: '품번 확인·수정 화면', type: 'text' }
   ];
-  var GUIDE = '물류창고 담당자가 거래명세서를 찍어 올리면 자동으로 작성되는 입고 확인 문서입니다. 사진 원본은 첨부 링크에 있습니다. 최성민·이재명은 자기 결재 전에 문서 안 [입고 품목 입력]에서 카테고리 → 제품(이카운트 품번) → 수량·소비기한을 넣고 저장한 뒤 승인해 주세요. 이재명 승인이 끝난 문서는 매일 17:00에 이카운트 구매입력(발주 연결)으로 들어갑니다.';
+  var GUIDE = '물류창고 담당자가 거래명세서를 찍어 올리면 자동으로 작성되는 입고 확인 문서입니다. 거래명세서 사진은 본문에 바로 보입니다(누르면 크게). 최성민·이재명은 자기 결재 전에 문서 안 [입고 품목 입력]에서 카테고리 → 제품(이카운트 품번) → 수량·소비기한을 넣고 저장한 뒤 승인해 주세요. 이재명 승인이 끝난 문서는 매일 17:00에 이카운트 구매입력(발주 연결)으로 들어갑니다.';
   var EDITORS_DEFAULT = '최성민,이재명', ECOUNT_AFTER_DEFAULT = '이재명', CAT_MAX = 48000;
   var SEED = { formId: FORM, name: '입고 확인', kind: '입고', active: 'Y', order: 91, financeCoop: '', attach: 'optional', amountField: 'total', guide: GUIDE, fields: FIELDS, defaultLine: [] };
 
@@ -6095,7 +6097,8 @@ var Inb = (function () {
     var result = /있음|이상/.test(String(d.result || '')) && !/없음/.test(String(d.result || '')) ? '이상있음' : '이상없음';
     var data = { inDate: cut(d.inDate, 10) || Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyy-MM-dd'), partner: cut(d.partner, 60), checker: cut(d.checker, 40) || '물류창고',
       result: result, memo: cut(d.memo, 2000), expiry: cut(d.expiry, 300), total: money(d.total), summary: cut(d.summary, 300), warn: cut(d.warn, 3000), lines: normLines(d.lines), receipt: receipt, fixUrl: cut(d.fixUrl, 500) };
-    if (!data.lines.length) data.warn = ('사진에서 품목을 읽지 못했습니다. 첨부 사진을 보고 품번 확인 화면에서 품목을 넣어 주세요.\n' + data.warn).trim();
+    data.warn = data.warn.split('\n').filter(function (l) { return !/^사진 자동 읽기/.test(l); }).join('\n'); // v0.40 자동 읽기는 쓰지 않음(사진을 본문에 띄우고 사람이 입력)
+    if (!data.lines.length) data.warn = ('품목은 본문의 거래명세서 사진을 보고 [입고 품목 입력]에서 넣어 주세요 (최성민·이재명, 자기 결재 전).\n' + data.warn).trim();
     fitLines(data);
     var files = [];
     (Array.isArray(d.files) ? d.files : []).slice(0, 15).forEach(function (f) {
@@ -6119,7 +6122,7 @@ var Inb = (function () {
     ['partner', 'summary', 'warn', 'expiry'].forEach(function (k) { if (d[k] !== undefined) { var v = cut(d[k], k === 'warn' ? 3000 : 300); if (v !== (data[k] || '')) { data[k] = v; changed.push(k); } } });
     if (d.total !== undefined) data.total = money(d.total);
     if (data.lines && data.lines.length && data.warn) { // 품목을 사람이 넣었으면 '품목을 읽지 못했다'·'자동 읽기 연결 전' 안내는 지운다
-      var w2 = String(data.warn).split('\n').filter(function (l) { return !/^사진에서 품목을 읽지 못했습니다|^사진 자동 읽기/.test(l); }).join('\n');
+      var w2 = String(data.warn).split('\n').filter(function (l) { return !/^사진에서 품목을 읽지 못했습니다|^품목은 본문의 거래명세서 사진을|^사진 자동 읽기/.test(l); }).join('\n');
       if (w2 !== data.warn) { data.warn = w2; changed.push('warn'); }
     }
     fitLines(data);
@@ -6216,7 +6219,7 @@ var Inb = (function () {
     if (d.partner !== undefined && cut(d.partner, 60)) data.partner = cut(d.partner, 60);
     var sum = lines.reduce(function (a, r) { return a + Number(r.qty); }, 0);
     data.summary = lines.length + '품목 · 총 ' + sum.toLocaleString('en-US') + '개 (입력: ' + who + ' ' + Utilities.formatDate(new Date(), 'Asia/Seoul', 'M/d HH:mm') + ')';
-    if (data.warn) data.warn = String(data.warn).split('\n').filter(function (l) { return !/^사진에서 품목을 읽지 못했습니다|^사진 자동 읽기|^발주 잔량 대조는/.test(l); }).join('\n');
+    if (data.warn) data.warn = String(data.warn).split('\n').filter(function (l) { return !/^사진에서 품목을 읽지 못했습니다|^품목은 본문의 거래명세서 사진을|^사진 자동 읽기|^발주 잔량 대조는/.test(l); }).join('\n');
     fitLines(data);
     var t = nowIso_();
     Db.update('Docs', x, { data: data, title: titleOf(data), updatedAt: t });

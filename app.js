@@ -608,6 +608,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
   }
   function docHtml(g, ro) {
     const d = g.doc, c = ro ? {} : g.can, f = g.form;
+    if (d.formId === 'INB' && d.data && d.data.warn) d.data.warn = inbWarn(d.data.warn); // v0.40 예전 안내(품번 확인 화면·자동 읽기) 문구 정리
     const lineSteps = groupSteps(g.steps).map(rows => { const hl = rows.every(r => r.label === rows[0].label) ? rows[0].label : '결재'; const co = coopG(g, rows); return `<div class="stp${co ? ' coop' : ''}${rows.some(r => r.status === 'pending') ? ' now' : ''}${rows.length > 2 ? ' wide' : ''}">
         <div class="sl">${esc(hl)}${rows[0].locked === 'Y' ? icon('lock') : ''}${co ? '<span>· 결재 완료 후</span>' : rows.length > 1 ? `<span>· ${rows[0].mode === 'OR' ? '1명' : '전원'}</span>` : ''}</div>
         ${rows.map(r => `<div class="sp s-${r.status}"><b>${esc(r.approverName)}${r.label !== hl ? ` <i class="slb">${esc(r.label)}</i>` : ''}</b><small>${PAIDRX.test(r.comment || '') && r.status === 'approved' ? '<b class="paid-d">협조 완료 · 이체일 ' + esc(paidSplit(r.comment).date) + '</b>' : co && r.status === 'wait' ? '결재 완료 후 협조' : co && r.status === 'approved' ? '협조 완료' + (r.actedAt ? ' · ' + dtm(r.actedAt) : '') : (r.status === 'pending' ? (co ? '협조 안 함 · ' : '결재 안 함 · ') + (dleft(r.pendingAt) > 0 ? dleft(r.pendingAt) + '일째' : '오늘부터') : (SS[r.status] || r.status)) + (r.actedAt ? ' · ' + (isCopy(d) ? day(r.actedAt) : dtm(r.actedAt)) : '')}</small>${r.comment ? (PAIDRX.test(r.comment) ? (paidSplit(r.comment).rest ? `<q>${esc(paidSplit(r.comment).rest)}</q>` : '') : `<q>${esc(r.comment)}</q>`) : ''}${!ro && c.undo && d.status === 'progress' && r.status === 'approved' && r.approver === S.boot.me.email && !/^(\[전결\]|자동 승인)/.test(r.comment || '') ? `<button class="btn sm undo-b" data-a="undo">승인 풀기</button>` : ''}</div>`).join('')}</div>`; }).join('');
@@ -651,6 +652,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
         ${!ro && c.coopWait ? '<p class="hint coop-hint">협조자예요. 지금은 내용만 볼 수 있고, 결재(대표)가 모두 끝나면 [협조]를 누를 수 있어요. 협조는 최종 승인을 막지 않아요.</p>' : ''}
         ${!ro && c.payMark ? payBox(g) : ''}
         ${!ro && c.lateAttach ? lateBox(g) : ''}
+        ${d.formId === 'INB' ? inbPhotoHtml(d) : ''}
         ${!ro && g.inb ? inbHtml(g) : ''}
         <dl class="fields">${fields}</dl>
         ${(g.related || []).length ? `<h4>연관 문서 ${g.related.length}</h4><div class="rel">${g.related.map(x => `<a href="#/doc/${esc(x.docId)}" data-a="open-rel" data-id="${esc(x.docId)}"><div><b>${esc(x.title || '(제목 없음)')}</b><small>${esc(x.dir)} · ${esc(x.formName)} · ${esc(x.docNo)}</small></div><span class="badge b-${x.status}">${ST[x.status] || x.status}</span></a>`).join('')}</div>${ro ? '' : '<p class="sub" style="font-size:12px;margin:6px 0 0">누르면 오른쪽에 나란히 열려요 (PC)</p>'}` : ''}
@@ -688,8 +690,68 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     return e;
   }
   function cmtText(t) { return esc(t).replace(/^((?:@[^\s@]+ )+)/, m => `<b class="mtn">${m.trim()}</b> `); }
-  function renderDoc() { $('#panel').innerHTML = docHtml(S.doc, false); inbMount(S.doc); }
+  function renderDoc() { $('#panel').innerHTML = docHtml(S.doc, false); inbMount(S.doc); inbPhotosMount($('#panel')); }
 
+  // v0.40 입고 확인: 창고가 찍은 거래명세서 사진을 본문에 바로 띄운다 (사진 자동 읽기 대신 사람이 보고 입력)
+  const INB_PH = /\/d\/([\w-]{20,})\//;
+  function inbWarn(w) {
+    return String(w || '').split('\n').filter(l => !/^사진 자동 읽기/.test(l))
+      .map(l => /^사진에서 품목을 읽지 못했습니다/.test(l) ? '품목은 본문의 거래명세서 사진을 보고 [입고 품목 입력]에서 넣어 주세요 (최성민·이재명, 자기 결재 전).' : l).join('\n');
+  }
+  function inbPhotoList(d) {
+    return (d.files || []).filter(x => x.kind === 'link' && INB_PH.test(x.url || '') && !/script\.google\.com/.test(x.url || '')).map(x => ({ id: x.url.match(INB_PH)[1], name: x.name || '사진', url: x.url }));
+  }
+  function inbPhotoHtml(d) {
+    const ps = inbPhotoList(d);
+    if (!ps.length) return '';
+    return `<section class="inb-ph" data-ph-doc="${esc(d.docId)}"><h4>거래명세서 사진 ${ps.length}장 <small class="sub">누르면 크게 보고 확대·회전할 수 있어요</small></h4><div class="inb-ph-s">${ps.map(p => `<figure class="inb-ph-i" data-a="inb-ph" data-ph="${esc(p.id)}" data-url="${esc(p.url)}" title="크게 보기"><div class="spin"></div><figcaption>${esc(p.name)}</figcaption></figure>`).join('')}</div></section>`;
+  }
+  function inbB64(b64, mime) {
+    const bin = atob(b64), u = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+    return new Blob([u], { type: /^image\//.test(mime || '') ? mime : 'image/jpeg' });
+  }
+  async function inbPhotosMount(root) {
+    const sec = root && root.querySelector('.inb-ph');
+    if (!sec) return;
+    S.inbPh = S.inbPh || {};
+    const docId = sec.dataset.phDoc;
+    await Promise.all([...sec.querySelectorAll('[data-ph]')].map(async fig => {
+      const id = fig.dataset.ph, sp = () => fig.querySelector('.spin');
+      try {
+        if (!S.inbPh[id]) { const r = await apiRun('file', { docId, fileId: id }); S.inbPh[id] = URL.createObjectURL(inbB64(r.base64, r.mime)); }
+        if (sp()) { const im = document.createElement('img'); im.src = S.inbPh[id]; im.alt = fig.querySelector('figcaption').textContent; sp().replaceWith(im); }
+      } catch (e) {
+        fig.removeAttribute('data-a'); fig.style.cursor = 'default';
+        if (sp()) sp().outerHTML = `<p class="inb-ph-err">사진을 불러오지 못했어요<br><a href="${esc(fig.dataset.url)}" target="_blank" rel="noopener" data-stop>드라이브에서 열기</a></p>`;
+      }
+    }));
+  }
+  function inbPhotoView(fig) {
+    const ids = [...fig.closest('.inb-ph').querySelectorAll('[data-ph]')].map(x => ({ id: x.dataset.ph, url: x.dataset.url, name: x.querySelector('figcaption').textContent }));
+    let k = Math.max(0, ids.findIndex(x => x.id === fig.dataset.ph)), rot = 0, z = 1;
+    const d = $('#dlg'); d.onclick = null;
+    const draw = () => {
+      const p = ids[k], u = S.inbPh && S.inbPh[p.id];
+      const st = z === 1 ? `max-width:100%;max-height:100%;transform:rotate(${rot}deg)` : `width:${z * 100}%;max-width:none;max-height:none;transform:rotate(${rot}deg)`;
+      d.innerHTML = `<div class="dlg pvbox"><div class="pvh"><b>${esc(p.name)}${ids.length > 1 ? ` <small class="sub">${k + 1}/${ids.length}</small>` : ''}</b><span class="grow"></span>${ids.length > 1 ? '<button class="btn sm" data-pv="prev">이전</button><button class="btn sm" data-pv="next">다음</button>' : ''}<button class="btn sm" data-pv="zo" title="축소">－</button><button class="btn sm" data-pv="zi" title="확대">＋</button><button class="btn sm" data-pv="rot">회전</button><a class="btn sm" href="${esc(p.url)}" target="_blank" rel="noopener">드라이브</a><button class="btn sm" data-pv="x">닫기</button></div><div class="pvb inb-pvb${z > 1 ? ' zoomed' : ''}">${u ? `<img src="${u}" alt="${esc(p.name)}" style="${st}">` : '<div class="spin"></div>'}</div></div>`;
+    };
+    draw();
+    d.onclick = e => {
+      const a = e.target.closest('[data-pv]');
+      if (!a) { if (e.target === d) d.close(); return; }
+      const v = a.dataset.pv;
+      if (v === 'x') return d.close();
+      if (v === 'prev') { k = (k + ids.length - 1) % ids.length; rot = 0; z = 1; }
+      if (v === 'next') { k = (k + 1) % ids.length; rot = 0; z = 1; }
+      if (v === 'zi') z = Math.min(4, z + 0.5);
+      if (v === 'zo') z = Math.max(1, z - 0.5);
+      if (v === 'rot') rot = (rot + 90) % 360;
+      draw();
+    };
+    d.onclose = () => { d.classList.remove('pvd'); d.innerHTML = ''; d.onclick = null; };
+    d.classList.add('pvd'); d.showModal();
+  }
   // ---------- v0.39 입고 확인: 문서 안 입고 품목 입력 (최성민·이재명, 자기 결재 전) ----------
   // 카테고리 → 제품(이카운트 품번) → 수량 → 소비기한 → 발주 연결. 목록은 입고 등록 웹앱이 보낸 것(inbCatalogGet).
   const INB_ETC = '기타 (전체 품목)';
@@ -882,7 +944,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     if (!g) return closeDoc2();
     S.doc2 = g; renderDoc2();
   }
-  function renderDoc2() { $('#panel2').innerHTML = docHtml(S.doc2, true); }
+  function renderDoc2() { $('#panel2').innerHTML = docHtml(S.doc2, true); inbPhotosMount($('#panel2')); }
   function closeDoc2() { S.doc2 = null; document.body.classList.remove('doc2-open'); const p = $('#panel2'); if (p) p.innerHTML = ''; }
   async function afterAct(g, msg, next) {
     if (!g) return;
@@ -2591,6 +2653,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     edit: () => { const d = S.doc.doc; newCmp(d.formId, { docId: d.docId, formId: d.formId, title: d.title, data: clone(d.data || {}), files: clone(d.files || []), cc: clone(d.cc || []), line: clone(d.line || []), visibility: d.visibility || '', shareWith: clone(d.shareWith || []) }); },
     copy: () => { const d = S.doc.doc; newCmp(d.formId, { docId: '', formId: d.formId, title: d.title, data: clone(d.data || {}), files: clone(d.files || []), cc: clone(d.cc || []), line: clone(d.line || []), visibility: d.visibility || '', shareWith: clone(d.shareWith || []) }); },
     // 파일 미리보기 (이미지·PDF·텍스트). 받기는 dl
+    'inb-ph': b => inbPhotoView(b), // v0.40 입고 사진 크게 보기
     pv: async b => {
       const r = await run(() => api('file', { docId: b.dataset.doc || S.doc.doc.docId, fileId: b.dataset.f }), b);
       if (!r) return;

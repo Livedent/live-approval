@@ -78,7 +78,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
   // ---------- 처리 중 표시 (모래시계) ----------
   const READS = new Set(['mapGet', 'userLog', 'drivesStatus', 'me', 'boot', 'list', 'get', 'dashboard', 'teams', 'orgChart', 'adminUsers', 'notifyStatus', 'requests', 'req', 'guides', 'file', 'guideLog']);
   const HOURGLASS = '<svg class="hg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2h12M6 22h12M7 2v4.5a5 5 0 0 0 2 4L12 12l-3 1.5a5 5 0 0 0-2 4V22M17 2v4.5a5 5 0 0 1-2 4L12 12l3 1.5a5 5 0 0 1 2 4V22"/></svg>';
-  const ACT_MSG = { lateAttach: '후발행 증빙을 첨부하는 중입니다', upload: '파일을 올리는 중입니다', file: '파일을 받는 중입니다', submit: '상신하는 중입니다', save: '임시저장하는 중입니다', act: '결재 처리 중입니다', bulkApprove: '일괄 승인 중입니다',
+  const ACT_MSG = { flowRoster: '플로우 회사조직도와 비교하는 중입니다', lateAttach: '후발행 증빙을 첨부하는 중입니다', upload: '파일을 올리는 중입니다', file: '파일을 받는 중입니다', submit: '상신하는 중입니다', save: '임시저장하는 중입니다', act: '결재 처리 중입니다', bulkApprove: '일괄 승인 중입니다',
     withdraw: '회수하는 중입니다', remove: '삭제하는 중입니다', comment: '댓글을 올리는 중입니다', addApprover: '결재자를 추가하는 중입니다', shareSet: '공개 범위를 바꾸는 중입니다',
     docEdit: '문서를 고치는 중입니다', shipResync: '발송리스트에 다시 쓰는 중입니다', shipCheck: '발송리스트 연결을 확인하는 중입니다',
     drivesSync: '공유 드라이브를 만들고 권한을 맞추는 중입니다. 1~3분 걸릴 수 있어요', adminBulk: '승인 처리 중입니다 (공유 드라이브 권한 포함)', adminUpdateUser: '저장하는 중입니다 (공유 드라이브 권한 포함)', mapLink: '연결을 저장하는 중입니다', mapReqSave: '매칭 요청을 저장하는 중입니다', mapReqSet: '처리 중입니다', mapIgnore: '저장하는 중입니다', adminUpdateUsers: '인원 정보를 저장하는 중입니다 (공유 드라이브 권한 포함)',
@@ -2016,14 +2016,41 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     const left = (S.org.users || []).filter(u => u.status === 'left' && (u.leftAt || u.approvedAt)).sort((a, b) => String(b.leftAt || '').localeCompare(String(a.leftAt || '')));
     const d = s => { const t = Date.parse(s); return isNaN(t) ? '' : new Date(t + 9 * 3600e3).toISOString().slice(0, 10); };
     return `<details class="leftbox" id="leftbox" open><summary><b>퇴사자 기록</b> <small class="sub">${left.length}명 · 퇴사 처리 때의 부서가 그대로 남아요</small></summary>
-      ${left.length ? `<table class="mini lefttbl"><tr><th>이름</th><th>퇴사 당시 사업장 · 부서</th><th>직급</th><th>퇴사 처리일</th><th>처리한 사람</th><th></th></tr>${left.map(u => `<tr><td><b>${esc(u.name)}</b><br><small class="sub">${esc(u.email)}</small></td><td>${esc(u.leftCompany || u.company || '')} · ${esc(u.leftTeam || u.team || '-')}</td><td>${esc(u.leftTitle || u.title || '')}</td><td>${esc(d(u.leftAt) || '(기록 전 퇴사)')}</td><td>${esc(u.leftBy ? person(u.leftBy).name : '')}</td><td><button type="button" class="btn sm" data-a="ulog" data-e="${esc(u.email)}">이력</button></td></tr>`).join('')}</table>` : '<p class="sub">아직 퇴사 처리된 사람이 없어요.</p>'}
+      ${left.length ? `<table class="mini lefttbl"><tr><th>이름</th><th>퇴사 당시 사업장 · 부서</th><th>직급</th><th>퇴사 처리일</th><th>처리한 사람</th><th></th></tr>${left.map(u => `<tr><td><b>${esc(u.name)}</b><br><small class="sub">${esc(u.email)}</small></td><td>${esc(u.leftCompany || u.company || '')} · ${esc(u.leftTeam || u.team || '-')}</td><td>${esc(u.leftTitle || u.title || '')}</td><td>${esc(d(u.leftAt) || '(기록 전 퇴사)')}</td><td>${esc(u.leftBy === 'system' ? '플로우 조직도 (자동)' : u.leftBy ? person(u.leftBy).name : '')}</td><td><button type="button" class="btn sm" data-a="ulog" data-e="${esc(u.email)}">이력</button></td></tr>`).join('')}</table>` : '<p class="sub">아직 퇴사 처리된 사람이 없어요.</p>'}
       <div class="ulog-h"><b>인원 변경 이력</b> <small class="sub">승인 · 부서 이동 · 직급 변경 · 퇴사 · 복귀</small> <button type="button" class="btn sm" data-a="ulog" data-e="">최근 이력 보기</button></div><div id="ulogbox"></div></details>`;
   }
-  function drawHistory() { $('#orgbody').innerHTML = leftBlock(); const bx = $('#leftbox'); if (bx) bx.open = true; drawUserLog(''); }
+  // v0.35 플로우 회사조직도 대조 (개선 요청 R-013): 플로우 조직도에 없는 '사용 중' 인원 = 퇴사 처리 → 사람 고르기·댓글로 알릴 사람·결재선에서 빠짐
+  function frBlock() {
+    return `<section class="oc frbox" id="frbox"><h3>플로우 회사조직도 대조 <small>플로우 조직도에 없는 사람은 퇴사 처리돼 사람 고르기 · 댓글로 알릴 사람 · 결재선에서 빠져요</small></h3>
+      <div class="ns" id="frstat"><span>불러오는 중…</span></div>
+      <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:6px 0"><button type="button" class="btn sm" data-a="fr-check">지금 플로우와 비교</button><label class="sw"><input type="checkbox" data-a="fr-on" id="fr-on"> 매일 09:00 자동 퇴사 처리</label></div>
+      <p class="sub">플로우 구성원(회사조직도)과 이메일 또는 이름으로 맞춰 봐요. 가입 7일 이내 신규·게스트는 빼고, 한 번에 5명 넘게 빠지거나 플로우 응답이 이상하면 자동 처리를 멈추고 알려 드려요. 잘못 빠진 사람은 인원 관리에서 '사용 중'으로 되돌리면 돼요.</p>
+      <div id="frres"></div></section>`;
+  }
+  function frDt(s) { const t = Date.parse(s); return isNaN(t) ? '' : new Date(t + 9 * 3600e3).toISOString().replace('T', ' ').slice(0, 16); }
+  function frStat(r) {
+    S.org.fr = Object.assign(S.org.fr || {}, r); const l = r.last, box = $('#frstat'); if (!box) return;
+    const on = $('#fr-on'); if (on) on.checked = r.on !== false;
+    box.innerHTML = `<span class="${r.on !== false ? 'ok' : ''}">매일 자동 처리 ${r.on !== false ? '켜짐' : '꺼짐'}</span>${r.key === false ? '<span class="bad">플로우 API 키 없음</span>' : ''}`
+      + (l ? `<span>마지막 대조 ${esc(frDt(l.at))} (${l.mode === 'auto' ? '자동' : '수동'})${l.flowCount != null ? ' · 플로우 ' + l.flowCount + '명' : ''}</span>${(l.applied || []).length ? `<span class="ok">퇴사 처리 ${l.applied.length}명: ${esc(l.applied.join(', '))}</span>` : ''}${l.blocked ? `<span class="bad">${esc(l.blocked)}</span>` : ''}${l.error ? `<span class="bad">실패: ${esc(l.error)}</span>` : ''}` : '<span>아직 대조한 기록이 없어요</span>')
+      + (r.keep && r.keep.length ? `<span>예외: ${esc(r.keep.join(', '))}</span>` : '');
+  }
+  async function frLoad() { try { const r = await api('flowRoster', { lastOnly: true }); frStat(r); } catch (e) { const b = $('#frstat'); if (b) b.innerHTML = `<span class="bad">${esc(e.message)}</span>`; } }
+  function frRes(r) {
+    const row = (x, ck) => `<tr><td>${ck ? `<input type="checkbox" name="fr-pick" value="${esc(x.email)}" checked>` : ''}</td><td><b>${esc(x.name)}</b><br><small class="sub">${esc(x.email)}</small></td><td>${esc([x.company, x.team].filter(Boolean).join(' · '))} ${esc(x.title || '')}${x.admin ? ' <small class="sub">(최고관리자)</small>' : ''}</td><td>${x.docs ? x.docs + '건' : '-'}</td></tr>`;
+    const tbl = (list, ck) => `<table class="mini lefttbl"><tr><th></th><th>이름</th><th>사업장 · 부서 · 직급</th><th>진행 중 결재 차례</th></tr>${list.map(x => row(x, ck)).join('')}</table>`;
+    $('#frres').innerHTML = `<div class="ns"><span>플로우 ${r.flowCount}명</span><span>전자결재 사용 중 ${r.active}명</span><span class="ok">맞음 ${r.matched}명</span><span class="${r.leave.length ? 'bad' : 'ok'}">플로우에 없음 ${r.leave.length}명</span></div>
+      ${r.blocked ? `<p class="sub" style="color:var(--bad);font-weight:600">${esc(r.blocked)}</p>` : ''}
+      ${r.leave.length ? `<h4>플로우 조직도에 없는 사람 (퇴사 처리 대상)</h4>${tbl(r.leave, true)}<p class="sub">퇴사 처리하면 인원 관리에서 '퇴사' 저장과 같아요: 결재선·설정·내 결재선에서 빠지고, 진행 중 문서의 그 사람 차례는 생략돼요.</p>${r.blocked ? '' : '<button type="button" class="btn sm bad" data-a="fr-apply">고른 사람 퇴사 처리</button>'}` : '<p class="sub">플로우 조직도와 모두 맞아요. 퇴사 처리할 사람이 없어요.</p>'}
+      ${r.fresh && r.fresh.length ? `<h4>신규라 아직 그대로 둠 (가입 ${r.grace}일 이내)</h4>${tbl(r.fresh, false)}` : ''}
+      ${r.kept && r.kept.length ? `<h4>예외로 지정해 그대로 둠</h4>${tbl(r.kept, false)}` : ''}
+      ${r.back && r.back.length ? `<h4>퇴사 처리됐지만 플로우에 있음</h4><p class="sub">${esc(r.back.map(x => x.name).join(', '))} · 복귀시키려면 인원 관리에서 '사용 중'으로 바꿔 주세요 (자동 복귀는 안 해요).</p>` : ''}`;
+  }
+  function drawHistory() { $('#orgbody').innerHTML = frBlock() + leftBlock(); const bx = $('#leftbox'); if (bx) bx.open = true; drawUserLog(''); frLoad(); }
   async function drawUserLog(email) {
     const rows = await run(() => api('userLog', { email, limit: 100 })); if (!rows) return;
     const d = s => { const t = Date.parse(s); return isNaN(t) ? '' : new Date(t + 9 * 3600e3).toISOString().replace('T', ' ').slice(0, 16); };
-    $('#ulogbox').innerHTML = rows.length ? `<table class="mini lefttbl"><tr><th>일시</th><th>이름</th><th>변경</th><th>이전 부서 · 직급</th><th>이후 부서 · 직급</th><th>처리</th></tr>${rows.map(r => `<tr><td>${esc(d(r.at))}</td><td>${esc(r.name)}</td><td><b>${esc(r.event)}</b></td><td>${esc([r.fromCompany, r.fromTeam].filter(Boolean).join(' · '))}${r.fromTitle ? ' (' + esc(r.fromTitle) + ')' : ''}</td><td>${esc([r.toCompany, r.toTeam].filter(Boolean).join(' · '))}${r.toTitle ? ' (' + esc(r.toTitle) + ')' : ''}</td><td>${esc(r.byName)}</td></tr>`).join('')}</table>` : '<p class="sub">기록된 이력이 없어요. (이 기능을 넣은 뒤의 변경부터 쌓여요)</p>';
+    $('#ulogbox').innerHTML = rows.length ? `<table class="mini lefttbl"><tr><th>일시</th><th>이름</th><th>변경</th><th>이전 부서 · 직급</th><th>이후 부서 · 직급</th><th>처리</th></tr>${rows.map(r => `<tr><td>${esc(d(r.at))}</td><td>${esc(r.name)}</td><td><b>${esc(r.event)}</b>${r.note ? `<br><small class="sub">${esc(r.note)}</small>` : ''}</td><td>${esc([r.fromCompany, r.fromTeam].filter(Boolean).join(' · '))}${r.fromTitle ? ' (' + esc(r.fromTitle) + ')' : ''}</td><td>${esc([r.toCompany, r.toTeam].filter(Boolean).join(' · '))}${r.toTitle ? ' (' + esc(r.toTitle) + ')' : ''}</td><td>${esc(r.byName)}</td></tr>`).join('')}</table>` : '<p class="sub">기록된 이력이 없어요. (이 기능을 넣은 뒤의 변경부터 쌓여요)</p>';
   }
   function drawSaveBar() {
     const n = Object.keys(S.org.edits).length, bar = $('#savebar'); if (!bar) return;
@@ -2565,6 +2592,17 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     'rcp-item-add': b => { const ri = +b.dataset.ri; S.cmp.data.recipients[ri].items.push({ name: '', qty: '1' }); drawFields(); const e = $$('[data-ip=name]', $$('.rcp')[ri]); if (e.length) e[e.length - 1].focus(); },
     'rcp-item-del': b => { const r = S.cmp.data.recipients[+b.dataset.ri]; if (r.items.length > 1) r.items.splice(+b.dataset.ii, 1); else r.items = [{ name: '', qty: '1' }]; drawFields(); },
     ulog: b => { const bx = $('#leftbox'); if (bx) bx.open = true; drawUserLog(b.dataset.e || ''); },
+    'fr-check': async b => { const r = await run(() => api('flowRoster', { dry: true }), b); if (r) { frStat(r); frRes(r); } },
+    'fr-on': async b => { const r = await run(() => api('flowRoster', { on: b.checked })); if (r) { frStat(r); toast(r.on ? '매일 09:00 자동 퇴사 처리를 켰습니다' : '자동 퇴사 처리를 껏습니다'); } else b.checked = !b.checked; },
+    'fr-apply': async b => {
+      const em = [...document.querySelectorAll('#frres input[name="fr-pick"]:checked')].map(x => x.value); if (!em.length) return toast('퇴사 처리할 사람을 골라 주세요', true);
+      const nm = ((S.org.fr && S.org.fr.leave) || []).filter(x => em.includes(x.email)).map(x => x.name);
+      if (await ask(nm.length + '명을 퇴사 처리할까요?', { input: false, ok: '퇴사 처리', bad: true, text: nm.join(', ') + ' · 플로우 회사조직도에 없는 사람입니다. 결재선·설정·내 결재선에서 빠지고 진행 중 문서의 차례는 생략돼요.' }) === null) return;
+      const r = await run(() => api('flowRoster', { dry: false, emails: em }), b); if (!r) return;
+      const okN = (r.applied || []).filter(x => x.ok), bad = (r.applied || []).filter(x => !x.ok);
+      toast(okN.length + '명 퇴사 처리했어요' + (bad.length ? ' · 실패 ' + bad.map(x => x.name + '(' + x.text + ')').join(', ') : ''), !!bad.length);
+      const u = await run(() => api('adminUsers')); if (u) S.org.users = u; await orgBoot(); drawHistory();
+    },
     'u-undo': () => { S.org.edits = {}; drawPeopleList(); },
     'u-save-all': async b => {
       const ed = S.org.edits, emails = Object.keys(ed); if (!emails.length) return;

@@ -854,12 +854,12 @@ body.doc2-open .panel2 { display: flex; }
 .rcp-bx { margin-top: 10px; padding: 10px; border: 1px solid #d9e2fb; border-radius: 10px; background: #f6f8ff; }
 .rcp-bx-h { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .rcp-bx .bx-n { display: inline-flex; gap: 4px; align-items: center; }
-.rcp-bx .bx-n input { width: 64px; text-align: center; font-weight: 700; }
+.rcp-bx .bx-n input[data-bn] { width: 64px; text-align: center; font-weight: 700; }
 .rcp-bx .bx-wrap { max-height: 340px; overflow: auto; margin-top: 8px; background: #fff; border-radius: 8px; border: 1px solid var(--line2); }
 .rcp-bx table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .rcp-bx th, .rcp-bx td { border-bottom: 1px solid var(--line2); padding: 4px 6px; text-align: center; white-space: nowrap; }
 .rcp-bx thead th { position: sticky; top: 0; background: #eef2ff; }
-.rcp-bx td input { width: 76px; text-align: center; padding: 4px; }
+.rcp-bx td input[data-bq] { width: 76px; text-align: center; padding: 4px; }
 .rcp-bx .bad { color: var(--bad); font-weight: 700; }
 .rcp-bx .bx-foot { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
 .rv-bx { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line2); font-size: 13px; }

@@ -25,7 +25,7 @@ var WRITE_ACTIONS = {
   payMasterSync: 1, payMasterCreate: 1, payMasterLink: 1, certRequest: 1, certIssue: 1, sealUpload: 1, hrSet: 1,
   register: 1, save: 1, submit: 1, act: 1, bulkApprove: 1, withdraw: 1, addApprover: 1,
   comment: 1, remove: 1, lineSave: 1, lineDelete: 1, adminUpdateUser: 1, adminBulk: 1, teamSave: 1, orgSave: 1, visReset: 1, optionsImport: 1, costRun: 1, legacyImport: 1, cfgSet: 1, attachFolderSave: 1, docEdit: 1, adminUpdateUsers: 1, sampleLoad: 1, sampleClear: 1, notifyMute: 1, shipFlowSet: 1, flowDocSet: 1, mailSet: 1, dbFlush: 1, shipFinanceClean: 1, shipLineSet: 1, notifyUserSet: 1, flowMatch: 1, shipFlowTest: 1, reqFlowTest: 1, legacyCheck: 1, legacyImport: 1, legacyClear: 1, drivesSync: 1, drivesFind: 1, drivesMigrate: 1, drivesDeleteOld: 1, shipCheck: 1, shipResync: 1, shipCleanClosed: 1, shareSet: 1, prefsSave: 1, guideSave: 1, reqSave: 1, reqAct: 1, addrSave: 1, addrDelete: 1,
-  mapImport: 1, mapLink: 1, mapReqSave: 1, mapReqSet: 1, mapIgnore: 1, mapSetup: 1, stepSkipPerson: 1, userLeaveSync: 1, b2bSetup: 1, inbSetup: 1, hospRun: 1, hospFormat: 1, finLastFix: 1, payMark: 1, payReopen: 1, lateAttach: 1, lateRun: 1, costMylive: 1, flowRoster: 1, inbLines: 1, inbEcountSet: 1
+  mapImport: 1, mapLink: 1, mapReqSave: 1, mapReqSet: 1, mapIgnore: 1, mapSetup: 1, stepSkipPerson: 1, userLeaveSync: 1, b2bSetup: 1, inbSetup: 1, hospRun: 1, hospFormat: 1, finLastFix: 1, payMark: 1, payReopen: 1, lateAttach: 1, lateRun: 1, costMylive: 1, flowRoster: 1, inbLines: 1, inbEcountSet: 1, usRecv: 1, usSetup: 1
 };
 
 var ROUTES = {
@@ -152,6 +152,8 @@ var ROUTES = {
   inbLines: function (d, c) { return Inb.saveLines(d, c); }, // v0.39 최성민·이재명: 문서 안에서 품목·수량 입력
   inbBoard: function (d, c) { return Inb.board(d, c); }, // v0.39 입고 현황 (발주 대비 입고)
   inbEcountSet: function (d, c) { return Inb.ecountSet(d, c); }, // v0.39 17:00 루틴: 이카운트 구매입력 결과 기록
+  usRecv: function (d, c) { return Usr.recvApi(d, c); }, // v0.41 미국법인 입금 요청서: 재무 입금 기록 추가·삭제
+  usSetup: function (d, c) { return Usr.setup(d, c); }, // v0.41 미국법인·라브 입금 정보 고치기(재무·관리자), 서식·대장 시트(관리자)
   b2bSetup: function (d, c) { if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다'); return { form: B2b.ensureForm(), approvers: B2b.approvers(), secret: !!prop_('B2B_SECRET'), portal: !!prop_('B2B_PORTAL_URL') }; }
 };
 
@@ -1627,7 +1629,8 @@ var Ship = (function () {
   /** 결재 엔진이 부르는 곳. ev = submit | done | reject | withdraw | edit(문서 상태에 맞춰 J 유지) */
   function onEvent(d, ev, opt) {
     if (d && d.formId === 'B2B') { if (typeof B2b !== 'undefined') B2b.onEvent(d, ev); return; } // v0.20 공동구매 발주 → 접수함에 결과 알림
-    if (d && d.formId === 'INB') { if (typeof Inb !== 'undefined') Inb.onEvent(d, ev); return; } // v0.31 입고 확인 → 입고 등록 웹앱에 결과 알림
+    if (d && d.formId === 'INB') { if (typeof Inb !== 'undefined') Inb.onEvent(d, ev); return; }
+    if (d && d.formId === 'USR') { if (typeof Usr !== 'undefined') Usr.onEvent(d, ev); return; } // v0.41 미국법인 입금 → 인보이스 번호·대장 시트 // v0.31 입고 확인 → 입고 등록 웹앱에 결과 알림
     if (d && d.formId === 'SHP' && d.data && d.data.hosp && typeof Hosp !== 'undefined') { try { Hosp.onEvent(d, ev); } catch (e) { /* 병원 입력 시트 표시는 실패해도 결재는 그대로 */ } } // v0.26 라이브치과 병원 출고
     if (ev === 'submit' && d && d.formId === 'SHP') { try { addrTouch(d); } catch (e) { /* 주소록 사용 횟수는 실패해도 무시 */ } }
     if (ev === 'done' && d && d.formId === 'SHP' && d.orgId !== 'GUEST' && !(opt && opt.quiet)) flowDone(d); // quiet = 결재자 제외로 완료(이미 출고된 건 중복 방지) // 시트 연결과 상관없이 플로우 알림
@@ -2249,7 +2252,7 @@ var Engine = (function () {
     var lines = Db.rows('MyLines').filter(function (l) { return l.owner === c.email || (truthy_(l.shared) && l.owner && !!pm[l.owner]); })
       .sort(function (a, b) { return a.order - b.order; }).map(function (l) { var o = Db.strip(l); o.mine = l.owner === c.email; o.ownerName = pm[l.owner] ? pm[l.owner].name : ''; return o; });
     return {
-      defaultLines: guest ? {} : { EXP: expDefaultLine(c) }, lineRoles: guest ? {} : lineRoles(c), tripCc: guest ? [] : tripCcList(c), expFixed: (!guest && expFixedOn()) ? expFixed(c) : null,
+      defaultLines: guest ? {} : { EXP: expDefaultLine(c), USR: typeof Usr !== 'undefined' ? Usr.line([], c) : [] }, lineRoles: guest ? {} : lineRoles(c), tripCc: guest ? [] : tripCcList(c), expFixed: (!guest && expFixedOn()) ? expFixed(c) : null,
       me: publicUser(c.user), canShare: !guest && !!Org.seesAll(c.user), canHr: !guest && typeof Cert !== 'undefined' && !!Cert.isHr(c), forms: forms, people: people, lines: lines,
       finance: guest ? [] : financeUsers().map(function (u) { return u.email; }), guest: guest,
       config: { appName: Db.cfg('appName', '라이브 전자결재'), financeLabel: Db.cfg('financeLabel', '협조'), financePosition: Db.cfg('financePosition', 'beforeLast'), coopAfter: coopAfterOn() },
@@ -2258,6 +2261,7 @@ var Engine = (function () {
       addrs: guest ? { saved: [], recent: [] } : (function () { try { return Ship.addrs(c); } catch (e) { return { saved: [], recent: [] }; } })(),
       options: optionLists(), shipProducts: guest ? [] : (function () { try { return Ship.products(); } catch (e) { return []; } })(), frequent: frequentApprovers(c),
       requests: requestSummary(c),
+      usr: typeof Usr !== 'undefined' ? Usr.bootInfo(c) : null, // v0.41 미국법인 입금 요청서: 미국법인·라브 입금 정보
       config2: { appVersion: Db.cfg('appVersion', '0.6.0') },
       reportable: !guest && !!Org.seesAll(c.user),
       adminPending: (!guest && Org.has(c.user, 'admin')) ? Db.rows('Users').filter(function (u) { return u.status === 'pending' && !Org.isGuest(u); }).length : 0,
@@ -2419,6 +2423,7 @@ var Engine = (function () {
         coopWait: d.status === 'progress' && myCoop.some(function (r) { return OPEN[r.status]; }) // 협조자 = 진행 중에는 보기만
       },
       related: relatedDocs(d, c),
+      usr: d.formId === 'USR' && typeof Usr !== 'undefined' ? Usr.docInfo(d, st, c) : undefined, // v0.41 미국법인 입금: 청구·입금·미수
       inb: d.formId === 'INB' && typeof Inb !== 'undefined' ? Inb.editInfo(d, c) : undefined, // v0.39 입고 품목 입력 (최성민·이재명)
       share: { visibility: d.visibility || Org.defaultVisibility(d.orgId, d.teamId), visLabel: Org.VIS[d.visibility || Org.defaultVisibility(d.orgId, d.teamId)], with: (d.shareWith || []).map(Org.shareLabel), org: Org.orgName(d.orgId), team: Org.teamName(d.teamId) }
     };
@@ -2633,6 +2638,7 @@ var Engine = (function () {
   function autoTitle(f, data, c) {
     if (f.formId === 'DRF') return drfTitle(data, c);
     if (f.formId === 'PAY') return payTitle(data);
+    if (f.formId === 'USR' && typeof Usr !== 'undefined') return Usr.title(data); // v0.41
     if (f.formId !== 'EXP') return '';
     var cat = String(data.category || ''), parts = [];
     if (data.payee) parts.push(String(data.payee).trim());
@@ -2804,12 +2810,13 @@ var Engine = (function () {
     if ((f.fields || []).some(function (x) { return x.type === 'payees'; })) normalizePayees(data); // 받는 사람 ↔ 품목 줄 맞추기
     var pay = f.formId === 'PAY';
     if (pay) normalizePay(data);
+    if (f.formId === 'USR') Usr.normalize(data, prev); // v0.41 미국법인 입금: 품목 USD 합계·미국법인 정보 복사
     var base = {
       formId: f.formId, formName: f.name, kind: f.kind, title: shp ? Ship.title(data) : (String(d.title || '').trim() || autoTitle(f, data, c)).slice(0, 200), data: data,
       files: Out.checkFiles(d.files || [], c, prev),
       cc: (d.cc || []).filter(function (e) { return people[e] && !(f.formId === 'SHP' && shipExcluded(e)); }), // 출고요청서는 재무팀 제외
       refs: (d.refs || []).slice(0, 10).map(function (r) { return { docId: r.docId, docNo: r.docNo, title: r.title }; }),
-      line: shp ? cleanLine(c.system && c.fixedLine ? d.line : shipLineOne(c, d.line), c) : pay ? cleanLine(payLine(d.line, c, data), c) : cleanLine((f.formId === 'EXP' || f.formId === 'DRF') && expFixedOn() && !isGuest(c.user) ? expLine(d.line, c, d.coop, f.formId) : d.line, c), amount: f.amountField ? num(data[f.amountField]) : '',
+      line: shp ? cleanLine(c.system && c.fixedLine ? d.line : shipLineOne(c, d.line), c) : pay ? cleanLine(payLine(d.line, c, data), c) : f.formId === 'USR' ? cleanLine(Usr.line(d.line, c), c) : cleanLine((f.formId === 'EXP' || f.formId === 'DRF') && expFixedOn() && !isGuest(c.user) ? expLine(d.line, c, d.coop, f.formId) : d.line, c), amount: f.amountField ? num(data[f.amountField]) : '',
       category: String(data.category || ''), updatedAt: nowIso_()
     };
     if (isTrip(f.formId, data)) tripCcList(c).forEach(function (e) { if (e !== c.email && base.cc.indexOf(e) < 0) base.cc.push(e); }); // 외근·출장·특근 = 인사팀 참조 필수
@@ -2882,6 +2889,7 @@ var Engine = (function () {
       });
       if (pg && !payCeoEmail(pg.ceo)) errs.push(pg.ceo + ' 대표 계정(전자결재 사용자)');
     }
+    if (f.formId === 'USR' && typeof Usr !== 'undefined') Usr.validate(data).forEach(function (e) { errs.push(e); }); // v0.41
     var wdOn = (f.fields || []).some(function (x) { return x.key === 'wdAcct'; }) && Db.rows('Options').some(function (o) { return o.list === 'wdAcct' && String(o.active) !== 'N'; });
     (f.fields || []).filter(function (x) { return x.type === 'payees'; }).forEach(function (fd) {
       (data[fd.key] || []).forEach(function (r, i) {
@@ -2929,7 +2937,7 @@ var Engine = (function () {
   /** 결재선 → 단계 행. 재무 협조 잠금 단계 자동 추가 */
   function buildSteps(d, f, c) {
     var people = activePeople(c);
-    var list = (d.line || []).map(function (s) { return { label: s.label, labels: s.labels, mode: s.mode, approvers: s.approvers, locked: false }; });
+    var list = (d.line || []).map(function (s) { return { label: s.label, labels: s.labels, mode: s.mode, approvers: s.approvers, locked: f.formId === 'USR' && String(s.label || '') === '입금 확인' }; }); // v0.41 재무 입금 확인 = 잠금(전결로도 생략 안 됨)
     // v0.36 사후 협조: 협조 단계는 빼 두었다가 재무 단계까지 정한 뒤 맨 끝에 붙인다 (결재 완료 후 확인, 최종 승인을 막지 않음)
     var coops = [];
     if (coopAfterOn() && f.formId !== 'SHP') {
@@ -3126,6 +3134,7 @@ var Engine = (function () {
       Out.notify(x.author, x, '반려');
       return getDoc(x.docId, c);
     }
+    if (x.formId === 'USR' && typeof Usr !== 'undefined' && (d.op === 'approve' || d.op === 'decide')) cm = Usr.beforeApprove(x, mine, d, c, cm); // v0.41 입금 확인 = 입금 기록 필수
     if (d.op === 'decide') {
       if (!has(c.user, 'decide') && !(x.formId === 'SHP' && !shipSeqOn())) throw err_('forbidden', '전결 권한이 없습니다'); // 출고요청서는 결재선에 있는 누구나 전결 가능
       mine.forEach(function (r) { Db.update('Steps', r, { status: 'approved', actedAt: t, comment: ('[전결] ' + cm).trim() }); });
@@ -3324,6 +3333,7 @@ var Engine = (function () {
     var data = d.data || {};
     if ((f.fields || []).some(function (q) { return q.type === 'payees'; })) normalizePayees(data);
     if (f.formId === 'PAY') normalizePay(data);
+    if (f.formId === 'USR') Usr.normalize(data, x); // v0.41 재무 입금 기록은 그대로
     var title = (String(d.title || '').trim() || autoTitle(f, data, c)).slice(0, 200);
     var files = Out.checkFiles(d.files || x.files || [], c, x);
     validate(f, { title: title, data: data, files: files, orgId: x.orgId });
@@ -3976,6 +3986,7 @@ var Engine = (function () {
       var url = prop_('APP_URL') || '';
       Notify.send(to, '결재 대기 ' + digest[to].length + '건 (결재 안 함)', digest[to].map(function (it) { return '· ' + it.x.docNo + ' ' + it.x.title + ' (' + it.x.authorName + ', ' + it.days + '일째)'; }).join('\n'), url + '#/box/todo', { event: '리마인드' });
     });
+    try { if (typeof Usr !== 'undefined') Usr.remind(new Date()); } catch (e) { console.error('usr remind', e); } // v0.41 미국법인 입금 기한 지남 알림
     try { lateRemind(new Date()); } catch (e) { console.error('lateRemind', e); } // v0.29 후발행 증빙 첨부 알림 (오토봇)
   }
 
@@ -3984,7 +3995,7 @@ var Engine = (function () {
     lateAttach: lateAttach, lateRemind: lateRemind, lateRun: lateRun, latePending: latePending,
     bulkApprove: bulkApprove, finLastFix: finLastFix, payMark: payMark, payReopen: payReopen, shipFinanceClean: shipFinanceClean, isFinance: isFinance, shipExcluded: shipExcluded, shipLineSet: shipLineSet, skipPerson: skipPerson, shipGuideSync: shipGuideSync, onLeave: onLeave, leaveSync: leaveSync, docEdit: docEdit, sampleLoad: sampleLoad, sampleClear: sampleClear, legacyCheck: legacyCheck, legacyImport: legacyImport, legacyClear: legacyClear, withdraw: withdraw, addApprover: addApprover, comment: comment, remove: remove,
     lineSave: lineSave, lineDelete: lineDelete, shareSet: shareSet, visReset: visReset, optionsImport: optionsImport, cfgSet: cfgSet, daily: daily,
-    _has: has
+    _has: has, financeUsers: financeUsers
   };
 })();
 
@@ -4645,6 +4656,7 @@ function setup() {
     Db.insert('Users', { email: me, name: '최고관리자', company: '라오', team: '전략기획팀(개발팀)', title: '', isLeader: '', roles: 'admin', status: 'active', createdAt: nowIso_(), updatedAt: nowIso_(), orgId: 'LAO', teamId: 'T1', approvedBy: 'system', approvedAt: nowIso_(), notify: {}, flowId: me });
   }
   upgrade_();
+  if (typeof Usr !== 'undefined') Usr.ensureForm(); // v0.41 미국법인 입금 요청서
 
   // 5) 매일 09:00 트리거 (리마인드, 자동 승인)
   ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'dailyJob') ScriptApp.deleteTrigger(t); });
@@ -6337,4 +6349,330 @@ var Inb = (function () {
 
   return { ensureForm: ensureForm, lineCfg: lineCfg, serve: serve, onEvent: onEvent, info: info, setup: setup, AUTHOR: AUTHOR, FORM: FORM,
     editInfo: editInfo, catalogGet: catalogGet, saveLines: saveLines, board: board, canBoard: canBoard, readyOf: readyOf, ecountSet: ecountSet };
+})();
+
+// ===== Usr.gs =====
+/**
+ * 미국법인 입금 요청서 (v0.41, 2026-12-23)
+ *
+ * 구조: 주식회사 라브(한국) → LIVEORALS CORP.(미국 라이브오랄스)에 제품 공급(수출) → 미국법인이 올리브영 US(블루밍턴 DC)에 입고.
+ *       미국법인이 라브에 물품 대금을 보내는 것(라브 입장 = 수출 대금 입금)을 결재로 남긴다.
+ *
+ * - 서식 USR '미국법인 입금 요청서' (kind 입금 → 문서번호 라브-YYYYMMDD-입금-NNN). 누구나 작성(회사 사용자).
+ * - 미국법인 정보(법인명·주소·대표·올리브영 US 협력사코드·미국 계좌)와 라브 입금 계좌는 Config usEntity / usPayee (JSON).
+ *   작성 화면·문서 위에 카드로 보이고, 상신할 때 문서에 그대로 복사된다(나중에 정보가 바뀌어도 예전 문서는 그때 값).
+ *   고치기 = 재무·최고관리자 (usSetup).
+ * - 결재선(자동): 부서장 → [추가 결재] → 대표(최정우, 라브 대표 겸 미국법인 대표 = 청구·지급 승인) → 재무 '입금 확인'(잠금, 1명).
+ *   '입금 확인'은 전결로도 생략되지 않고, 입금 내역(입금일·USD·환율·원화·수수료)을 기록해야 승인된다. 청구액과 다르면 차액 사유 필수.
+ *   분할 입금은 문서 안 '입금 기록'으로 여러 번 남긴다(usRecv). 입금 확인 승인 = 문서 완료.
+ * - 입금 기한이 지났는데 미수가 남으면 평일 09시(daily) 기안자·재무에게 알림 (기한 다음 날, 그 뒤 Config usRemindEvery(7)일마다).
+ * - 대장 시트(Config usLedgerSheetId, 탭 '미국법인 입금 대장'): 문서마다 한 줄(청구·입금·미수) 자동 갱신. 없으면 건너뜀(usSetup {ledger:true}로 만듦).
+ */
+var Usr = (function () {
+  var FORM = 'USR', STEP = '입금 확인', TAB = '미국법인 입금 대장';
+  var TRADES = ['상품 공급 (올리브영 US 입고)', '샘플·테스터', '물류비·기타 재청구'];
+  var FIELDS = [
+    { key: 'usTrade', label: '거래 구분', type: 'select', display: 'chips', required: true, def: TRADES[0], options: TRADES },
+    { key: 'usCheck', label: '미국법인 정보 확인 (위 카드의 법인명·주소·대표·입금 계좌가 인보이스와 같아요)', type: 'select', display: 'chips', required: true, options: ['확인했어요'] },
+    { key: 'invNo', label: '인보이스 번호 (비우면 상신할 때 자동)', type: 'text', ph: '예: LAV-US-2612-01' },
+    { key: 'invDate', label: '인보이스 발행일', type: 'date', required: true },
+    { key: 'dueDate', label: '입금 기한', type: 'date', required: true },
+    { key: 'oyPo', label: '올리브영 US PO · 전표 번호 (생략 가능)', type: 'text', ph: '예: UCPO2612162215430001' },
+    { key: 'shipRef', label: '출고 · 선적 정보 (생략 가능)', type: 'text', ph: '예: 출고요청서 라브-20261216-출고-003 · DHL 6044329583 · 수출신고 12345-26-1234567' },
+    { key: 'lines', label: '청구 품목 (USD)', type: 'table', required: true, columns: [
+      { key: 'name', label: '품명' }, { key: 'code', label: '품번 · GTIN' }, { key: 'qty', label: '수량' },
+      { key: 'price', label: '단가 (USD)' }, { key: 'amt', label: '금액 USD (비우면 수량×단가)' }
+    ] },
+    { key: 'usdTotal', label: '청구 합계 (USD, 자동)', type: 'text', auto: true },
+    { key: 'fxRate', label: '예상 환율 (원/USD, 생략 가능)', type: 'number', placeholder: '예: 1,450' },
+    { key: 'amount', label: '원화 환산 예상액 (비우면 환율로 자동)', type: 'money' },
+    { key: 'body', label: '내용', type: 'textarea', template: '■ 거래 내용: \n■ 단가 근거 (이전가격 · 올리브영 US 공급가 등): \n■ 특이사항: ' },
+    { key: 'recv', label: '입금 내역 (재무 기록)', type: 'table', showIf: { field: 'recvOn', eq: 'Y' }, columns: [
+      { key: 'date', label: '입금일' }, { key: 'usd', label: '입금 USD' }, { key: 'rate', label: '환율' }, { key: 'krw', label: '원화 입금액', money: true },
+      { key: 'fee', label: '수수료 (원)', money: true }, { key: 'byName', label: '기록' }, { key: 'memo', label: '메모' }
+    ] },
+    { key: 'recvSum', label: '입금 합계 · 미수', type: 'text', showIf: { field: 'recvOn', eq: 'Y' } }
+  ];
+  var GUIDE = '라브가 미국 라이브오랄스(LIVEORALS CORP.)에 공급한 제품 대금을 미국법인에서 라브로 받기 위한 문서예요. 위 미국법인 정보를 인보이스와 맞춰 보고 [확인했어요]를 누르고, 청구 품목은 USD로 적어 주세요(금액을 비우면 수량×단가로 계산). Commercial Invoice(필수)와 Packing List·수출신고필증을 첨부해 주세요. 결재선은 부서장 → 최정우 대표(라브·미국법인 대표, 청구·지급 승인) → 재무 입금 확인 순서로 자동으로 들어가요. 재무가 라브 통장에 들어온 금액(입금일·USD·환율·원화·수수료)을 기록하고 입금 확인을 누르면 완료돼요.';
+  var SEED = { formId: FORM, name: '미국법인 입금 요청서', kind: '입금', active: 'Y', order: 5, financeCoop: '', attach: 'required', amountField: 'amount', guide: GUIDE, fields: FIELDS, defaultLine: [] };
+  // 2026-12-23 메일에서 확인한 값 (올리브영 US 연간계약 수신자 회신 11/30 이재연 과장, 블루밍턴 DC 발주 안내 12/16, 미국계좌 라우팅 9/10)
+  var ENTITY0 = {
+    name: 'LIVEORALS CORP.', nameKo: '미국 라이브오랄스', addr: '3 E Evergreen Rd, Suite 101, New City, NY 10956, United States',
+    ceo: 'Jeongwoo Choi (최정우)', email: 'lav@liveorals.com', vendor: '올리브영 US 협력사코드 USGP0286',
+    bank: '미국 계좌 ABA 021000089 (계좌번호는 재무 보관)', ein: '', note: '라브 → 미국법인 공급 → 올리브영 US 블루밍턴 DC 입고'
+  };
+  var PAYEE0 = {
+    name: '주식회사 라브 (LAV Co., Ltd.)', bizNo: '387-88-00448', addr: '서울특별시 강남구 논현로 105길 48, LIVE BD.3층',
+    bank: '', acct: '', swift: '', note: '외화(USD) 입금 계좌는 재무팀이 입력'
+  };
+  var E_KEYS = ['name', 'nameKo', 'addr', 'ceo', 'email', 'vendor', 'bank', 'ein', 'note'];
+  var P_KEYS = ['name', 'bizNo', 'addr', 'bank', 'acct', 'swift', 'note'];
+
+  function cut(v, n) { return String(v == null ? '' : v).trim().slice(0, n); }
+  function numv(v) { var s = String(v == null ? '' : v).replace(/[^\d.-]/g, ''); if (s === '' || isNaN(Number(s))) return NaN; return Number(s); }
+  function r2(n) { return Math.round(n * 100) / 100; }
+  function usd(n) { return 'USD ' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  function today() { return Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyy-MM-dd'); }
+  function isFin(u) { return !!u && (Org.has(u, 'finance') || Org.has(u, 'admin')) && !Org.isGuest(u); }
+
+  function ensureForm() {
+    var f = Db.one('Forms', 'formId', FORM);
+    if (!f) { Db.insert('Forms', SEED); return 'created'; }
+    if (JSON.stringify(f.fields) !== JSON.stringify(FIELDS) || f.guide !== GUIDE || f.attach !== SEED.attach || f.amountField !== SEED.amountField || f.kind !== SEED.kind) {
+      Db.update('Forms', f, { fields: FIELDS, guide: GUIDE, name: SEED.name, kind: SEED.kind, attach: SEED.attach, amountField: SEED.amountField });
+      return 'updated';
+    }
+    return 'ok';
+  }
+  function cfgObj(key, def, keys) {
+    var o = {}; try { o = JSON.parse(Db.cfg(key, '') || '{}') || {}; } catch (e) { o = {}; }
+    var out = {}; keys.forEach(function (k) { out[k] = o[k] != null && String(o[k]) !== '' ? String(o[k]) : (def[k] || ''); });
+    return out;
+  }
+  function entity() { return cfgObj('usEntity', ENTITY0, E_KEYS); }
+  function payee() { return cfgObj('usPayee', PAYEE0, P_KEYS); }
+
+  /** 결재선: 부서장 → (기안자가 넣은 결재자) → 대표 → 재무 입금 확인(1명). 같은 사람은 한 번만 */
+  function line(userLine, c) {
+    var act = {}; Db.rows('Users').forEach(function (u) { if (u.status === 'active' && !Org.isGuest(u)) act[u.email] = u; });
+    var ceo = String(Db.cfg('finalApprover', '') || '');
+    if (!ceo || !act[ceo]) { var cu = Db.rows('Users').filter(function (u) { return u.name === '최정우' && u.status === 'active' && !Org.isGuest(u); })[0]; ceo = cu ? cu.email : ''; }
+    var fin = Engine.financeUsers().map(function (u) { return u.email; }).filter(function (e) { return e !== c.email && act[e]; });
+    if (!fin.length) fin = Object.keys(act).filter(function (e) { return e !== c.email && Org.has(act[e], 'admin'); }); // 기안자가 유일한 재무면 최고관리자가 입금 확인 (본인 자동 승인 방지)
+    var t = Org.teamById(c.user.teamId), leader = t && t.leaderEmail, seen = {}, out = [];
+    seen[c.email] = 1; if (ceo) seen[ceo] = 1; fin.forEach(function (e) { seen[e] = 1; });
+    if (leader && !seen[leader] && act[leader]) { seen[leader] = 1; out.push({ label: '부서장', mode: 'AND', approvers: [leader] }); }
+    (userLine || []).forEach(function (s) {
+      if (/^(부서장|대표|입금 확인)$/.test(String(s.label || ''))) return;
+      (s.approvers || []).forEach(function (e) { if (!seen[e] && act[e]) { seen[e] = 1; out.push({ label: '결재', mode: 'AND', approvers: [e] }); } });
+    });
+    if (ceo && ceo !== c.email) out.push({ label: '대표', mode: 'AND', approvers: [ceo] });
+    if (fin.length) out.push({ label: STEP, mode: 'OR', approvers: fin });
+    return out;
+  }
+  function isStepRow(r) { return String(r.label || '') === STEP && truthy_(r.locked); }
+
+  /** 품목 줄 정리 + 합계. prev = 이미 상신된 문서(결재 전 수정)면 재무 입금 기록은 그대로 둔다 */
+  function normalize(data, prev) {
+    var rows = Array.isArray(data.lines) ? data.lines : [];
+    rows = rows.map(function (r) {
+      r = r || {};
+      var o = { name: cut(r.name, 120), code: cut(r.code, 40), qty: cut(r.qty, 14).replace(/[^\d.]/g, ''), price: cut(r.price, 14).replace(/[^\d.]/g, ''), amt: cut(r.amt, 16).replace(/[^\d.]/g, '') };
+      var q = numv(o.qty), p = numv(o.price), a = numv(o.amt);
+      if (!(a > 0) && q > 0 && p > 0) o.amt = r2(q * p).toFixed(2);
+      else if (a > 0) o.amt = r2(a).toFixed(2);
+      return o;
+    }).filter(function (o) { return o.name || o.code || o.qty || o.price || o.amt; });
+    data.lines = rows;
+    var tot = r2(rows.reduce(function (s, o) { var a = numv(o.amt); return s + (a > 0 ? a : 0); }, 0));
+    data.usdTotal = tot > 0 ? usd(tot) : '';
+    data.usdTotalNum = tot > 0 ? tot.toFixed(2) : '';
+    var fx = numv(data.fxRate);
+    data.fxRate = fx > 0 ? String(fx) : '';
+    if (!(numv(data.amount) > 0) && fx > 0 && tot > 0) data.amount = String(Math.round(tot * fx));
+    data.amount = numv(data.amount) > 0 ? String(Math.round(numv(data.amount))) : '';
+    data.invNo = cut(data.invNo, 40); data.oyPo = cut(data.oyPo, 60); data.shipRef = cut(data.shipRef, 300);
+    var pd = prev && prev.data || {};
+    data.recv = Array.isArray(pd.recv) ? pd.recv : [];
+    fixRecv(data);
+    if (!prev || prev.status === 'draft' || !pd.entity) { data.entity = entity(); data.payee = payee(); }
+    else { data.entity = pd.entity; data.payee = pd.payee; }
+    return data;
+  }
+  /** 입금 합계·미수 칸 다시 계산 */
+  function fixRecv(data) {
+    var rs = Array.isArray(data.recv) ? data.recv : [];
+    var got = r2(rs.reduce(function (s, r) { var n = numv(r.usd); return s + (n > 0 ? n : 0); }, 0));
+    var krw = rs.reduce(function (s, r) { var n = numv(r.krw); return s + (n > 0 ? n : 0); }, 0);
+    var fee = rs.reduce(function (s, r) { var n = numv(r.fee); return s + (n > 0 ? n : 0); }, 0);
+    var tot = numv(data.usdTotalNum) > 0 ? numv(data.usdTotalNum) : 0, bal = r2(tot - got);
+    data.recvUsd = got ? got.toFixed(2) : '';
+    data.recvOn = rs.length ? 'Y' : '';
+    data.recvSum = rs.length ? (usd(got) + ' 입금 (' + rs.length + '건' + (krw ? ' · 원화 ' + krw.toLocaleString('ko-KR') + '원' : '') + (fee ? ' · 수수료 ' + fee.toLocaleString('ko-KR') + '원' : '') + ') · ' + (Math.abs(bal) < 0.01 ? '미수 없음' : bal > 0 ? '미수 ' + usd(bal) : '초과 입금 ' + usd(-bal))) : '';
+    return { got: got, tot: tot, bal: bal, krw: krw, fee: fee };
+  }
+  function title(data) {
+    var parts = [];
+    if (data.invNo) parts.push(data.invNo);
+    if (data.usdTotal) parts.push(data.usdTotal);
+    if (data.dueDate) parts.push('기한 ' + String(data.dueDate).slice(5).replace('-', '.'));
+    var tr = String(data.usTrade || ''), tag = /샘플/.test(tr) ? '샘플' : /물류|재청구/.test(tr) ? '재청구' : '';
+    return parts.length ? '[미국법인 입금' + (tag ? '·' + tag : '') + '] LIVEORALS CORP. · ' + parts.join(' · ') : '';
+  }
+  function validate(data) {
+    var errs = [];
+    (data.lines || []).forEach(function (o, i) {
+      var miss = [];
+      if (!o.name) miss.push('품명');
+      if (!(numv(o.qty) > 0)) miss.push('수량');
+      if (!(numv(o.amt) > 0)) miss.push('단가 또는 금액');
+      if (miss.length) errs.push('청구 품목 ' + (i + 1) + '줄(' + miss.join('·') + ')');
+    });
+    if ((data.lines || []).length && !(numv(data.usdTotalNum) > 0)) errs.push('청구 합계(USD)');
+    if (data.invDate && data.dueDate && String(data.dueDate) < String(data.invDate)) errs.push('입금 기한(인보이스 발행일보다 뒤)');
+    if (!data.usCheck) errs.push('미국법인 정보 확인');
+    return errs;
+  }
+
+  // ---------- 입금 기록 ----------
+  function recvRow(d, c) {
+    var date = cut(d.date, 10), u = numv(d.usd), rate = numv(d.rate), krw = numv(d.krw), fee = numv(d.fee);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw err_('invalid', '입금일을 넣어 주세요');
+    if (!(u > 0)) throw err_('invalid', '입금액(USD)을 넣어 주세요');
+    if (!(krw > 0) && rate > 0) krw = Math.round(u * rate);
+    if (!(rate > 0) && krw > 0) rate = Math.round(krw / u * 100) / 100;
+    return { date: date, usd: r2(u).toFixed(2), rate: rate > 0 ? String(rate) : '', krw: krw > 0 ? String(Math.round(krw)) : '', fee: fee > 0 ? String(Math.round(fee)) : '',
+      memo: cut(d.memo, 200), by: c.email, byName: (c.user && c.user.name) || c.email, at: nowIso_() };
+  }
+  function canRecv(x, c) {
+    if (!x || x.formId !== FORM || !c || !c.user || !isFin(c.user)) return false;
+    if (x.status === 'progress') return true;
+    return x.status === 'done' && Org.has(c.user, 'admin');
+  }
+  function addRecv(x, row, c) {
+    var data = JSON.parse(JSON.stringify(x.data || {}));
+    data.recv = (Array.isArray(data.recv) ? data.recv : []).concat([row]);
+    if (data.recv.length > 30) throw err_('invalid', '입금 기록은 30건까지 넣을 수 있어요');
+    var s = fixRecv(data);
+    Db.update('Docs', x, { data: data, updatedAt: nowIso_() });
+    Db.insert('History', { docId: x.docId, at: nowIso_(), actor: c.email, action: '입금 기록', detail: row.date + ' · ' + usd(row.usd) + (row.krw ? ' · ' + Number(row.krw).toLocaleString('ko-KR') + '원' : '') + (row.rate ? ' · 환율 ' + row.rate : '') + (row.fee ? ' · 수수료 ' + Number(row.fee).toLocaleString('ko-KR') + '원' : '') + (row.memo ? ' · ' + row.memo : '') });
+    return s;
+  }
+  /** 재무: 입금 기록 추가(op add) / 지우기(op del, i = 줄 번호). 입금 확인 차례가 아니어도 진행 중이면 기록 가능(분할 입금) */
+  function recvApi(d, c) {
+    var x = Db.one('Docs', 'docId', (d || {}).docId);
+    if (!x || x.formId !== FORM || x.status === 'deleted') throw err_('no_doc', '미국법인 입금 요청서를 찾을 수 없습니다');
+    if (!canRecv(x, c)) throw err_('forbidden', x.status === 'done' ? '완료된 문서는 최고관리자만 입금 기록을 고칠 수 있어요' : x.status !== 'progress' ? '진행 중인 문서만 입금을 기록할 수 있어요' : '입금 기록은 재무·최고관리자만 할 수 있어요');
+    if (d.op === 'del') {
+      var data = JSON.parse(JSON.stringify(x.data || {})), rs = Array.isArray(data.recv) ? data.recv : [], i = Number(d.i);
+      if (!(i >= 0 && i < rs.length)) throw err_('invalid', '지울 입금 기록을 찾을 수 없어요');
+      var gone = rs.splice(i, 1)[0]; data.recv = rs; fixRecv(data);
+      Db.update('Docs', x, { data: data, updatedAt: nowIso_() });
+      Db.insert('History', { docId: x.docId, at: nowIso_(), actor: c.email, action: '입금 기록 삭제', detail: gone.date + ' · ' + usd(gone.usd) });
+    } else {
+      var s = addRecv(x, recvRow(d, c), c);
+      var y = Db.one('Docs', 'docId', x.docId);
+      if (y.author !== c.email) { try { Out.notify(y.author, y, '입금 기록', '입금 ' + usd(s.got) + ' / 청구 ' + usd(s.tot) + (Math.abs(s.bal) < 0.01 ? ' · 미수 없음' : s.bal > 0 ? ' · 미수 ' + usd(s.bal) : '')); } catch (e) { /* 알림 실패는 무시 */ } }
+    }
+    ledger(Db.one('Docs', 'docId', x.docId));
+    return Engine.getDoc(x.docId, c);
+  }
+  /** Engine.act에서 부름: 내가 승인하려는 칸이 '입금 확인'이면 입금 기록을 확인(같이 보낸 입금 d.recv가 있으면 먼저 기록)하고 결재 의견을 만든다 */
+  function beforeApprove(x, mine, d, c, cm) {
+    if (!mine.some(isStepRow)) return cm;
+    var row = d.recv && (d.recv.usd || d.recv.date) ? recvRow(d.recv, c) : null; // 검사를 다 통과한 뒤에만 기록한다
+    var data = JSON.parse(JSON.stringify(x.data || {}));
+    if (row) data.recv = (Array.isArray(data.recv) ? data.recv : []).concat([row]);
+    var s = fixRecv(data);
+    if (!(data.recv || []).length) throw err_('invalid', '입금 내역(입금일·USD)을 먼저 기록해 주세요');
+    if (Math.abs(s.bal) >= 0.01 && !cm) throw err_('invalid', '청구 ' + usd(s.tot) + ', 입금 ' + usd(s.got) + ' (차이 ' + usd(Math.abs(s.bal)) + '). 차액 사유(송금 수수료·분할 입금 등)를 의견에 적어 주세요');
+    if (row) addRecv(x, row, c);
+    var last = data.recv.map(function (r) { return r.date; }).sort().pop();
+    return ('입금 확인 · ' + usd(s.got) + ' (' + data.recv.length + '건, 마지막 ' + last + ')' + (cm ? ' · ' + cm : '')).slice(0, 1000);
+  }
+
+  // ---------- 화면 정보 ----------
+  function bootInfo(c) {
+    if (!c || !c.user || Org.isGuest(c.user)) return null;
+    return { entity: entity(), payee: payee(), canEdit: isFin(c.user), ledger: Db.cfg('usLedgerSheetId', '') ? 'https://docs.google.com/spreadsheets/d/' + Db.cfg('usLedgerSheetId', '') + '/edit' : '' };
+  }
+  function docInfo(x, st, c) {
+    var data = JSON.parse(JSON.stringify(x.data || {})), s = fixRecv(data);
+    var cur = Number(x.curSeq), turn = x.status === 'progress' && st.some(function (r) { return Number(r.seq) === cur && r.approver === c.email && r.status === 'pending' && isStepRow(r); });
+    var atStep = x.status === 'progress' && st.some(function (r) { return Number(r.seq) === cur && isStepRow(r); });
+    return { entity: data.entity || entity(), payee: data.payee || payee(), total: s.tot, got: s.got, bal: s.bal, krw: s.krw, fee: s.fee, recv: data.recv || [],
+      canRecv: canRecv(x, c), turn: turn, atStep: atStep, overdue: x.status === 'progress' && s.bal >= 0.01 && !!data.dueDate && String(data.dueDate) < today() };
+  }
+
+  // ---------- 이벤트 · 대장 시트 · 기한 알림 ----------
+  function onEvent(d, ev) {
+    if (ev === 'submit') {
+      var data = JSON.parse(JSON.stringify(d.data || {}));
+      if (!data.invNo && d.docNo) {
+        data.invNo = 'LAV-US-' + String(d.docNo).replace(/^.*?-(\d{8})-.*?-(\d+)$/, '$1-$2');
+        Db.update('Docs', d, { data: data, title: title(data) || d.title });
+        d = Db.one('Docs', 'docId', d.docId);
+      }
+    }
+    ledger(d);
+  }
+  var HEAD = ['문서번호', '상태', '거래 구분', '인보이스 번호', '인보이스일', '입금 기한', '청구 USD', '입금 USD', '미수 USD', '최근 입금일', '원화 입금액', '수수료(원)', '평균 환율', '올리브영 US PO', '출고·선적', '기안자', '상신', '완료', '바로가기'];
+  var ST = { progress: '진행 중', done: '완료(입금 확인)', rejected: '반려', withdrawn: '회수', draft: '임시저장' };
+  function ledgerSheet(create) {
+    var id = String(Db.cfg('usLedgerSheetId', '') || '');
+    if (id === 'off') return null;
+    var ss;
+    if (id) ss = SpreadsheetApp.openById(id);
+    else if (create) {
+      ss = SpreadsheetApp.create('[재무] 미국법인(LIVEORALS CORP.) 입금 대장 (전자결재 자동)');
+      Db.setCfg('usLedgerSheetId', ss.getId(), '미국법인 입금 대장 시트 (전자결재가 씀, off = 끔)');
+      try { var fd = String(Db.cfg('usLedgerFolderId', '') || ''); if (fd) DriveApp.getFileById(ss.getId()).moveTo(DriveApp.getFolderById(fd)); } catch (e) { /* 폴더 이동 실패는 무시 */ }
+    } else return null;
+    var sh = ss.getSheetByName(TAB);
+    if (!sh) { sh = ss.getSheets().length === 1 && ss.getSheets()[0].getLastRow() === 0 ? ss.getSheets()[0].setName(TAB) : ss.insertSheet(TAB); }
+    if (sh.getLastRow() === 0) { sh.getRange(1, 1, 1, HEAD.length).setValues([HEAD]).setFontWeight('bold').setBackground('#eef2ff'); sh.setFrozenRows(1); }
+    return sh;
+  }
+  function ledgerRow(x) {
+    var data = JSON.parse(JSON.stringify(x.data || {})), s = fixRecv(data), rs = data.recv || [];
+    var last = rs.map(function (r) { return r.date; }).sort().pop() || '';
+    var avg = s.got > 0 && s.krw > 0 ? Math.round(s.krw / s.got * 100) / 100 : '';
+    var url = (prop_('APP_URL') || 'https://livedent.github.io/live-approval/') + '#/doc/' + x.docId;
+    var day = function (v) { return String(v || '').slice(0, 10); };
+    return [x.docNo, ST[x.status] || x.status, data.usTrade || '', data.invNo || '', data.invDate || '', data.dueDate || '', s.tot || '', s.got || '', s.tot ? r2(s.bal) : '', last, s.krw || '', s.fee || '', avg, data.oyPo || '', data.shipRef || '', x.authorName || '', day(x.submittedAt), day(x.doneAt), url]
+      .map(function (v) { return typeof v === 'string' && /^[=+\-@]/.test(v) ? "'" + v : v; });
+  }
+  function ledger(x) {
+    if (!x || x.formId !== FORM || !x.docNo || x.orgId === 'GUEST') return 0;
+    try {
+      var sh = ledgerSheet(false); if (!sh) return 0;
+      var n = sh.getLastRow(), keys = n > 1 ? sh.getRange(2, 1, n - 1, 1).getValues().map(function (r) { return String(r[0]); }) : [];
+      var at = keys.indexOf(x.docNo), row = ledgerRow(x);
+      if (at >= 0) sh.getRange(at + 2, 1, 1, row.length).setValues([row]);
+      else sh.getRange(n + 1, 1, 1, row.length).setValues([row]);
+      return 1;
+    } catch (e) { console.error('usr ledger', e); return -1; }
+  }
+  /** 평일 09시 daily: 입금 기한이 지났는데 미수가 남은 진행 중 문서 → 기안자 + 재무 입금 확인 담당 알림 */
+  function remind(now) {
+    var td = Utilities.formatDate(now || new Date(), 'Asia/Seoul', 'yyyy-MM-dd'), every = Math.max(1, Number(Db.cfg('usRemindEvery', 7)) || 7), sent = 0;
+    if (String(Db.cfg('usRemindOn', 'on')) === 'off') return 0;
+    Db.rows('Docs').filter(function (x) { return x.formId === FORM && x.status === 'progress' && x.orgId !== 'GUEST'; }).forEach(function (x) {
+      var data = JSON.parse(JSON.stringify(x.data || {})), s = fixRecv(data);
+      if (!data.dueDate || String(data.dueDate) >= td || s.bal < 0.01) return;
+      var lastR = String(data.remindAt || '');
+      if (lastR && (new Date(td) - new Date(lastR)) / 86400000 < every) return;
+      var late = Math.round((new Date(td) - new Date(String(data.dueDate))) / 86400000);
+      var to = {}; to[x.author] = 1;
+      Db.find('Steps', 'docId', x.docId).forEach(function (r) { if (isStepRow(r) && OPENS[r.status]) to[r.approver] = 1; });
+      var extra = '입금 기한 ' + data.dueDate + ' (' + late + '일 지남) · 청구 ' + usd(s.tot) + ' · 입금 ' + usd(s.got) + ' · 미수 ' + usd(s.bal) + '\n미국법인(LIVEORALS CORP.) 송금 여부를 확인하고, 들어왔으면 재무가 문서에서 입금을 기록해 주세요.';
+      Object.keys(to).forEach(function (e) { try { Out.notify(e, x, '입금 기한 지남', extra); } catch (err) { /* 무시 */ } });
+      data.remindAt = td;
+      Db.update('Docs', x, { data: data });
+      Db.insert('History', { docId: x.docId, at: nowIso_(), actor: 'system', action: '입금 기한 알림', detail: late + '일 지남 · 미수 ' + usd(s.bal) });
+      sent++;
+    });
+    return sent;
+  }
+  var OPENS = { wait: 1, pending: 1 };
+
+  /** 재무·최고관리자: 미국법인·라브 입금 정보 고치기 (entity / payee), 최고관리자: 대장 시트 만들기(ledger) */
+  function setup(d, c) {
+    if (!c || !c.user || !isFin(c.user)) throw err_('forbidden', '재무·최고관리자만 할 수 있습니다');
+    var out = { form: ensureForm() };
+    if (d.entity) { var e = entity(); E_KEYS.forEach(function (k) { if (d.entity[k] !== undefined) e[k] = cut(d.entity[k], 200); }); if (!e.name) throw err_('invalid', '미국법인 이름을 넣어 주세요'); Db.setCfg('usEntity', JSON.stringify(e), '미국법인(LIVEORALS CORP.) 정보 (재무·관리자가 화면에서 고침)'); out.entity = e; }
+    if (d.payee) { var p = payee(); P_KEYS.forEach(function (k) { if (d.payee[k] !== undefined) p[k] = cut(d.payee[k], 200); }); Db.setCfg('usPayee', JSON.stringify(p), '라브 입금 받을 계좌 (재무·관리자가 화면에서 고침)'); out.payee = p; }
+    if (d.ledger) {
+      if (!Org.has(c.user, 'admin')) throw err_('forbidden', '대장 시트는 최고관리자만 만들 수 있습니다');
+      if (d.folderId) Db.setCfg('usLedgerFolderId', cut(d.folderId, 80), '미국법인 입금 대장 시트를 만들 폴더');
+      var sh = ledgerSheet(true), n = 0;
+      Db.rows('Docs').filter(function (x) { return x.formId === FORM && x.docNo && x.status !== 'deleted' && x.status !== 'draft'; }).forEach(function (x) { if (ledger(x) === 1) n++; });
+      out.ledger = sh ? 'https://docs.google.com/spreadsheets/d/' + Db.cfg('usLedgerSheetId', '') + '/edit' : ''; out.synced = n;
+    }
+    out.info = bootInfo(c);
+    return out;
+  }
+
+  return { FORM: FORM, STEP: STEP, ensureForm: ensureForm, line: line, normalize: normalize, title: title, validate: validate, recvApi: recvApi, beforeApprove: beforeApprove,
+    bootInfo: bootInfo, docInfo: docInfo, onEvent: onEvent, remind: remind, setup: setup, ledger: ledger, entity: entity, payee: payee, isStepRow: isStepRow };
 })();

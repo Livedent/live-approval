@@ -78,7 +78,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
   // ---------- 처리 중 표시 (모래시계) ----------
   const READS = new Set(['inbCatalogGet', 'inbBoard', 'mapGet', 'userLog', 'drivesStatus', 'me', 'boot', 'list', 'get', 'dashboard', 'teams', 'orgChart', 'adminUsers', 'notifyStatus', 'requests', 'req', 'guides', 'file', 'guideLog']);
   const HOURGLASS = '<svg class="hg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2h12M6 22h12M7 2v4.5a5 5 0 0 0 2 4L12 12l-3 1.5a5 5 0 0 0-2 4V22M17 2v4.5a5 5 0 0 1-2 4L12 12l3 1.5a5 5 0 0 1 2 4V22"/></svg>';
-  const ACT_MSG = { flowRoster: '플로우 회사조직도와 비교하는 중입니다', lateAttach: '후발행 증빙을 첨부하는 중입니다', upload: '파일을 올리는 중입니다', file: '파일을 받는 중입니다', submit: '상신하는 중입니다', save: '임시저장하는 중입니다', act: '결재 처리 중입니다', bulkApprove: '일괄 승인 중입니다',
+  const ACT_MSG = { usRecv: '입금을 기록하는 중입니다', usSetup: '미국법인 정보를 저장하는 중입니다', flowRoster: '플로우 회사조직도와 비교하는 중입니다', lateAttach: '후발행 증빙을 첨부하는 중입니다', upload: '파일을 올리는 중입니다', file: '파일을 받는 중입니다', submit: '상신하는 중입니다', save: '임시저장하는 중입니다', act: '결재 처리 중입니다', bulkApprove: '일괄 승인 중입니다',
     withdraw: '회수하는 중입니다', remove: '삭제하는 중입니다', comment: '댓글을 올리는 중입니다', addApprover: '결재자를 추가하는 중입니다', shareSet: '공개 범위를 바꾸는 중입니다',
     docEdit: '문서를 고치는 중입니다', shipResync: '발송리스트에 다시 쓰는 중입니다', shipCheck: '발송리스트 연결을 확인하는 중입니다',
     drivesSync: '공유 드라이브를 만들고 권한을 맞추는 중입니다. 1~3분 걸릴 수 있어요', adminBulk: '승인 처리 중입니다 (공유 드라이브 권한 포함)', adminUpdateUser: '저장하는 중입니다 (공유 드라이브 권한 포함)', mapLink: '연결을 저장하는 중입니다', mapReqSave: '매칭 요청을 저장하는 중입니다', mapReqSet: '처리 중입니다', mapIgnore: '저장하는 중입니다', adminUpdateUsers: '인원 정보를 저장하는 중입니다 (공유 드라이브 권한 포함)',
@@ -552,6 +552,12 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
       if (dt.category) rows.push(['출고 목적', esc([dt.category, dt.reason].filter(Boolean).join(' · '))]);
       if (rc.length) rows.push(['받는 사람', esc(rc.slice(0, 3).map(r => r.rname).filter(Boolean).join(', ')) + (rc.length > 3 ? ` 외 ${rc.length - 3}명` : '')]);
       if (dt.shipDate || dt.method) rows.push(['출고', esc([dt.shipDate ? dt.shipDate + ' 희망' : '', dt.method].filter(Boolean).join(' · '))]);
+    } else if (d.formId === 'USR') {
+      top = dt.usdTotal || ''; if (Number(d.amount)) topSub = '원화 예상 ' + won(d.amount);
+      const u = g.usr || {};
+      if (dt.invNo || dt.invDate) rows.push(['인보이스', esc([dt.invNo, dt.invDate].filter(Boolean).join(' · '))]);
+      if (dt.dueDate) rows.push(['입금 기한', esc(dt.dueDate) + (u.overdue ? ' <b style="color:#b91c1c">기한 지남</b>' : '')]);
+      rows.push(['입금', u.got ? esc(usdF(u.got)) + (Math.abs(u.bal) < 0.01 ? ' · 미수 없음' : u.bal > 0 ? ' · 미수 ' + esc(usdF(u.bal)) : ' · 초과 ' + esc(usdF(-u.bal))) : '<span class="sub">아직 없음</span>']);
     } else if (d.formId === 'PAY') {
       if (Number(d.amount)) top = won(d.amount);
       if (dt.payKind || dt.payMonth) rows.push(['지급', esc([dt.payKind, dt.payMonth ? dt.payMonth + ' 귀속' : '', dt.payDate ? dt.payDate + ' 지급' : ''].filter(Boolean).join(' · '))]);
@@ -599,6 +605,79 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
       `<div class="pbx-l">${rows.map((r, i) => `<div class="pbx-r${r.paid ? ' ok' : ''}">${r.paid ? '<span class="pbx-ck">✓</span>' : `<input type="checkbox" class="pm-ck" data-i="${i}" aria-label="${esc(r.payee)} 선택">`}<b>${esc(r.payee || '지급처 ' + (i + 1))}</b><span class="pbx-a">${won(r.amount)}</span>${r.paid ? `<span class="pbx-s">이체 완료 · ${esc(r.paid.date)}</span><button class="btn sm" data-a="pm-undo" data-i="${i}">취소</button>` : `<span class="pbx-s no">미이체</span><button class="btn sm" data-a="pm-one" data-i="${i}">이체 완료</button>`}</div>`).join('')}</div>`+
       `<div class="pbx-f"><button class="btn" data-a="pm-all">전체 선택</button><button class="btn pri" data-a="pm-sel">선택한 업체 이체 완료</button><span class="sub">업체마다 따로 이체했으면 하나씩, 같은 날 여러 곳이면 골라서 한 번에 넣어요. 모든 업체가 이체되면 협조가 자동으로 끝나요. '협조 · 이체 완료' 버튼은 남은 업체 전부를 한 번에 이체 완료로 처리해요.</span></div></section>`;
   }
+  // ---------- v0.41 미국법인 입금 요청서 (LIVEORALS CORP. → 주식회사 라브) ----------
+  const usdF = n => 'USD ' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const usdN = v => { const n = Number(String(v == null ? '' : v).replace(/[^\d.-]/g, '')); return isNaN(n) ? 0 : n; };
+  const kstDay = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+  /** 작성 화면: 청구 품목 합계를 바로 계산해 '청구 합계' 칸에 */
+  function usrTot() {
+    const c = S.cmp; if (!c || c.formId !== 'USR') return;
+    const t = (c.data.lines || []).reduce((s, r) => { const a = usdN(r.amt), q = usdN(r.qty), p = usdN(r.price); return s + (a > 0 ? a : q > 0 && p > 0 ? q * p : 0); }, 0);
+    c.data.usdTotal = t > 0 ? usdF(Math.round(t * 100) / 100) : '';
+    const el = $('#auto-usdTotal'); if (el) el.value = c.data.usdTotal;
+  }
+  /** 미국법인·라브 입금 정보 카드 (작성 화면 = 지금 설정값, 문서 = 상신 때 복사한 값) */
+  function usrCard(info, compose) {
+    const u = S.boot.usr || {}, e = (info && info.entity) || u.entity || {}, p = (info && info.payee) || u.payee || {};
+    const row = (k, v, miss) => `<div class="usr-kv"><span>${esc(k)}</span><b>${v ? esc(v) : `<i class="sub">${esc(miss || '-')}</i>`}</b></div>`;
+    return `<section class="usr-card"><div class="usr-col"><h5>보내는 곳 · 미국법인</h5>${row('법인명', e.name + (e.nameKo ? ' (' + e.nameKo + ')' : ''))}${row('주소', e.addr)}${row('대표', e.ceo)}${row('연락 메일', e.email)}${row('올리브영 US', e.vendor)}${row('미국 계좌', e.bank, '재무 확인 필요')}${e.ein ? row('EIN', e.ein) : ''}</div>
+      <div class="usr-col"><h5>받는 곳 · 라브 입금 계좌</h5>${row('법인명', p.name)}${row('사업자번호', p.bizNo)}${row('주소', p.addr)}${row('은행', p.bank, '재무팀 입력 필요')}${row('계좌번호', p.acct, '재무팀 입력 필요')}${row('SWIFT', p.swift, '재무팀 입력 필요')}</div>
+      <div class="usr-f"><small class="sub">${compose ? '인보이스의 Bill to · 송금 받을 계좌와 같은지 확인하고 아래 [확인했어요]를 눌러 주세요.' : '상신할 때의 정보예요.'}${e.note ? ' ' + esc(e.note) : ''}</small>${compose && u.canEdit ? '<button type="button" class="btn sm" data-a="usr-edit">정보 고치기 (재무)</button>' : ''}${u.ledger ? `<a class="btn sm" href="${esc(u.ledger)}" target="_blank" rel="noopener">입금 대장 시트</a>` : ''}</div></section>`;
+  }
+  /** 문서 화면: 청구·입금·미수 + 입금 기록(재무) */
+  function usrBox(g, ro) {
+    const u = g.usr, rs = u.recv || [], bal = Math.round(u.bal * 100) / 100;
+    const st = Math.abs(bal) < 0.01 && rs.length ? ['입금 완료', '#16a34a'] : rs.length ? ['일부 입금', '#f59e0b'] : u.overdue ? ['입금 기한 지남', '#dc2626'] : ['입금 대기', '#6366f1'];
+    return `<section class="hint usr-box" style="border-left:4px solid ${st[1]};margin:10px 0"><div class="usr-h"><b>${st[0]}</b><span>청구 <b>${usdF(u.total)}</b></span><span>입금 <b>${usdF(u.got)}</b></span><span>${bal >= 0 ? '미수' : '초과'} <b style="color:${bal >= 0.01 ? '#b45309' : '#15803d'}">${usdF(Math.abs(bal))}</b></span>${u.krw ? `<span>원화 <b>${won(u.krw)}</b>${u.fee ? ' · 수수료 ' + won(u.fee) : ''}</span>` : ''}</div>
+      ${rs.length ? `<table class="mini"><tr><th>입금일</th><th>USD</th><th>환율</th><th>원화</th><th>수수료</th><th>기록</th><th>메모</th>${!ro && u.canRecv ? '<th></th>' : ''}</tr>${rs.map((r, i) => `<tr><td>${esc(r.date)}</td><td>${esc(usdF(r.usd))}</td><td>${esc(r.rate || '')}</td><td>${r.krw ? won(r.krw) : ''}</td><td>${r.fee ? won(r.fee) : ''}</td><td>${esc(r.byName || '')}</td><td>${esc(r.memo || '')}</td>${!ro && u.canRecv ? `<td><button class="btn sm" data-a="usr-del" data-i="${i}">지우기</button></td>` : ''}</tr>`).join('')}</table>` : ''}
+      ${!ro && u.canRecv ? `<div class="usr-a"><button class="btn sm" data-a="usr-recv">＋ 입금 기록</button><small class="sub">${u.turn ? '입금 내역을 기록하고 [입금 확인]을 누르면 완료돼요. 나눠 들어오면 들어올 때마다 기록하세요.' : '라브 통장에 들어온 금액을 기록해요 (나눠 들어오면 여러 번). 대표 결재가 끝나면 재무 [입금 확인]으로 완료돼요.'}</small></div>` : u.atStep && !ro ? '<small class="sub">재무가 라브 통장 입금을 확인하면 완료돼요.</small>' : ''}
+      <details class="usr-d"><summary>미국법인 · 라브 입금 정보</summary>${usrCard(u, false)}</details></section>`;
+  }
+  const usrRecvHtml = (u, withCmt) => `<label class="fl req"><span>입금일 (라브 통장)</span><input name="date" type="date" required value="${kstDay()}"></label>
+    <label class="fl req"><span>입금액 (USD)</span><input name="usd" inputmode="decimal" required value="${u.bal > 0 ? (Math.round(u.bal * 100) / 100).toFixed(2) : ''}" placeholder="예: 2604.00"></label>
+    <label class="fl"><span>적용 환율 (원/USD)</span><input name="rate" inputmode="decimal" placeholder="예: 1452.30"></label>
+    <label class="fl"><span>원화 입금액 (원, 비우면 환율로 계산)</span><input name="krw" inputmode="numeric"></label>
+    <label class="fl"><span>은행 수수료 (원)</span><input name="fee" inputmode="numeric"></label>
+    <label class="fl"><span>메모</span><input name="memo" maxlength="200" placeholder="예: 하나은행 외화통장, 송금인 LIVEORALS CORP."></label>
+    ${withCmt ? '<label class="fl"><span>의견 (청구액과 다르면 차액 사유 필수)</span><input name="cm" maxlength="300" placeholder="예: 송금 수수료 USD 25 차감"></label>' : ''}`;
+  async function usrRecv(b) {
+    const g = S.doc; if (!g || !g.usr) return;
+    const f = await formDialog('입금 기록 · ' + (g.doc.data.invNo || g.doc.docNo), '<p class="sub">청구 ' + esc(usdF(g.usr.total)) + ' · 지금까지 입금 ' + esc(usdF(g.usr.got)) + '</p>' + usrRecvHtml(g.usr, false), '기록');
+    if (!f) return;
+    afterAct(await run(() => api('usRecv', { docId: g.doc.docId, op: 'add', date: f.date, usd: f.usd, rate: f.rate, krw: f.krw, fee: f.fee, memo: f.memo }), b), '입금을 기록했어요');
+  }
+  async function usrDel(b) {
+    const g = S.doc, r = ((g.usr || {}).recv || [])[+b.dataset.i]; if (!r) return;
+    if (await ask('입금 기록을 지울까요?', { input: false, ok: '지우기', bad: true, text: r.date + ' · ' + usdF(r.usd) + ' (처리 이력에 남아요)' }) === null) return;
+    afterAct(await run(() => api('usRecv', { docId: g.doc.docId, op: 'del', i: +b.dataset.i }), b), '입금 기록을 지웠어요');
+  }
+  /** 재무 '입금 확인' 승인: 기록이 없으면 입금 내역을 같이 받는다 */
+  async function usrConfirm(b) {
+    const g = S.doc, u = g.usr;
+    if (!(u.recv || []).length) {
+      const f = await formDialog('입금 확인', '<p class="sub">라브 통장에 들어온 금액을 넣으면 기록하고 바로 입금 확인(완료)해요. 청구 ' + esc(usdF(u.total)) + '</p>' + usrRecvHtml(u, true), '입금 확인');
+      if (!f) return;
+      afterAct(await run(() => api('act', { docId: g.doc.docId, op: 'approve', comment: (f.cm || '').trim(), recv: { date: f.date, usd: f.usd, rate: f.rate, krw: f.krw, fee: f.fee, memo: f.memo } }), b), '입금 확인했어요', true);
+      return;
+    }
+    const diff = Math.abs(u.bal) >= 0.01;
+    const v = await ask('입금 확인할까요?', { text: '청구 ' + usdF(u.total) + ' · 입금 ' + usdF(u.got) + (diff ? ' · 차이 ' + usdF(Math.abs(u.bal)) + ' (사유를 적어 주세요)' : ' · 미수 없음'), placeholder: diff ? '차액 사유 (예: 송금 수수료 차감)' : '의견 (선택)', ok: '입금 확인', required: diff });
+    if (v === null) return;
+    afterAct(await run(() => api('act', { docId: g.doc.docId, op: 'approve', comment: v }), b), '입금 확인했어요', true);
+  }
+  /** 재무·관리자: 미국법인·라브 입금 정보 고치기 */
+  async function usrEdit(b) {
+    const u = S.boot.usr || {}, e = u.entity || {}, p = u.payee || {};
+    const inp = (n, l, v, ph) => `<label class="fl"><span>${esc(l)}</span><input name="${n}" value="${esc(v || '')}" maxlength="200"${ph ? ` placeholder="${esc(ph)}"` : ''}></label>`;
+    const f = await formDialog('미국법인 · 라브 입금 정보', '<h5 style="margin:4px 0">미국법인</h5>' + inp('e_name', '법인명', e.name) + inp('e_nameKo', '한글 이름', e.nameKo) + inp('e_addr', '주소', e.addr) + inp('e_ceo', '대표', e.ceo) + inp('e_email', '연락 메일', e.email) + inp('e_vendor', '올리브영 US', e.vendor) + inp('e_bank', '미국 계좌 (은행·ABA, 계좌번호 전체는 넣지 마세요)', e.bank) + inp('e_ein', 'EIN (선택)', e.ein) + inp('e_note', '메모', e.note) +
+      '<h5 style="margin:10px 0 4px">라브 입금 계좌 (외화)</h5>' + inp('p_name', '법인명', p.name) + inp('p_bizNo', '사업자번호', p.bizNo) + inp('p_addr', '주소', p.addr) + inp('p_bank', '은행', p.bank, '예: 하나은행 강남금융센터') + inp('p_acct', '계좌번호', p.acct) + inp('p_swift', 'SWIFT', p.swift, '예: KOEXKRSE') + inp('p_note', '메모', p.note), '저장');
+    if (!f) return;
+    const pick = pre => Object.fromEntries(Object.keys(f).filter(k => k.startsWith(pre)).map(k => [k.slice(2), f[k].trim()]));
+    const r = await run(() => api('usSetup', { entity: pick('e_'), payee: pick('p_') }), b);
+    if (!r) return;
+    S.boot.usr = r.info; toast('미국법인 · 라브 입금 정보를 저장했어요');
+    if (S.cmp && S.cmp.formId === 'USR') renderCompose();
+  }
   async function payMarkRun(ids, b) {
     const pd = ($('#pm-date') || {}).value || '';
     if (!/^\d{4}-\d{2}-\d{2}$/.test(pd)) return toast('이체일을 넣어 주세요', true);
@@ -633,7 +712,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     if (c.unreject) decide.push(`<button class="btn" data-a="unreject">반려 풀기</button>`);
     if (c.decide) decide.push(`<button class="btn" data-a="decide">전결</button>`);
     const payTurn = c.approve && f.financeCoop && (() => { const mx = apprMx(g); return g.steps.some(r => r.approver === S.boot.me.email && r.status === 'pending' && r.locked === 'Y' && Number(r.seq) === mx); })();
-    if (c.approve) decide.push(`<button class="btn pri" data-a="approve">${icon('check')} ${payTurn ? '협조 · 이체 완료' : '승인'}</button>`);
+    if (c.approve) decide.push(`<button class="btn pri" data-a="approve">${icon('check')} ${payTurn ? '협조 · 이체 완료' : g.usr && g.usr.turn ? '입금 확인' : '승인'}</button>`);
     if (c.coop) decide.push(`<button class="btn pri" data-a="coop">${icon('check')} 협조</button>`); // v0.36 결재 완료 후 협조
     if (more.length) acts.push(`<div class="more-w"><button class="btn" data-a="more-toggle">더보기 ▾</button><div class="more-m">${more.join('')}</div></div>`);
     // 모바일은 결재 버튼을 화면 아래 고정 막대에 (PC는 결재라인 아래 파란 띠 그대로)
@@ -652,6 +731,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
         ${!ro && c.coopWait ? '<p class="hint coop-hint">협조자예요. 지금은 내용만 볼 수 있고, 결재(대표)가 모두 끝나면 [협조]를 누를 수 있어요. 협조는 최종 승인을 막지 않아요.</p>' : ''}
         ${!ro && c.payMark ? payBox(g) : ''}
         ${!ro && c.lateAttach ? lateBox(g) : ''}
+        ${d.formId === 'USR' && g.usr ? usrBox(g, ro) : ''}
         ${d.formId === 'INB' ? inbPhotoHtml(d) : ''}
         ${!ro && g.inb ? inbHtml(g) : ''}
         <dl class="fields">${fields}</dl>
@@ -1161,8 +1241,9 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     openSheet(`<div class="ph"><button class="ic" data-a="close-sheet" aria-label="닫기">${icon('x')}</button><span class="chip k-${esc(f.kind)}">${esc(f.kind)}</span><b>${esc(f.name)}</b>${c.preEdit ? '<small>결재 전 내용 수정 · 문서번호·결재선은 그대로</small>' : c.editing ? '<small>상신된 문서 내용 수정</small>' : c.docId ? '<small>임시저장 문서</small>' : ''}<span class="grow"></span>${c.docId ? '' : '<button class="btn sm" data-a="new">서식 바꾸기</button>'}</div>
       <div class="pb">
         ${c.formId === 'DRF' && !c.docId ? '<button type="button" class="btn sm g-shp" data-a="drf-to-shp">제품 출고 · 샘플 · CS 대체품이면 → 출고요청서로 작성</button>' : ''}
+        ${c.formId === 'USR' ? usrCard(null, true) : ''}
         ${f.guide ? `<div class="guide">${esc(c.formId === 'EXP' && S.boot.expFixed ? (S.boot.expFixed.finLast ? '결재선은 ' + (S.boot.expFixed.leader ? '부서장 → ' : '') + '최정우 대표 → 재무(' + (S.boot.expFixed.finance || []).map(e => person(e).name).join('·') + ') 협조 순서로 자동으로 들어가요. 재무는 대표 결재가 끝난 뒤 이체하고, 이체한 날짜로 협조해요.' : '결재선은 재무(' + (S.boot.expFixed.finance || []).map(e => person(e).name).join('·') + ') → ' + (S.boot.expFixed.leader ? '부서장 → ' : '') + '최정우 대표가 자동으로 들어가요.') + ' 필요하면 가운데에 결재자를, 협조가 필요하면 협조란에 추가하세요(' + (coopAfter() ? '협조자는 결재가 다 끝난 뒤 확인만 해요' : '협조자는 대표 결재 전에 함께 승인해요') + '). 발주 건은 사전승인 기안을 참조 문서로 연결하고, 제목은 비우면 자동으로 만들어져요.' : f.guide)}</div>` : ''}
-        <div class="cmp-l"><label class="fl${/^(EXP|PAY|DRF)$/.test(c.formId) ? '' : ' req'} shp-hide a-title"><span>제목${c.formId === 'EXP' ? ' <small class="sub">(비우면 "지급처 · 결제분류 · 금액"으로 자동)</small>' : c.formId === 'DRF' ? ' <small class="sub">(비우면 종류별로 자동 · 자유 기안은 직접 입력)</small>' : c.formId === 'PAY' ? ' <small class="sub">(비우면 "[구분] 귀속 월 · 사업장 · 합계"로 자동)</small>' : ''}</span><input id="c-title" value="${esc(c.title)}" maxlength="200" placeholder="${c.formId === 'EXP' ? '비워 두면 자동으로 만들어져요' : '예: 거래처 / 내용 / 금액'}"></label>
+        <div class="cmp-l"><label class="fl${/^(EXP|PAY|DRF|USR)$/.test(c.formId) ? '' : ' req'} shp-hide a-title"><span>제목${c.formId === 'EXP' ? ' <small class="sub">(비우면 "지급처 · 결제분류 · 금액"으로 자동)</small>' : c.formId === 'DRF' ? ' <small class="sub">(비우면 종류별로 자동 · 자유 기안은 직접 입력)</small>' : c.formId === 'PAY' ? ' <small class="sub">(비우면 "[구분] 귀속 월 · 사업장 · 합계"로 자동)</small>' : c.formId === 'USR' ? ' <small class="sub">(비우면 "[미국법인 입금] 인보이스 · USD 합계 · 기한"으로 자동)</small>' : ''}</span><input id="c-title" value="${esc(c.title)}" maxlength="200" placeholder="${c.formId === 'EXP' || c.formId === 'USR' ? '비워 두면 자동으로 만들어져요' : '예: 거래처 / 내용 / 금액'}"></label>
         <div id="c-fields" class="a-fields"></div></div><div class="cmp-r">
         ${c.formId === 'EXP' ? '' : `<section class="blk ${c.preEdit ? '' : 'ed-hide '}shp-hide a-files"><h4>${c.formId === 'EXP' ? '기타 첨부 <small class="sub">지급처 줄의 [첨부]로 올린 파일도 여기 모여요 · 드라이브 링크</small>' : '첨부'}${f.attach === 'required' ? ' (필수)' : /^required_unless/.test(f.attach) ? ' (증빙 필수, 증빙없음은 제외)' : ''}</h4><div id="c-files" class="files"></div>
           <div style="display:flex;gap:8px;margin-top:8px"><label class="btn sm">${icon('clip')} 파일 추가<input type="file" multiple hidden id="c-file"></label>
@@ -1170,7 +1251,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
           <button type="button" class="btn sm" data-a="link-add">${icon('clip')} 드라이브 링크 추가</button>${myTeamDrive() ? `<a class="btn sm" href="${esc(myTeamDrive())}" target="_blank" rel="noopener">우리 부서 폴더 열기</a>` : ''}</div>
           <p class="sub" style="margin:6px 0 0;font-size:12px">큰 파일은 부서 폴더에 올린 뒤 링크를 붙여 넣으세요. 링크는 드라이브 공유 설정대로 열려요(결재자에게 공유되어 있어야 함).</p></section>`}
         <section class="blk ed-hide shp-only${S.boot.shipFixed ? ' shpx-hide' : ''}"><h4>결재선 (자동${S.boot.shipSeq ? ' · 차례대로' : ' · 순서 없음'})</h4><div class="autoline${S.boot.shipSeq ? ' seq' : ''}">${S.boot.shipSeq ? '<span class="al me"><small>기안</small><b>' + esc(S.boot.me.name) + '</b></span><span class="al-ar">→</span>' : ''}${(S.boot.shipSteps || []).map(st => `<span class="al"><small>${st.approvers.length > 1 ? '동시 · 누구나 먼저' : esc(st.label)}</small><b>${st.approvers.map(e => esc(person(e).name)).join(' · ')}</b></span>`).join(S.boot.shipSeq ? '<span class="al-ar">→</span>' : '')}</div><p class="sub" style="margin:6px 0 0;font-size:12px">${S.boot.shipSeq ? '자동으로 지정돼요. 부서장이 승인하면 이재명·최정우 대표에게 동시에 알림이 가고, 두 사람은 순서 없이 누구나 먼저 결재할 수 있어요(모두 승인하면 완료). 기안자가 부서장이면 부서장 단계는 생략돼요.' : '자동으로 지정돼요. 순서 없이 누구든 먼저 결재할 수 있고, 누구나 전결도 할 수 있어요. (전결이 없으면 협조 포함 전원 승인)'}</p></section>
-        <section class="blk ed-hide ${c.formId === 'SHP' && S.boot.shipFixed ? '' : 'shp-hide '}a-line"><h4><span class="stepn">1</span>결재선 확인 <em class="opt">자동 · 필요할 때만 추가</em>${c.formId === 'SHP' && S.boot.shipFixed ? ' <small class="sub">부서장 → 추가 결재자 → 이재명·최정우(동시)</small>' : ''}${c.formId === 'EXP' ? (S.boot.expFixed ? ' <small class="sub">순서대로 결재 · 중간에 결재자를 추가할 수 있어요</small>' : ' <small class="sub">기본: 재무 협조 → 부서장 → 최정우 대표 · 누구나 바꿀 수 있어요</small>') : ''}</h4>
+        <section class="blk ed-hide ${c.formId === 'SHP' && S.boot.shipFixed ? '' : 'shp-hide '}a-line"><h4><span class="stepn">1</span>결재선 확인 <em class="opt">자동 · 필요할 때만 추가</em>${c.formId === 'SHP' && S.boot.shipFixed ? ' <small class="sub">부서장 → 추가 결재자 → 이재명·최정우(동시)</small>' : ''}${c.formId === 'USR' ? ' <small class="sub">부서장 → 최정우 대표 → 재무 입금 확인 (자동 · 가운데 결재자만 추가)</small>' : ''}${c.formId === 'EXP' ? (S.boot.expFixed ? ' <small class="sub">순서대로 결재 · 중간에 결재자를 추가할 수 있어요</small>' : ' <small class="sub">기본: 재무 협조 → 부서장 → 최정우 대표 · 누구나 바꿀 수 있어요</small>') : ''}</h4>
           <div class="lr"${((c.formId === 'EXP' || c.formId === 'DRF') && S.boot.expFixed) || (c.formId === 'SHP' && S.boot.shipFixed) ? ' style="display:none"' : ''}><select id="c-lines"><option value="">내 결재선 불러오기</option>${S.boot.lines.map(l => `<option value="${esc(l.lineId)}">${esc(l.name)}${l.shared ? ' · 공용' + (l.mine ? '' : ' (' + esc(l.ownerName) + ')') : ''}</option>`).join('')}${((S.boot.defaultLines || {})[c.formId] || []).length || (f.defaultLine || []).length ? '<option value="_default">↺ 기본 결재선으로 되돌리기</option>' : ''}</select>
             <button class="btn sm" data-a="line-save">이 결재선 저장</button></div>
           <div id="c-line"></div></section>
@@ -1458,7 +1539,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
       const ev = el.tagName === 'SELECT' ? 'change' : 'input';
       el.addEventListener(ev, () => {
         const fd = f.fields.find(x => x.key === el.dataset.k);
-        if (el.dataset.i != null) { c.data[fd.key][+el.dataset.i][el.dataset.c] = el.dataset.tmoney ? el.value.replace(/[^\d]/g, '') : el.value; if (fd.key === 'payRows') drawPayTotal(); return; }
+        if (el.dataset.i != null) { c.data[fd.key][+el.dataset.i][el.dataset.c] = el.dataset.tmoney ? el.value.replace(/[^\d]/g, '') : el.value; if (fd.key === 'payRows') drawPayTotal(); if (fd.key === 'lines' && c.formId === 'USR') usrTot(); return; }
         if (el.dataset.combo) {
           c.other = c.other || {};
           if (el.value === '__other') { c.other[fd.key] = true; c.data[fd.key] = ''; drawFields(); const ci = $(`[data-combo-in][data-k="${fd.key}"]`); if (ci) ci.focus(); return; }
@@ -1485,6 +1566,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     $$('[data-ip]', box).forEach(el => { el.oninput = el.onchange = () => { S.cmp.data.recipients[+el.closest('.rcp').dataset.ri].items[+el.closest('.rcp-it').dataset.ii][el.dataset.ip] = el.value; }; });
     drawGuide();
     drawPayTotal();
+    usrTot();
     stepTag();
   }
   /** 작성 화면 위쪽 가이드: 선택한 지출 유형의 규칙, 체크리스트, 3.3% 계산기, 본문 양식 */
@@ -1545,6 +1627,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
   function fieldInput(fd, v) {
     if (fd.labelBy && String(S.cmp.data[fd.labelBy.field] || '') === String(fd.labelBy.eq)) fd = Object.assign({}, fd, { label: fd.labelBy.label });
     if (fd.labelMap) fd = Object.assign({}, fd, { label: fLabel(fd, S.cmp.data) });
+    if (fd.auto) return `<label class="fl"><span>${esc(fd.label)}</span><input id="auto-${esc(fd.key)}" value="${esc(v || '')}" readonly tabindex="-1" placeholder="자동 계산"></label>`; // v0.41 자동 칸 (읽기 전용)
     const req = (fReq(fd, S.cmp.data) ? ' req' : '') + (/^(textarea|table)$/.test(fd.type) || (fd.type === 'docref' && S.cmp.formId !== 'EXP') || fd.key === 'expType' ? ' full' : ''), k = esc(fd.key);
     if (fd.type === 'combo' && fd.key === 'acct') {
       // 결제분류: 자주 쓰는 5개는 버튼, 나머지는 '더 보기'(드롭다운·직접 입력)
@@ -2571,6 +2654,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     'inb-reload': () => { S.inbCat = null; renderInbound(); },
     'inb-open': b => { delete docCache[b.dataset.id]; $('#panel').classList.add('open'); openDoc(b.dataset.id); },
     approve: async b => {
+      if (S.doc && S.doc.usr && S.doc.usr.turn) return usrConfirm(b); // v0.41 미국법인 입금 확인
       if (!(await inbBeforeApprove(S.doc))) return; // v0.39 입고 품목 저장 전 승인 막기
       // v0.23 재무 협조가 맨 끝(대표 결재 뒤)이면 승인 = 이체 완료 → 이체일을 받는다
       const g = S.doc, me = S.boot.me.email, mx = apprMx(g), mine = g.steps.find(r => r.approver === me && r.status === 'pending');
@@ -2654,6 +2738,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     copy: () => { const d = S.doc.doc; newCmp(d.formId, { docId: '', formId: d.formId, title: d.title, data: clone(d.data || {}), files: clone(d.files || []), cc: clone(d.cc || []), line: clone(d.line || []), visibility: d.visibility || '', shareWith: clone(d.shareWith || []) }); },
     // 파일 미리보기 (이미지·PDF·텍스트). 받기는 dl
     'inb-ph': b => inbPhotoView(b), // v0.40 입고 사진 크게 보기
+    'usr-recv': b => usrRecv(b), 'usr-del': b => usrDel(b), 'usr-edit': b => usrEdit(b), // v0.41 미국법인 입금
     pv: async b => {
       const r = await run(() => api('file', { docId: b.dataset.doc || S.doc.doc.docId, fileId: b.dataset.f }), b);
       if (!r) return;
@@ -2729,7 +2814,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
       const c = S.cmp;
       if (c.preEdit) {
         if (c.files.some(x => x.uploading)) return toast('파일을 올리는 중입니다', true);
-        if (!c.title.trim() && c.formId !== 'EXP' && c.formId !== 'PAY' && !(c.formId === 'DRF' && c.data.category && c.data.category !== '자유 기안')) return toast('제목을 입력해 주세요', true);
+        if (!c.title.trim() && c.formId !== 'EXP' && c.formId !== 'PAY' && c.formId !== 'USR' && !(c.formId === 'DRF' && c.data.category && c.data.category !== '자유 기안')) return toast('제목을 입력해 주세요', true);
         const p = cmpPayload();
         const g = await run(() => api('docEdit', { docId: c.docId, title: c.title.trim(), data: p.data, files: p.files }), b);
         if (!g) return;
@@ -2866,7 +2951,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
         if (go2 === null) return;
       }
       if (c.files.some(x => x.uploading)) return toast('파일을 올리는 중입니다', true);
-      if (!c.title.trim() && c.formId !== 'SHP' && c.formId !== 'EXP' && c.formId !== 'PAY' && !(c.formId === 'DRF' && c.data.category && c.data.category !== '자유 기안')) return toast('제목을 입력해 주세요', true);
+      if (!c.title.trim() && c.formId !== 'SHP' && c.formId !== 'EXP' && c.formId !== 'PAY' && c.formId !== 'USR' && !(c.formId === 'DRF' && c.data.category && c.data.category !== '자유 기안')) return toast('제목을 입력해 주세요', true);
       if (!c.line.length && !f.financeCoop && c.formId !== 'SHP' && !xFixed()) return toast('결재선을 지정해 주세요', true);
       const g = await run(() => api('submit', cmpPayload()), b);
       if (!g) return;

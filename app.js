@@ -521,7 +521,73 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     (data.items || []).forEach(i => { const key = [i.rname, i.phone, i.addr].join('|'); if (!by[key]) { by[key] = { rname: i.rname || '', phone: i.phone || '', addr: i.addr || '', items: [] }; list.push(by[key]); } if (i.name) by[key].items.push({ name: i.name, qty: i.qty || '1' }); });
     return list;
   }
-  const rcpView = rc => rc.length ? `<div class="rv">${rc.map(r => `<div class="rvb"><div><b>${esc(r.rname)}</b> <span class="sub">${esc(r.phone)}</span></div><div class="sub">${esc(r.addr)}</div><ul>${(r.items || []).map(i => `<li>${esc(i.name)} <b>× ${esc(i.qty)}</b></li>`).join('')}</ul></div>`).join('')}</div>` : '<span class="sub">-</span>';
+  const rcpView = rc => rc.length ? `<div class="rv">${rc.map(r => `<div class="rvb"><div><b>${esc(r.rname)}</b> <span class="sub">${esc(r.phone)}</span></div><div class="sub">${esc(r.addr)}</div><ul>${(r.items || []).map(i => `<li>${esc(i.name)} <b>× ${esc(i.qty)}</b></li>`).join('')}</ul>${boxView(r)}</div>`).join('')}</div>` : '<span class="sub">-</span>';
+  // ---------- v0.42 대량납품(송장수량추가가능): 받는 사람마다 송장 수 + 송장별 수량 ----------
+  const isBulkCat = d => /^대량납품/.test(String((d || {}).category || '').trim());
+  const intQ = v => { const n = Number(String(v == null ? '' : v).replace(/[^\d]/g, '')); return isNaN(n) ? 0 : n; };
+  const BOX_MAX = 100;
+  /** 제품마다 송장 n개에 고르게 (나머지는 이어서 돌아가며 → 송장끼리 총수량 차이 최대 1). 서버 Ship.splitEven과 같은 규칙 */
+  function boxSplitEven(items, n) {
+    const out = Array.from({ length: n }, () => items.map(() => 0)); let off = 0;
+    items.forEach((it, j) => { const q = intQ(it.qty), base = Math.floor(q / n), rem = q % n; for (let k = 0; k < n; k++) out[k][j] = base; for (let k = 0; k < rem; k++) out[(off + k) % n][j] += 1; off = (off + rem) % n; });
+    return out;
+  }
+  /** 송장 수·제품이 바뀌면 고르게 다시 나눈다 (reset = 직접 고친 값도 버림) */
+  function boxFix(r, reset) {
+    const n = intQ(r.boxes), its = r.items || [];
+    if (n <= 1 || n > BOX_MAX) { r.boxQty = null; r.boxEdited = false; return; }
+    const ok = Array.isArray(r.boxQty) && r.boxQty.length === n && r.boxQty.every(row => Array.isArray(row) && row.length === its.length);
+    if (reset || !ok) { r.boxQty = boxSplitEven(its, n); r.boxEdited = false; }
+  }
+  /** 문제가 있으면 이유, 없으면 '' */
+  function boxErr(r) {
+    const n = intQ(r.boxes), its = r.items || [], tot = its.reduce((a, i) => a + intQ(i.qty), 0);
+    if (n <= 1) return '';
+    if (n > BOX_MAX) return '송장은 ' + BOX_MAX + '개까지';
+    if (n > tot) return '송장 수가 제품 총수량(' + tot + '개)보다 많아요';
+    const bq = r.boxQty || [];
+    if (its.some((it, j) => bq.reduce((a, row) => a + intQ(row[j]), 0) !== intQ(it.qty))) return '제품별 송장 합계가 수량과 달라요';
+    if (bq.some(row => !row.reduce((a, x) => a + intQ(x), 0))) return '제품이 없는 송장이 있어요';
+    return '';
+  }
+  /** 문서 보기: 같은 내용 송장은 묶어서 '송장 1~3 (각)' */
+  function boxView(r) {
+    const n = intQ(r.boxes), bq = r.boxQty;
+    if (n <= 1 || !Array.isArray(bq) || !bq.length) return '';
+    const txt = row => (r.items || []).map((it, j) => intQ(row[j]) ? esc(it.name) + ' ' + intQ(row[j]).toLocaleString('ko-KR') : '').filter(Boolean).join(', ');
+    const grp = []; bq.forEach((row, k) => { const t = txt(row), g = grp[grp.length - 1]; if (g && g.t === t) g.to = k + 1; else grp.push({ from: k + 1, to: k + 1, t }); });
+    return `<div class="rv-bx"><b>송장 ${n}개로 나눠 출고</b>${grp.map(g => `<div>송장 ${g.from}${g.to > g.from ? '~' + g.to : ''}/${n}${g.to > g.from ? ' (각)' : ''}: ${g.t}</div>`).join('')}</div>`;
+  }
+  /** 작성 화면: 받는 사람 제품 아래 '송장 수량' 칸 + 송장별 수량 표 */
+  function boxHtml(r, ri) {
+    const its = r.items || [], tot = its.reduce((a, i) => a + intQ(i.qty), 0), n = Math.max(1, intQ(r.boxes) || 1);
+    const head = `<div class="rcp-bx-h"><b>송장 수량</b><span class="bx-n"><button type="button" class="btn sm" data-a="bx-n" data-ri="${ri}" data-d="-1" aria-label="송장 하나 빼기">−</button><input data-bn="${ri}" inputmode="numeric" value="${n}" aria-label="송장 수"><button type="button" class="btn sm" data-a="bx-n" data-ri="${ri}" data-d="1" aria-label="송장 하나 더">＋</button> 개</span>
+      <small class="sub">제품 총 ${tot.toLocaleString('ko-KR')}개 → 송장 ${n}개${n > 1 ? ` · 받는 사람 이름 뒤에 (1/${n})처럼 붙여 송장이 따로 나와요 (택배만)` : ' · 송장을 더 뽑으려면 숫자를 올리세요'}</small></div>`;
+    if (n <= 1) return `<div class="rcp-bx" data-ri="${ri}">${head}</div>`;
+    boxFix(r);
+    const bq = r.boxQty || [], e = boxErr(r);
+    if (!bq.length) return `<div class="rcp-bx" data-ri="${ri}">${head}<div class="bad">${esc(e || '송장 수를 확인해 주세요')}</div></div>`;
+    const nm = it => esc(String(it.name || '').trim() || '(제품 선택)');
+    const sums = its.map((it, j) => bq.reduce((a, row) => a + intQ(row[j]), 0));
+    return `<div class="rcp-bx" data-ri="${ri}">${head}
+      <div class="bx-wrap"><table><thead><tr><th>송장</th>${its.map(it => `<th>${nm(it)}</th>`).join('')}<th>합계</th></tr></thead><tbody>
+      ${bq.map((row, k) => { const s = row.reduce((a, x) => a + intQ(x), 0); return `<tr><td>${k + 1}/${n}</td>${its.map((it, j) => `<td><input data-bq="${k}" data-bj="${j}" inputmode="numeric" value="${intQ(row[j])}"></td>`).join('')}<td class="${s ? '' : 'bad'}">${s.toLocaleString('ko-KR')}</td></tr>`; }).join('')}
+      </tbody><tfoot><tr><th>합계</th>${its.map((it, j) => `<th class="${sums[j] === intQ(it.qty) ? '' : 'bad'}">${sums[j].toLocaleString('ko-KR')} / ${intQ(it.qty).toLocaleString('ko-KR')}</th>`).join('')}<th>${tot.toLocaleString('ko-KR')}</th></tr></tfoot></table></div>
+      <div class="bx-foot">${e ? `<span class="bad">${esc(e)}</span>` : '<span class="sub">송장마다 수량을 직접 고칠 수 있어요</span>'}<span class="grow"></span><button type="button" class="btn sm" data-a="bx-even" data-ri="${ri}">고르게 다시 나누기</button></div></div>`;
+  }
+  /** 송장 칸만 다시 그린다 (입력 중인 제품 칸은 그대로) */
+  function rcpBoxDraw(ri) {
+    const el = $(`.rcp-bx[data-ri="${ri}"]`), r = S.cmp && S.cmp.data.recipients[ri];
+    if (!el || !r) return;
+    el.outerHTML = boxHtml(r, ri);
+    boxBind($(`.rcp-bx[data-ri="${ri}"]`));
+    drawGuide();
+  }
+  function boxBind(scope) {
+    if (!scope) return;
+    $$('[data-bn]', scope).forEach(el => { el.onchange = () => { const ri = +el.dataset.bn, r = S.cmp.data.recipients[ri]; r.boxes = String(Math.min(BOX_MAX, Math.max(1, intQ(el.value) || 1))); boxFix(r, true); rcpBoxDraw(ri); }; });
+    $$('[data-bq]', scope).forEach(el => { el.onchange = () => { const ri = +el.closest('.rcp-bx').dataset.ri, r = S.cmp.data.recipients[ri]; boxFix(r); r.boxQty[+el.dataset.bq][+el.dataset.bj] = intQ(el.value); r.boxEdited = true; rcpBoxDraw(ri); }; });
+  }
   /** v0.36 사후 협조: 결재가 다 끝난 뒤 확인만 하는 협조 칸(잠금 아닌 '협조', 출고요청서 제외) */
   const coopRow = (g, r) => !!g.coopAfter && r.label === '협조' && r.locked !== 'Y';
   const coopG = (g, rows) => rows.length > 0 && rows.every(r => coopRow(g, r));
@@ -1467,6 +1533,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
         const n = (d.recipients || []).length > 1 ? ' ' + (i + 1) : '';
         add('받는 사람' + n, has(r.rname) && has(r.phone) && has(r.addr), `.rcp[data-ri="${i}"] [data-rp=${!has(r.rname) ? 'rname' : !has(r.phone) ? 'phone' : 'addr'}]`);
         add('제품' + n, (r.items || []).some(it => has(it.name)), `.rcp[data-ri="${i}"] [data-ip=name]`);
+        if (isBulkCat(d) && intQ(r.boxes) > 1) { const be = boxErr(r); add('송장 ' + intQ(r.boxes) + '개 나누기' + n + (be ? ' (' + be + ')' : ''), !be, `.rcp-bx[data-ri="${i}"]`); } // v0.42
       });
       add('출고 희망일', has(d.shipDate), '[data-k=shipDate]');
     } else {
@@ -1563,7 +1630,8 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     $$('[data-rp]', box).forEach(el => { el.oninput = () => { S.cmp.data.recipients[+el.closest('.rcp').dataset.ri][el.dataset.rp] = el.value; }; });
     // v0.18.4 내 주소록에서 고르면 이름·연락처·주소를 채운다
     $$('.rcp-pick', box).forEach(el => { el.onchange = () => { const v = el.value, ri = +el.dataset.ri; el.value = ''; if (!v) return; if (v === 'm') return addrManage(); const a = S.boot.addrs || {}, x = v[0] === 's' ? (a.saved || [])[+v.slice(1)] : (a.recent || [])[+v.slice(1)]; if (!x) return; Object.assign(S.cmp.data.recipients[ri], { rname: x.rname, phone: x.phone, addr: x.addr }); drawFields(); toast((x.label || x.rname) + ' 주소를 넣었어요'); }; });
-    $$('[data-ip]', box).forEach(el => { el.oninput = el.onchange = () => { S.cmp.data.recipients[+el.closest('.rcp').dataset.ri].items[+el.closest('.rcp-it').dataset.ii][el.dataset.ip] = el.value; }; });
+    $$('[data-ip]', box).forEach(el => { el.oninput = el.onchange = () => { const ri = +el.closest('.rcp').dataset.ri, r = S.cmp.data.recipients[ri]; r.items[+el.closest('.rcp-it').dataset.ii][el.dataset.ip] = el.value; const sig = JSON.stringify((r.items || []).map(i => [i.name, i.qty])); if (isBulkCat(S.cmp.data) && intQ(r.boxes) > 1 && r._sig !== sig) { r._sig = sig; boxFix(r, true); rcpBoxDraw(ri); } }; }); // 값이 그대로면(입력 뒤 change) 다시 그리지 않음 = 송장 칸 클릭이 안 끊김
+    $$('.rcp-bx', box).forEach(boxBind); // v0.42 대량납품 송장 수량
     drawGuide();
     drawPayTotal();
     usrTot();
@@ -1756,7 +1824,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
         ${rc.map((r, ri) => `<div class="rcp" data-ri="${ri}"><div class="rcp-h"><b>받는 사람 ${ri + 1}</b><span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end">${addrPicker(ri)}<button type="button" class="btn sm" data-a="addr-save" data-ri="${ri}" title="이 받는 사람을 자주 보내는 곳에 저장 (나만 보임)">☆ 자주 보내는 곳 저장</button>${rc.length > 1 ? `<button type="button" class="ic" data-a="rcp-del" data-ri="${ri}" aria-label="받는 사람 삭제">${icon('x')}</button>` : ''}</span></div>
           <div class="rcp-line"><input data-rp="rname" placeholder="받는 사람" value="${esc(r.rname)}"><input data-rp="phone" inputmode="tel" placeholder="연락처 (010-0000-0000)" value="${esc(r.phone)}"><input data-rp="addr" placeholder="주소 (상세주소까지)" value="${esc(r.addr)}"></div>
           <div class="rcp-items">${(r.items || []).map((it, ii) => `<div class="rcp-it" data-ii="${ii}">${shipProdPicker(it.name)}<input data-ip="qty" class="q" inputmode="numeric" placeholder="수량" value="${esc(it.qty)}"><button type="button" class="ic" data-a="rcp-item-del" data-ri="${ri}" data-ii="${ii}" aria-label="제품 삭제">${icon('x')}</button></div>`).join('')}
-            <button type="button" class="btn sm rcp-item-add" data-a="rcp-item-add" data-ri="${ri}">+ ${esc(r.rname || '이 사람')}에게 제품 추가</button></div></div>`).join('')}
+            <button type="button" class="btn sm rcp-item-add" data-a="rcp-item-add" data-ri="${ri}">+ ${esc(r.rname || '이 사람')}에게 제품 추가</button></div>${isBulkCat(S.cmp.data) ? boxHtml(r, ri) : ''}</div>`).join('')}
         <button type="button" class="btn" data-a="rcp-add">+ 새로운 받는 사람 추가</button></div>`;
     }
     if (fd.type === 'docref') {
@@ -1873,7 +1941,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
       if (fd.type === 'table' && Array.isArray(data[fd.key])) data[fd.key] = data[fd.key].filter(r => Object.values(r).some(v => String(v || '').trim()));
       if (fd.type === 'payees' && Array.isArray(data[fd.key])) data[fd.key] = data[fd.key].map((r, i) => Object.assign({}, r, { wdAll: undefined, cardAll: undefined, amount: String(r.amount || '').replace(/[^\d.]/g, ''), files: S.cmp.files.filter(x => x.row === i && (x.fileId || x.url)).map(x => x.name),
         later: r.later && r.evidence && r.evidence !== '증빙없음' && (r.lateDone || !S.cmp.files.some(x => x.row === i && (x.fileId || x.url))) ? true : undefined })); // v0.29 후발행 (첨부를 올렸으면 자동으로 해제)
-      if (fd.type === 'recipients' && Array.isArray(data[fd.key])) data[fd.key] = data[fd.key].map(r => ({ rname: String(r.rname || '').trim(), phone: String(r.phone || '').trim(), addr: String(r.addr || '').trim(), items: (r.items || []).filter(i => String(i.name || '').trim()).map(i => ({ name: String(i.name).trim(), qty: String(i.qty || '1').replace(/[^\d]/g, '') || '1' })) })).filter(r => r.rname || r.phone || r.addr || r.items.length);
+      if (fd.type === 'recipients' && Array.isArray(data[fd.key])) { const bulk = isBulkCat(data); data[fd.key] = data[fd.key].map(r => { const keep = (r.items || []).map((i, j) => String(i.name || '').trim() ? j : -1).filter(j => j >= 0); const o = { rname: String(r.rname || '').trim(), phone: String(r.phone || '').trim(), addr: String(r.addr || '').trim(), items: keep.map(j => ({ name: String(r.items[j].name).trim(), qty: String(r.items[j].qty || '1').replace(/[^\d]/g, '') || '1' })) }; const nb = intQ(r.boxes); if (bulk && nb > 1) { o.boxes = String(nb); if (Array.isArray(r.boxQty)) o.boxQty = r.boxQty.map(row => keep.map(j => intQ(row[j]))); } return o; }).filter(r => r.rname || r.phone || r.addr || r.items.length); } // v0.42 송장 나누기 유지
     });
     // v0.14.1 위 칸 출금계좌 = 첫 계좌이체·해외이체 줄의 출금계좌 (서버·비용 시트 호환)
     if (Array.isArray(data.payees) && 'wdAcct' in data) { const xr = data.payees.find(r => /^계좌이체|해외이체/.test(r.method) && r.wd); data.wdAcct = xr ? xr.wd : ''; }
@@ -2995,6 +3063,8 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
       if (a) { S.boot.addrs = a; drawFields(); toast('자주 보내는 곳에 저장했어요'); }
     },
     'rcp-del': b => { S.cmp.data.recipients.splice(+b.dataset.ri, 1); drawFields(); },
+    'bx-n': b => { const ri = +b.dataset.ri, r = S.cmp.data.recipients[ri]; r.boxes = String(Math.min(BOX_MAX, Math.max(1, (intQ(r.boxes) || 1) + Number(b.dataset.d)))); boxFix(r, true); rcpBoxDraw(ri); },
+    'bx-even': b => { const ri = +b.dataset.ri; boxFix(S.cmp.data.recipients[ri], true); rcpBoxDraw(ri); toast('송장마다 고르게 다시 나눴어요'); },
     'rcp-item-add': b => { const ri = +b.dataset.ri; S.cmp.data.recipients[ri].items.push({ name: '', qty: '1' }); drawFields(); const e = $$('[data-ip=name]', $$('.rcp')[ri]); if (e.length) e[e.length - 1].focus(); },
     'rcp-item-del': b => { const r = S.cmp.data.recipients[+b.dataset.ri]; if (r.items.length > 1) r.items.splice(+b.dataset.ii, 1); else r.items = [{ name: '', qty: '1' }]; drawFields(); },
     ulog: b => { const bx = $('#leftbox'); if (bx) bx.open = true; drawUserLog(b.dataset.e || ''); },

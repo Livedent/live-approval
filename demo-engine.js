@@ -41,7 +41,7 @@ var ROUTES = {
   payMasterCreate: function (d, c) { return PayMaster.create(d, c); },
   payMasterLink: function (d, c) { return PayMaster.link(d, c); },
   payMasterShare: function (d, c) { return PayMaster.share(d, c); },
-  formsUpgrade: function (d, c) { if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다'); var r = upgradeForms14_(); var r22 = upgradeForms22_(); var r23 = upgradeCert23_(); Db.flush(); return { forms14: r, forms22: r22, forms23: r23 }; },
+  formsUpgrade: function (d, c) { if (!Org.has(c.user, 'admin')) throw err_('forbidden', '최고관리자만 할 수 있습니다'); var r = upgradeForms14_(); var r22 = upgradeForms22_(); var r23 = upgradeCert23_(); var shpBulk = Ship.ensureForm(); Db.flush(); return { forms14: r, forms22: r22, forms23: r23, shpBulk: shpBulk }; },
   sealUpload: function (d, c) { return Cert.sealUpload(d, c); },
   hrList: function (d, c) { return Cert.hrList(d, c); },
   hrSet: function (d, c) { return Cert.hrSet(d, c); },
@@ -1483,22 +1483,96 @@ var Ship = (function () {
   function clean(v) { return String(v == null ? '' : v).replace(/\s+/g, ' ').trim(); }
   function qtyOf(v) { var n = Number(String(v == null ? '' : v).replace(/[^\d.]/g, '')); return isNaN(n) || n <= 0 ? clean(v) : n; }
 
+  // ---------- v0.42 대량납품(송장수량추가가능) (2026-12-23 사용자 요청) ----------
+  // 출고 목적이 대량납품이면 받는 사람마다 송장 수(boxes)를 정하고, 제품 수량을 송장별로 나눈다(boxQty[송장][제품]).
+  // 발송리스트에는 송장마다 받는 사람 이름 뒤에 ' (1/4)'를 붙여 줄을 따로 쓴다 → 이지어드민 합포(이름·연락처·주소가 같으면 한 송장)가
+  // 송장마다 갈라져 송장이 N장 나온다. 퀵·화물·차량(송장 없음)은 나누지 않는다.
+  var BULK = '대량납품(송장수량추가가능)', BOX_MAX = 100;
+  var BULK_PH = '예: 납품처·PO번호 (○○몰 1,000개, 송장 나눠서 출고)';
+  function isBulk(data) { return /^대량납품/.test(clean((data || {}).category)); }
+  function catShort(v) { return clean(String(v == null ? '' : v).replace(/\s*\(송장수량추가가능\)/, '')); }
+  function intOf(v) { var n = Number(String(v == null ? '' : v).replace(/[^\d]/g, '')); return isNaN(n) ? 0 : n; }
+  /** 제품마다 송장 n개에 고르게 나눈다. 나머지는 이어서 돌아가며 넣어 송장끼리 총수량 차이가 1을 넘지 않는다 */
+  function splitEven(items, n) {
+    var out = [], k, off = 0;
+    for (k = 0; k < n; k++) out.push(items.map(function () { return 0; }));
+    items.forEach(function (it, j) {
+      var q = intOf(it.qty), base = Math.floor(q / n), rem = q % n;
+      for (k = 0; k < n; k++) out[k][j] = base;
+      for (k = 0; k < rem; k++) out[(off + k) % n][j] += 1;
+      off = (off + rem) % n;
+    });
+    return out;
+  }
+  function boxShapeOk(bq, n, m) { return Array.isArray(bq) && bq.length === n && bq.every(function (row) { return Array.isArray(row) && row.length === m; }); }
+  /** 상신·수정 검사: 송장 수 ≤ 제품 총수량, 제품별 송장 합계 = 수량, 빈 송장 없음 */
+  function validate(data) {
+    var errs = [];
+    if (!isBulk(data)) return errs;
+    (data.recipients || []).forEach(function (r, i) {
+      var nb = intOf(r.boxes); if (nb <= 1) return;
+      var who = '받는 사람 ' + (i + 1) + (r.rname ? '(' + r.rname + ')' : '');
+      if (nb > BOX_MAX) { errs.push(who + ' 송장 수(최대 ' + BOX_MAX + '개)'); return; }
+      var tot = 0; (r.items || []).forEach(function (it) { tot += intOf(it.qty); });
+      if (nb > tot) { errs.push(who + ' 송장 수(' + nb + '개)가 제품 총수량(' + tot + '개)보다 많아요'); return; }
+      var bq = r.boxQty || [];
+      (r.items || []).forEach(function (it, j) { var s = 0; bq.forEach(function (row) { s += intOf(row[j]); }); if (s !== intOf(it.qty)) errs.push(who + ' ' + it.name + ' 송장별 수량 합계(' + s + ')가 제품 수량(' + intOf(it.qty) + ')과 달라요'); });
+      bq.forEach(function (row, k) { var s = 0; row.forEach(function (x) { s += intOf(x); }); if (!s) errs.push(who + ' 송장 ' + (k + 1) + '에 넣은 제품이 없어요'); });
+    });
+    return errs;
+  }
+  /** DB Forms의 출고요청서 '출고 목적'에 대량납품을 넣는다 (여러 번 실행해도 안전) */
+  function ensureForm() {
+    var f = Db.one('Forms', 'formId', 'SHP'); if (!f) return false;
+    var fs = JSON.parse(JSON.stringify(f.fields || [])), changed = false;
+    fs.forEach(function (x) {
+      if (x.key === 'category' && Array.isArray(x.options) && x.options.indexOf(BULK) < 0) {
+        var at = x.options.indexOf('올리브영·쿠팡 납품');
+        x.options.splice(at >= 0 ? at + 1 : Math.max(0, x.options.length - 1), 0, BULK); changed = true;
+      }
+      if (x.key === 'reason' && x.phBy && !x.phBy[BULK]) { x.phBy[BULK] = BULK_PH; changed = true; }
+    });
+    if (changed) Db.update('Forms', f, { fields: fs });
+    return changed;
+  }
+
   /** 문서 내용 -> 시트 줄들 (구분·요청사항은 문서 단위, 나머지는 표 한 줄마다) */
   function linesOf(d) {
-    var data = d.data || {}, cat = clean(data.category), reason = clean(data.reason);
+    var data = d.data || {}, cat = catShort(data.category), reason = clean(data.reason);
     var gubun = reason ? (cat ? cat + '(' + reason + ')' : reason) : cat;
     var note = clean(data.note), when = clean(data.shipDate);
     if (when) note = (note ? note + ' ' : '') + '[출고희망 ' + when + ']';
     var prods = products(), byName = {}, byCode = {}, out = [];
     prods.forEach(function (p) { byName[p.name] = p; if (p.code) byCode[p.code] = p; });
-    (data.items || []).forEach(function (r) {
-      if (!r || !clean(r.name)) return;
-      var base = { qty: qtyOf(r.qty), rname: clean(r.rname), phone: clean(r.phone), addr: clean(r.addr), note: note, gubun: gubun };
-      var p = byName[clean(r.name)], code = p ? p.code : '';
+    function pushLine(base, name) {
+      var p = byName[clean(name)], code = p ? p.code : '';
       if (code && code.indexOf('+') >= 0) {
         // 세트 품목: 구성품마다 한 줄씩, 각자 품번을 단다
         code.split('+').forEach(function (c) { var part = byCode[c]; out.push(Object.assign({}, base, { name: part ? part.name : c, code: c })); });
-      } else out.push(Object.assign({}, base, { name: clean(r.name), code: code }));
+      } else out.push(Object.assign({}, base, { name: clean(name), code: code }));
+    }
+    // v0.42 대량납품: 송장마다 이름 뒤 (k/N)를 붙여 따로 쓴다 (택배만. 퀵·용차는 송장이 없어 나누지 않음)
+    var split = isBulk(data) && !isDirect(d) && Array.isArray(data.recipients) && data.recipients.some(function (r) { return intOf(r.boxes) > 1 && boxShapeOk(r.boxQty, intOf(r.boxes), (r.items || []).length); });
+    if (split) {
+      data.recipients.forEach(function (r) {
+        var nb = intOf(r.boxes), base0 = { rname: clean(r.rname), phone: clean(r.phone), addr: clean(r.addr), note: note, gubun: gubun };
+        if (!(nb > 1 && boxShapeOk(r.boxQty, nb, (r.items || []).length))) {
+          (r.items || []).forEach(function (it) { if (it && clean(it.name)) pushLine(Object.assign({}, base0, { qty: qtyOf(it.qty) }), it.name); });
+          return;
+        }
+        r.boxQty.forEach(function (row, k) {
+          var tag = (k + 1) + '/' + nb;
+          (r.items || []).forEach(function (it, j) {
+            var q = intOf(row[j]); if (!q || !it || !clean(it.name)) return;
+            pushLine(Object.assign({}, base0, { qty: q, rname: base0.rname + ' (' + tag + ')', note: (note ? note + ' ' : '') + '[대량납품 송장 ' + tag + ']' }), it.name);
+          });
+        });
+      });
+      return out;
+    }
+    (data.items || []).forEach(function (r) {
+      if (!r || !clean(r.name)) return;
+      pushLine({ qty: qtyOf(r.qty), rname: clean(r.rname), phone: clean(r.phone), addr: clean(r.addr), note: note, gubun: gubun }, r.name);
     });
     return out;
   }
@@ -1739,7 +1813,7 @@ var Ship = (function () {
     lines.push('상신자: ' + (d.authorName || (who && who.name) || d.author) + (d.team ? ' (' + d.team + ')' : ''));
     lines.push('출고 목적: ' + (data.category || '-') + (String(data.reason || '').trim() ? ' / ' + clean(data.reason) : ''));
     lines.push('받는 곳 ' + rc.length + '곳');
-    rc.slice(0, 10).forEach(function (r) { lines.push('- ' + (r.rname || '-') + ': ' + r.items.map(function (i) { return i.name + ' ×' + i.qty; }).join(', ')); });
+    rc.slice(0, 10).forEach(function (r) { lines.push('- ' + (r.rname || '-') + ': ' + r.items.map(function (i) { return i.name + ' ×' + i.qty; }).join(', ') + (isBulk(data) && intOf(r.boxes) > 1 ? ' (송장 ' + intOf(r.boxes) + '개로 나눔)' : '')); });
     if (rc.length > 10) lines.push('- 외 ' + (rc.length - 10) + '곳');
     lines.push('발송: ' + (data.method || '-') + ' / 출고 희망일 ' + (data.shipDate || '-'));
     if (String(data.note || '').trim()) lines.push('배송 요청: ' + clean(data.note));
@@ -1788,8 +1862,15 @@ var Ship = (function () {
   function normalize(data) {
     function s(v) { return String(v == null ? '' : v).trim(); }
     if (Array.isArray(data.recipients)) {
+      var bulk = isBulk(data);
       data.recipients = data.recipients.map(function (r) {
-        return { rname: s(r && r.rname), phone: s(r && r.phone), addr: s(r && r.addr), items: ((r && r.items) || []).filter(function (i) { return i && s(i.name); }).map(function (i) { return { name: s(i.name), qty: s(i.qty) || '1' }; }) };
+        var o = { rname: s(r && r.rname), phone: s(r && r.phone), addr: s(r && r.addr), items: ((r && r.items) || []).filter(function (i) { return i && s(i.name); }).map(function (i) { return { name: s(i.name), qty: s(i.qty) || '1' }; }) };
+        var nb = intOf(r && r.boxes);
+        if (bulk && nb > 1) { // v0.42 대량납품 송장 나누기 (모양이 안 맞으면 고르게 다시 나눔)
+          o.boxes = String(nb);
+          if (nb <= BOX_MAX) o.boxQty = boxShapeOk(r.boxQty, nb, o.items.length) ? r.boxQty.map(function (row) { return row.map(intOf); }) : splitEven(o.items, nb);
+        }
+        return o;
       }).filter(function (r) { return r.rname || r.phone || r.addr || r.items.length; });
       var flat = [];
       data.recipients.forEach(function (r) { r.items.forEach(function (i) { flat.push({ name: i.name, qty: i.qty, rname: r.rname, phone: r.phone, addr: r.addr }); }); });
@@ -1808,10 +1889,10 @@ var Ship = (function () {
   }
   /** 제목은 사람이 쓰지 않고 내용으로 자동 만든다 */
   function title(data) {
-    var rc = data.recipients || [], first = rc.length ? rc[0].rname : '', n = rc.length, kinds = {};
-    rc.forEach(function (r) { r.items.forEach(function (i) { kinds[i.name] = 1; }); });
+    var rc = data.recipients || [], first = rc.length ? rc[0].rname : '', n = rc.length, kinds = {}, boxes = 0;
+    rc.forEach(function (r) { r.items.forEach(function (i) { kinds[i.name] = 1; }); boxes += Math.max(1, intOf(r.boxes)); });
     var why = String(data.reason || '').trim();
-    return ('[출고] ' + (data.category || '출고') + (why ? ' - ' + why : '') + (first ? ' · ' + first + (n > 1 ? ' 외 ' + (n - 1) + '명' : '') : '') + ' · 제품 ' + Object.keys(kinds).length + '종').slice(0, 200);
+    return ('[출고] ' + (catShort(data.category) || '출고') + (why ? ' - ' + why : '') + (first ? ' · ' + first + (n > 1 ? ' 외 ' + (n - 1) + '명' : '') : '') + ' · 제품 ' + Object.keys(kinds).length + '종' + (isBulk(data) && boxes > n ? ' · 송장 ' + boxes + '개' : '')).slice(0, 200);
   }
 
   // ---------- v0.18.4 내 주소록 (정지윤 요청): 자주 보내는 곳(직접 저장) + 최근 보낸 곳(내가 올린 출고요청서에서 자동) ----------
@@ -1882,7 +1963,7 @@ var Ship = (function () {
     mine.forEach(function (r) { if (keys[addrKey(r)]) Db.update('MyAddrs', r, { uses: (Number(r.uses) || 0) + 1, updatedAt: nowIso_() }); });
   }
 
-  return { addrs: addrs, addrSave: addrSave, addrDelete: addrDelete, products: products, productNames: productNames, setGuideHook: function (f) { guideHook = f; }, normalize: normalize, title: title, flowText: flowText, flowDone: flowDone, flowTest: flowTest, setFlowHook: function (f) { flowHook = f; }, onEvent: onEvent, check: check, resync: resync, cleanClosed: cleanClosed, linesOf: linesOf, ecSync: ecSync, isDirect: isDirect, _hook: function (f) { sheetHook = f; }, _ecHook: function (f) { ecHook = f; } };
+  return { BULK: BULK, isBulk: isBulk, splitEven: splitEven, validate: validate, ensureForm: ensureForm, addrs: addrs, addrSave: addrSave, addrDelete: addrDelete, products: products, productNames: productNames, setGuideHook: function (f) { guideHook = f; }, normalize: normalize, title: title, flowText: flowText, flowDone: flowDone, flowTest: flowTest, setFlowHook: function (f) { flowHook = f; }, onEvent: onEvent, check: check, resync: resync, cleanClosed: cleanClosed, linesOf: linesOf, ecSync: ecSync, isDirect: isDirect, _hook: function (f) { sheetHook = f; }, _ecHook: function (f) { ecHook = f; } };
 })();
 
 // ===== Drives.gs =====
@@ -2879,6 +2960,7 @@ var Engine = (function () {
       if (!empty && (fd.type === 'money' || fd.type === 'number') && num(v) === '') errs.push(fd.label + '(숫자)');
     });
     if (f.formId === 'SHP') (data.recipients || []).forEach(function (r, i) { if (!(r.items || []).length) errs.push('받는 사람 ' + (i + 1) + '의 제품'); });
+    if (f.formId === 'SHP') Ship.validate(data).forEach(function (e) { errs.push(e); }); // v0.42 대량납품 송장 나누기
     if (f.formId === 'PAY') {
       var pg = payGroup(data);
       (data.payRows || []).forEach(function (r, i) {
@@ -4657,6 +4739,7 @@ function setup() {
   }
   upgrade_();
   if (typeof Usr !== 'undefined') Usr.ensureForm(); // v0.41 미국법인 입금 요청서
+  if (typeof Ship !== 'undefined' && Ship.ensureForm) Ship.ensureForm(); // v0.42 출고 목적 '대량납품(송장수량추가가능)'
 
   // 5) 매일 09:00 트리거 (리마인드, 자동 승인)
   ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'dailyJob') ScriptApp.deleteTrigger(t); });
@@ -4991,8 +5074,8 @@ var EXP_TYPE_FIELD = { key: 'expType', label: '지출 유형 (업체 = 사업자
  */
 var SHP_GUIDE_SEQ = '출고 목적을 고르고, 받는 사람(이름·연락처·주소)을 한 줄로 적은 뒤 그 사람에게 보낼 제품을 고르세요. 사람을 추가하면 새 받는 곳, 같은 사람에게 제품을 더 보내려면 "제품 추가"를 누르세요. 결재선은 자동으로 정해져요: 담당 부서장 → 이재명·최정우 대표(동시, 누구나 먼저 결재) (기안자가 부서장이면 부서장 단계는 생략). 상신하면 발송리스트 시트에 "예정"으로 들어가고 최종 승인되면 "승인"으로 바뀝니다. 내용을 고칠 땐 시트가 아니라 이 문서의 "내용 수정"을 쓰세요.';
 var SHP_FIELDS = [
-  { key: 'category', label: '출고 목적', type: 'select', options: ['공구 샘플', '영업 샘플', '올리브영·쿠팡 납품', '해외 발송', 'AS 교환', '인플루언서', '기타'], required: true },
-  { key: 'reason', label: '구분 상세 (생략 가능)', type: 'text', phBy: { '공구 샘플': '예: 공구 셀러·기간 (포도마미, 12/9~12/11)', '영업 샘플': '예: 영업 대상·내용 (○○몰 입점 제안용)', '올리브영·쿠팡 납품': '예: B2B 출고 내용 (올리브영 정기 발주, PO번호·수량)', '해외 발송': '예: 발송 대상·내용 (에어포스트 입고분)', 'AS 교환': '예: 증상·접수 내용 (전동칫솔 방전불량)', '인플루언서': '예: 인스타 계정·협업 내용' }, ph: '공구명, B2B명, 출고처명 등' },
+  { key: 'category', label: '출고 목적', type: 'select', options: ['공구 샘플', '영업 샘플', '올리브영·쿠팡 납품', '대량납품(송장수량추가가능)', '해외 발송', 'AS 교환', '인플루언서', '기타'], required: true },
+  { key: 'reason', label: '구분 상세 (생략 가능)', type: 'text', phBy: { '공구 샘플': '예: 공구 셀러·기간 (포도마미, 12/9~12/11)', '영업 샘플': '예: 영업 대상·내용 (○○몰 입점 제안용)', '올리브영·쿠팡 납품': '예: B2B 출고 내용 (올리브영 정기 발주, PO번호·수량)', '대량납품(송장수량추가가능)': '예: 납품처·PO번호 (○○몰 1,000개, 송장 나눠서 출고)', '해외 발송': '예: 발송 대상·내용 (에어포스트 입고분)', 'AS 교환': '예: 증상·접수 내용 (전동칫솔 방전불량)', '인플루언서': '예: 인스타 계정·협업 내용' }, ph: '공구명, B2B명, 출고처명 등' },
   { key: 'recipients', label: '받는 사람 · 연락처 · 주소 / 제품', type: 'recipients', required: true },
   { key: 'note', label: '배송 요청사항 (생략 가능)', type: 'text' },
   { key: 'method', label: '발송 방법', type: 'select', options: ['택배', '화물·차량', '퀵', '직접 전달'], required: true, def: '택배' },

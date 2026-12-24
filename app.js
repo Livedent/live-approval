@@ -377,7 +377,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     if (S.ft) ch.push(['ft', '부서: ' + ((S.boot.teams.find(t => t.teamId === S.ft) || {}).name || '')]);
     if (S.fst) ch.push(['fst', '상태: ' + (ST[S.fst] || S.fst)]);
     if (S.fb) ch.push(['fb', '결제 사업장: ' + S.fb]);
-    return ch.length ? `<div class="fchips">${ch.map(([k, l]) => `<span class="fchip">${esc(l)}<button type="button" data-a="f-del" data-k="${k}" aria-label="빼기">${icon('x')}</button></span>`).join('')}<button type="button" class="link" data-a="f-reset">필터 모두 지우기</button></div>` : '';
+    return ch.length ? `<div class="fchips">${ch.map(([k, l]) => `<span class="fchip">${esc(l)}<button type="button" data-a="flt-del" data-k="${k}" aria-label="빼기">${icon('x')}</button></span>`).join('')}<button type="button" class="link" data-a="f-reset">필터 모두 지우기</button></div>` : '';
   }
   /** 대시보드 위 '문서 찾기' 바 */
   // 문서 찾기 부서 목록: 전체 열람(최고관리자·대표·재무·인사)은 모든 사업장, 그 외는 내 사업장 부서만. 결과는 서버 canView 로 한 번 더 거른다
@@ -751,6 +751,14 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     if (!g) return;
     afterAct(g, g.doc.status === 'done' ? '모든 업체 이체 완료 · 협조까지 끝났어요' : ids.length + '곳 이체 완료 (' + pd + ')');
   }
+  // v0.43 상신한 문서의 첨부 삭제 안내 (기안자에게만): 결재 전이면 [수정]으로, 아니면 왜 못 지우는지와 다시 올리는 방법
+  function attLockHint(d, c) {
+    if (!c || !S.boot || !S.boot.me || d.author !== S.boot.me.email || d.status === 'draft' || d.source === 'sample' || d.source === 'legacy') return '';
+    const m = c.preEdit ? '첨부를 지우거나 바꾸려면 위 [수정 (결재 전)]을 누르세요. 첨부의 X로 바로 지우고 [수정 저장]하면 됩니다. 아무도 결재하기 전까지만 가능해요.'
+      : d.status === 'progress' ? (/^(SHP|B2B|INB)$/.test(d.formId) ? '상신한 이 서식은 첨부를 지울 수 없어요. 잘못 올린 파일이 있으면 [더보기 → 회수] 후 [복제해서 작성]으로 다시 올려 주세요.' : '이미 결재한 사람이 있어 첨부를 지울 수 없어요 (결재한 내용을 바꾸지 않도록 막아 둠). 잘못 올린 파일이 있으면 [더보기 → 회수] 후 [복제해서 작성]으로 다시 올려 주세요.')
+      : '결재가 끝난(완료·반려·회수) 문서라 첨부를 지울 수 없어요 (결재 기록 보존). 다시 올리려면 [더보기 → 복제해서 작성]을 쓰세요.';
+    return `<p class="hint att-lock">${esc(m)}</p>`;
+  }
   function docHtml(g, ro) {
     const d = g.doc, c = ro ? {} : g.can, f = g.form;
     if (d.formId === 'INB' && d.data && d.data.warn) d.data.warn = inbWarn(d.data.warn); // v0.40 예전 안내(품번 확인 화면·자동 읽기) 문구 정리
@@ -805,7 +813,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
         ${d.source === 'legacy' ? `<p class="hint">마이라이브에서 <b>복사</b>한 문서입니다 (원본 번호 ${esc(d.legacyNo)}). 이전 기록이라 결재·알림·대시보드 통계에는 포함되지 않아요. 원본 첨부파일은 마이라이브에 있습니다.</p>` : ''}
         ${d.source === 'sample' ? '<p class="hint">작성 참고용 예시 문서입니다. 마이라이브 실제 문서를 정리했고 개인정보(연락처·주소·계좌 등)는 가렸어요. 위 "이 예시로 새 문서 작성"을 누르면 내용이 복사된 새 문서가 열려요.</p>' : ''}
         ${d.formId === 'SHP' && d.docNo && d.source !== 'sample' ? '<p class="hint">발송리스트 시트에 이 문서번호로 입력됩니다 (상신 = 예정, 최종 승인 = 승인). 내용을 고칠 때는 위 "내용 수정"을 쓰세요.</p>' : ''}
-        ${files ? `<h4>첨부 ${d.files.length}</h4><div class="files">${files}</div>` : ''}
+        ${files ? `<h4>첨부 ${d.files.length}</h4><div class="files">${files}</div>${attLockHint(d, ro ? null : c)}` : ''}
         ${d.pdfFileId ? `<h4>보관 문서</h4><div class="file">${icon('file')}<span>${esc(d.docNo)}.pdf</span><button class="btn sm" data-a="pv" data-f="${esc(d.pdfFileId)}" data-doc="${esc(d.docId)}">미리보기</button><button class="btn sm" data-a="dl" data-f="${esc(d.pdfFileId)}" data-doc="${esc(d.docId)}">받기</button></div>` : ''}
         ${d.status !== 'draft' ? `<h4>댓글 ${g.comments.length}</h4>${g.comments.map(x => `<div class="cmt"><b>${esc(x.authorName)}</b><small>${dtm(x.at)}</small><div>${cmtText(x.text)}</div></div>`).join('')}
           ${c.comment && !ro ? cmtToHtml(g) : ''}${c.comment ? `<div class="cmt-in"><textarea id="cmt" rows="1" placeholder="댓글 입력"></textarea>${c.lateAttach ? `<button class="btn sm" data-a="late-cmt" title="후발행 증빙(세금계산서 등)을 댓글과 함께 첨부">${icon('clip')} 증빙 첨부</button>` : ''}<button class="btn sm" data-a="comment">등록</button></div>` : ''}` : ''}
@@ -2904,7 +2912,14 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
       const r = await run(() => api('attachFolderSave', { folder: f }), b);
       if (r) { toast('"' + r.name + '" 폴더로 지정했습니다. 부서 폴더 ' + r.made + '개를 새로 만들었어요'); await orgBoot(); renderOrg('settings'); }
     },
-    'f-del': b => { S.cmp.files.splice(+b.dataset.i, 1); drawFiles(); },
+    // v0.43 첨부 X = 바로 삭제 (새 작성·임시저장 이어서 작성·결재 전 수정). 전에는 목록 필터 칩 버튼도 'f-del'이라 이 동작이 덮어써져 X가 안 먹었음 (12/24 오미리 과장 제보) → 필터 칩은 'flt-del'
+    'f-del': b => {
+      const c = S.cmp, i = +b.dataset.i, x = c && c.files[i];
+      if (!x) return;
+      if (x.uploading) return toast('파일을 올리는 중이라 아직 지울 수 없어요. 다 올라간 뒤 X를 눌러 주세요', true);
+      c.files.splice(i, 1); drawFiles(); if (x.row != null && $('#c-files')) drawFields();
+      toast('첨부에서 뺐어요: ' + x.name + (c.editing ? ' · [수정 저장]을 눌러야 문서에 반영돼요' : c.docId ? ' · 임시저장하거나 상신하면 반영돼요' : ''));
+    },
     'py-add': () => { S.cmp.data.payees.push(newPayee()); drawFields(); const e = $$('[data-pk=method]'); if (e.length) e[e.length - 1].focus(); },
     'biz-set': b => setBiz(b.dataset.v),
     'biz-open': () => { S.cmp.bizOpen = true; drawFields(); const s = $('#c-biz-sel'); if (s) { s.focus(); try { s.showPicker(); } catch (e) { /* 무시 */ } } },
@@ -2913,7 +2928,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     'st-prev': () => stepGo((S.cmp.step || 1) - 1),
     'st-next': () => stepGo((S.cmp.step || 1) + 1),
     mfilt: b => b.closest('.tools').classList.toggle('open'),
-    'f-del': b => { const k = b.dataset.k; if (k === 'per') { S.per = ''; S.from = ''; S.to = ''; } else if (k === 'fo') { S.fo = ''; S.ft = ''; } else S[k] = ''; loadList(); },
+    'flt-del': b => { const k = b.dataset.k; if (k === 'per') { S.per = ''; S.from = ''; S.to = ''; } else if (k === 'fo') { S.fo = ''; S.ft = ''; } else S[k] = ''; loadList(); },
     'f-reset': () => { resetF(); loadList(); },
     'ck-go': b => { const it = ($('#c-check')._list || [])[+b.dataset.i]; if (!it || !it.sel) return; const e = $(it.sel); if (!e) return; const es = e.closest('[data-st]'); if (es && S.cmp && $('#sheet').classList.contains('stepper') && +es.dataset.st !== S.cmp.step) { S.cmp.step = +es.dataset.st; stepTag(); } e.scrollIntoView({ block: 'center', behavior: 'smooth' }); setTimeout(() => { if (e.focus) e.focus(); if (it.caret >= 0 && e.setSelectionRange) try { e.setSelectionRange(it.caret, it.caret); } catch (_) {} e.classList.add('flash'); setTimeout(() => e.classList.remove('flash'), 1200); }, 250); },
     'xl-save': async () => {

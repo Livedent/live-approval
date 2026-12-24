@@ -16,6 +16,7 @@
   Sheet.prototype.appendRow = function (r) { this.data.push(r.map(norm)); return this; };
   Sheet.prototype.setFrozenRows = function () { return this; };
   Sheet.prototype.getRange = function (row, col, nr, nc) { return new Range(this, row, col, nr || 1, nc || 1); };
+  Sheet.prototype.getDataRange = function () { return new Range(this, 1, 1, Math.max(1, this.getLastRow()), Math.max(1, this.getLastColumn())); };
   function norm(v) { return typeof v === 'string' && v.charAt(0) === "'" ? v.slice(1) : v; }
   function Range(s, r, c, nr, nc) { this.s = s; this.r = r; this.c = c; this.nr = nr; this.nc = nc; }
   Range.prototype.getValues = function () {
@@ -50,7 +51,8 @@
   var books = {};
   G.SpreadsheetApp = {
     create: function (n) { var b = new Book(n); books[b.id] = b; files[b.id] = { moveTo: function () {} }; return b; },
-    openById: function (i) { if (!books[i]) throw new Error('no book ' + i); return books[i]; }
+    openById: function (i) { if (!books[i]) throw new Error('no book ' + i); return books[i]; },
+    flush: function () {}
   };
 
   // ---------- Drive ----------
@@ -129,13 +131,13 @@
     return { getProperty: function (k) { return props[k] || null; }, setProperty: function (k, v) { props[k] = String(v); } };
   } };
   var cache = {};
-  G.CacheService = { getScriptCache: function () { return { get: function (k) { return cache[k] || null; }, put: function (k, v) { cache[k] = v; }, getAll: function (ks) { var o = {}; ks.forEach(function (k) { if (cache[k] != null) o[k] = cache[k]; }); return o; }, putAll: function (o) { Object.keys(o).forEach(function (k) { cache[k] = o[k]; }); }, remove: function (k) { delete cache[k]; } }; } };
+  G.CacheService = { getScriptCache: function () { return { get: function (k) { return cache[k] || null; }, put: function (k, v) { cache[k] = v; }, getAll: function (ks) { var o = {}; ks.forEach(function (k) { if (cache[k] != null) o[k] = cache[k]; }); return o; }, putAll: function (o) { Object.keys(o).forEach(function (k) { cache[k] = o[k]; }); }, remove: function (k) { delete cache[k]; }, removeAll: function (ks) { ks.forEach(function (k) { delete cache[k]; }); } }; } };
   G.STUB_CACHE = cache;
   G.LockService = { getScriptLock: function () { return { waitLock: function () {}, tryLock: function () { return true; }, releaseLock: function () {} }; } };
   G.MAIL_OUTBOX = [];
-  G.MailApp = { sendEmail: function (o) { G.MAIL_OUTBOX.push({ to: o.to, subject: o.subject }); } };
+  G.MailApp = { sendEmail: function (o) { G.MAIL_OUTBOX.push({ to: o.to, subject: o.subject, htmlBody: o.htmlBody || o.body || '' }); } };
   G.Session = { getEffectiveUser: function () { return { getEmail: function () { return G.STUB_OWNER || 'admin@liveorals.com'; } }; } };
-  var trig = { timeBased: function () { return trig; }, everyDays: function () { return trig; }, everyMinutes: function () { return trig; }, everyHours: function () { return trig; }, atHour: function () { return trig; }, inTimezone: function () { return trig; }, create: function () { return trig; } };
+  var trig = { timeBased: function () { return trig; }, everyDays: function () { return trig; }, everyMinutes: function () { return trig; }, everyHours: function () { return trig; }, atHour: function () { return trig; }, inTimezone: function () { return trig; }, forSpreadsheet: function () { return trig; }, onChange: function () { return trig; }, onEdit: function () { return trig; }, create: function () { return trig; } };
   G.ScriptApp = { getProjectTriggers: function () { return []; }, deleteTrigger: function () {}, newTrigger: function () { return trig; } };
   G.ContentService = {
     MimeType: { JSON: 'json' },

@@ -1,4 +1,4 @@
-/* 라이브 전자결재 v0.19 · 상품 매핑 화면 (#/map) — 이지어드민 화면처럼 검색칸 + 표
+/* 라오 전자결재 v0.19 · 상품 매핑 화면 (#/map) — 이지어드민 화면처럼 검색칸 + 표
  * 이카운트 품목 ↔ 이지어드민 상품 ↔ 판매처 매칭을 한 곳에서 보고, 오류를 찾아 고치고, 새 매칭을 등록 요청한다.
  * 서버: server/ProdMap.gs (mapGet, mapLink, mapReqSave, mapReqSet, mapIgnore, mapImport)
  * app.js 가 window.LA 로 공통 도구(api, esc, toast, ask …)를 넘겨준다.

@@ -1,6 +1,6 @@
 {
-  "name": "라이브 전자결재",
-  "short_name": "전자결재",
+  "name": "라오 전자결재",
+  "short_name": "라오 전자결재",
   "start_url": "./#/dashboard",
   "scope": "./",
   "display": "browser",
@@ -8,7 +8,7 @@
   "theme_color": "#2f5bea",
   "lang": "ko",
   "icons": [
-    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
-    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+    { "src": "icon-192.png?v=2", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icon-512.png?v=2", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
   ]
 }

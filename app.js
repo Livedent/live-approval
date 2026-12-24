@@ -1,4 +1,4 @@
-/* 라이브 전자결재 v0.3 화면 (빌드 도구 없는 순수 JS)
+/* 라오 전자결재 v0.3 화면 (빌드 도구 없는 순수 JS)
  * 구성: 공통 도구 → API/로그인 → 틀(사이드·탭바) → 목록 → 문서 보기 → 작성 → 내 결재선·관리 → 클릭 처리
  * 서버 동작 이름은 server/Code.gs 의 ROUTES 와 같다.
  */
@@ -52,9 +52,11 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
   const DAY = 86400000;
   const isNew = (at, days) => at && (Date.now() - new Date(at).getTime()) < (days || 14) * DAY;
   const G = () => (S.boot && S.boot.guides) || { list: [], logs: [], canEdit: false };
+  /** v0.44 규칙·매뉴얼의 {재무담당}·{인사담당} = 지금 그 부서 담당자 이름 (입퇴사하면 자동으로 바뀜, 화면 표시만) */
+  const tk = s => String(s == null ? '' : s).replace(/\{(\S{1,6})담당\}/g, (m, k) => { const n = ((S.boot && S.boot.slotNames) || {})[k]; return n ? n : k + '팀 담당'; });
   function md(s) {
     const out = []; let ul = false;
-    String(s || '').split('\n').forEach(line => {
+    tk(s).split('\n').forEach(line => {
       let h = esc(line).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
       if (/^- /.test(line)) { if (!ul) { out.push('<ul>'); ul = true; } out.push('<li>' + h.slice(2) + '</li>'); return; }
       if (ul) { out.push('</ul>'); ul = false; }
@@ -200,14 +202,14 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
   function canSilent() {
     return !DEMO && !!CFG.CLIENT_ID && !!lastEmail() && !localStorage.getItem(NOAUTO) && Date.now() - Number(sessionStorage.getItem(SILENT) || 0) > 60000;
   }
-  const busy = msg => { app.innerHTML = `<div class="center"><div class="card login"><div class="logo">LIVE</div><div class="hgbig">${HOURGLASS}</div><p class="sub">${esc(msg || '로그인 중…')}<br>잠시만 기다려 주세요. 버튼을 다시 누르지 않아도 됩니다.</p></div></div>`; };
+  const busy = msg => { app.innerHTML = `<div class="center"><div class="card login"><div class="logo">LAO</div><div class="hgbig">${HOURGLASS}</div><p class="sub">${esc(msg || '로그인 중…')}<br>잠시만 기다려 주세요. 버튼을 다시 누르지 않아도 됩니다.</p></div></div>`; };
 
   // ---------- 로그인, 가입 ----------
   function loadScript(src) { return new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = no; document.head.appendChild(s); }); }
 
   function renderLogin(msg) {
-    const name = CFG.APP_NAME || '라이브 전자결재';
-    app.innerHTML = `<div class="center"><div class="card login"><div class="logo">LIVE</div><h1>${esc(name)}</h1>
+    const name = CFG.APP_NAME || '라오 전자결재';
+    app.innerHTML = `<div class="center"><div class="card login"><div class="logo">LAO</div><h1>${esc(name)}</h1>
       <p class="sub">회사 구글 계정(@liveorals.com, @liveliveh.com) 또는 지메일로 로그인하세요.<br>처음 로그인하면 최고관리자 승인 후 사용할 수 있어요.</p>
       ${DEMO ? demoWho() : `<div id="gbtn"><button class="btn pri" data-a="g-login">구글 계정으로 로그인</button></div>
       <p class="sub">처음 한 번만 구글에서 '허용'을 누르면 30일 동안 로그인이 유지돼요.<br><button class="link" data-a="g-pick">다른 구글 계정으로 로그인</button></p>`}${msg ? `<p class="err">${esc(msg)}</p>` : ''}
@@ -237,7 +239,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     };
   }
   function renderPending(u) {
-    app.innerHTML = `<div class="center"><div class="card login"><div class="logo">LIVE</div><h1>승인 대기 중</h1>
+    app.innerHTML = `<div class="center"><div class="card login"><div class="logo">LAO</div><h1>승인 대기 중</h1>
       <p class="sub">${esc(u.name)}님, 최고관리자 승인 후 사용할 수 있습니다.<br>승인되면 메일로 알려 드려요.</p><button class="btn" data-a="reload">다시 확인</button>
       <p><button class="link" data-a="logout">다른 계정으로 로그인</button></p></div></div>`;
   }
@@ -278,7 +280,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
       <header class="top"><button class="ic" data-a="menu" aria-label="메뉴">${icon('menu')}</button><b>${esc(b.config.appName)}</b>${DEMO ? '<span class="demo">체험</span>' : ''}<span class="grow"></span><button class="ic" data-a="focus-q" aria-label="검색">${icon('search')}</button></header>
       <div class="shell">
         <aside class="side" id="side">
-          <div class="brand"><span class="logo sm">LIVE</span>${esc(b.config.appName)}${DEMO ? '<span class="demo">체험</span>' : ''}${b.guest ? '<span class="demo">게스트</span>' : ''}</div>
+          <div class="brand"><span class="logo sm">LAO</span>${esc(b.config.appName)}${DEMO ? '<span class="demo">체험</span>' : ''}${b.guest ? '<span class="demo">게스트</span>' : ''}</div>
           <button class="btn pri wide" data-a="new">${icon('plus')} 새 문서 고르기</button>
           <a class="dashbtn" href="#/dashboard" data-v="dashboard">${icon('home')}<span>대시보드<small>오늘 할 일 · 내가 올린 문서</small></span><em id="db-todo"></em></a>
           <a class="rulebtn" href="#/rules" data-v="rules">${icon('book')}<span>규칙·매뉴얼<small>지결 작성 기준, 바뀐 규칙</small></span>${(() => { const n = G().list.filter(g => isNew(g.updatedAt)).length; return n ? `<em>NEW ${n}</em>` : ''; })()}</a>
@@ -286,6 +288,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
           <nav id="boxes" style="margin-top:6px"></nav>
           <div class="sep"></div>
           <nav><a href="#/box/all" data-box="all">${icon('inbox')}전체 문서<small class="nb">공유받은 문서 포함</small></a>
+            ${b.slot ? `<a href="#/box/team" data-box="team">${icon('inbox')}${esc(b.slot.team)} 업무 문서<small class="nb">전임자 처리 문서까지 전부</small></a>` : ''}
             ${b.guest ? '' : `<a href="#/box/sample" data-box="sample">${icon('book')}예시 문서<small class="nb">작성 참고용</small></a><a href="#/box/legacy" data-box="legacy">${icon('inbox')}복사 문서<small class="nb">마이라이브에서 복사</small></a>`}
                         <a href="#/lines" data-v="lines">${icon('check')}내 결재선</a>
             ${b.prodMap ? `<a href="#/map" data-v="map">${icon('link')}상품 매핑<small class="nb">이카운트·이지어드민 매칭</small></a>` : ''}
@@ -366,7 +369,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     else if (p !== 'c') { S.from = kday(Number(p)); S.to = ''; }
   }
   const fActive = () => !!(S.q || S.who || S.from || S.to || S.formId || S.fo || S.ft || S.fst || S.fb);
-  const ALLBOX = ['all', 'alldone', 'allprogress', 'allrejected', 'legacy', 'sample'];
+  const ALLBOX = ['all', 'alldone', 'allprogress', 'allrejected', 'legacy', 'sample', 'team'];
   function filterChips() {
     const ch = [];
     if (S.q) ch.push(['q', '검색: ' + S.q]);
@@ -395,7 +398,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
   }
   async function loadList() {
     S.view = 'list'; S.listed = false; markNav();
-    const name = ({ sample: '예시 문서', legacy: '복사 문서 (마이라이브에서 복사)', alldone: '전체 결재 완료', allprogress: '전체 진행 중', allrejected: '전체 반려·회수' })[S.box] || (BOXES.find(b => b[0] === S.box) || ['all', '전체 문서'])[1];
+    const name = ({ sample: '예시 문서', legacy: '복사 문서 (마이라이브에서 복사)', alldone: '전체 결재 완료', allprogress: '전체 진행 중', allrejected: '전체 반려·회수', team: (S.boot.slot ? S.boot.slot.team : '부서') + ' 업무 문서 (전임자 처리 문서 포함)' })[S.box] || (BOXES.find(b => b[0] === S.box) || ['all', '전체 문서'])[1];
     const recent = G().logs.find(l => isNew(l.at, 7));
     const rg = recent && G().list.find(g => g.guideId === recent.guideId);
     $('#main').innerHTML = `${rg ? `<a class="rulebar" href="#/rules/${esc(rg.guideId)}">${icon('book')}<span><b>최근 바뀐 규칙</b> ${day(recent.at)} · ${esc(rg.title)}: ${esc(recent.note)}</span><i>보기 ›</i></a>` : ''}
@@ -1651,14 +1654,14 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     const common = guideFor(c.formId, ''), g = c.data.expType ? guideFor(c.formId, c.data.expType) : null;
     c.checks = c.checks || {};
     let h = '';
-    if (common) h += `<a class="rulebar sm" href="#/rules/${esc(common.guideId)}" target="_blank">${icon('book')}<span>${esc(common.title)}: ${esc(common.summary)}</span><i>열기 ›</i></a>`;
+    if (common) h += `<a class="rulebar sm" href="#/rules/${esc(common.guideId)}" target="_blank">${icon('book')}<span>${esc(common.title)}: ${esc(tk(common.summary))}</span><i>열기 ›</i></a>`;
     if (g) {
       h += `<div class="gpanel"><div class="gh">${icon('book')}<b>${esc(g.title)} 작성 가이드</b>${isNew(g.updatedAt) ? `<span class="newb">바뀜 ${day(g.updatedAt)}</span>` : ''}<span class="grow"></span><a href="#/rules/${esc(g.guideId)}" target="_blank">전체 보기</a></div>
-        <p class="sub">${esc(g.summary)}</p>
+        <p class="sub">${esc(tk(g.summary))}</p>
         ${g.titleFormat ? `<div class="gk"><span>제목 형식</span><code>${esc(g.titleFormat)}</code></div>` : ''}
         ${g.evidence ? `<div class="gk"><span>증빙방식</span><b>${esc(g.evidence)}</b></div>` : ''}
         ${g.calc === 'withholding33' ? '<div class="gk" id="c-calc"></div>' : ''}
-        ${(g.checklist || []).length ? `<div class="gchk">${g.checklist.map((t, i) => `<label><input type="checkbox" data-chk="${i}" ${c.checks[i] ? 'checked' : ''}> ${esc(t)}</label>`).join('')}</div>` : ''}
+        ${(g.checklist || []).length ? `<div class="gchk">${g.checklist.map((t, i) => `<label><input type="checkbox" data-chk="${i}" ${c.checks[i] ? 'checked' : ''}> ${esc(tk(t))}</label>`).join('')}</div>` : ''}
         ${g.template ? '<button type="button" class="btn sm" data-a="g-template">본문 양식 넣기</button>' : ''}</div>`;
     }
     box.innerHTML = h;
@@ -2112,10 +2115,10 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
       <p class="hint">지출결의서 작성 기준입니다. 규칙이 바뀌면 여기서 바로 고치고, 작성 화면에도 자동으로 반영돼요. ${g.canEdit ? '(관리자·재무는 각 규칙의 ‘고치기’로 수정, 변경 이력이 남아요)' : ''}</p>
       ${logs ? `<div class="rlog"><h4>최근 바뀐 규칙</h4><ul>${logs}</ul></div>` : ''}
       <div class="rules">${g.list.map(x => `<details class="rcard" id="r-${esc(x.guideId)}" ${focusId === x.guideId || (!focusId && !x.expType) ? 'open' : ''}>
-        <summary><span class="rt">${esc(x.title)}${isNew(x.updatedAt) ? '<span class="newb">NEW</span>' : ''}</span><small>${esc(x.summary)}</small><small class="rv">v${esc(x.version)} · ${day(x.updatedAt)} · ${esc(x.updatedBy)}</small></summary>
+        <summary><span class="rt">${esc(x.title)}${isNew(x.updatedAt) ? '<span class="newb">NEW</span>' : ''}</span><small>${esc(tk(x.summary))}</small><small class="rv">v${esc(x.version)} · ${day(x.updatedAt)} · ${esc(x.updatedBy)}</small></summary>
         <div class="rb">${md(x.body)}
-          ${(x.checklist || []).length ? `<h5>상신 전 체크</h5><ul class="ck">${x.checklist.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
-          ${x.template ? `<h5>본문 양식</h5><pre>${esc(x.template)}</pre>` : ''}
+          ${(x.checklist || []).length ? `<h5>상신 전 체크</h5><ul class="ck">${x.checklist.map(t => `<li>${esc(tk(t))}</li>`).join('')}</ul>` : ''}
+          ${x.template ? `<h5>본문 양식</h5><pre>${esc(tk(x.template))}</pre>` : ''}
           <div class="ra">${x.template ? `<button class="btn sm" data-a="g-copy" data-g="${esc(x.guideId)}">양식 복사</button>` : ''}${g.canEdit ? `<button class="btn sm" data-a="g-edit" data-g="${esc(x.guideId)}">고치기</button>` : ''}</div></div></details>`).join('')}</div>`;
     if (focusId) { const el = $('#r-' + focusId); if (el) el.scrollIntoView({ block: 'start' }); }
   }
@@ -3006,7 +3009,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     },
     'g-new': async () => { await loadReqs(); guideEditor(null); },
     'g-edit': async b => { await loadReqs(); guideEditor(G().list.find(x => x.guideId === b.dataset.g)); },
-    'g-copy': async b => { const x = G().list.find(y => y.guideId === b.dataset.g); try { await navigator.clipboard.writeText(x.template); toast('양식을 복사했어요'); } catch (e) { toast('복사하지 못했어요. 직접 선택해 복사해 주세요', true); } },
+    'g-copy': async b => { const x = G().list.find(y => y.guideId === b.dataset.g); try { await navigator.clipboard.writeText(tk(x.template)); toast('양식을 복사했어요'); } catch (e) { toast('복사하지 못했어요. 직접 선택해 복사해 주세요', true); } },
     'g-save': async b => {
       const v = n => $(`#ged [name=${n}]`).value;
       const d = { guideId: b.dataset.g, formId: 'EXP', title: v('title').trim(), expType: v('expType'), summary: v('summary'), body: v('body'), checklist: v('checklist').split('\n').map(s => s.trim()).filter(Boolean), titleFormat: v('titleFormat'), evidence: v('evidence'), template: v('template'), note: v('note').trim(), reqId: v('reqId') };
@@ -3017,7 +3020,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     'g-template': () => {
       const c = S.cmp, g = guideFor(c.formId, c.data.expType); if (!g) return;
       const f = formOf(c.formId), r = w33(String(c.data[f.amountField] || '').replace(/[^\d]/g, ''));
-      let tpl = g.template;
+      let tpl = tk(g.template);
       if (g.calc === 'withholding33' && r.g) tpl = tpl.replace('{세전}', r.g.toLocaleString('ko-KR')).replace('{소득세}', r.tax.toLocaleString('ko-KR')).replace('{지방세}', r.loc.toLocaleString('ko-KR')).replace('{세후}', r.net.toLocaleString('ko-KR'));
       c.data.body = (c.data.body ? c.data.body + '\n\n' : '') + tpl;
       drawFields(); toast('본문에 양식을 넣었어요. { } 부분을 채워 주세요');
@@ -3099,7 +3102,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
       const ed = S.org.edits, emails = Object.keys(ed); if (!emails.length) return;
       const appr = emails.filter(e => { const u = S.org.users.find(x => x.email === e); return u && u.status === 'pending' && ed[e].status === 'active'; }).length;
       const left = emails.filter(e => ed[e].status === 'left').length;
-      const v = await ask(emails.length + '명의 변경을 저장할까요?', { input: false, ok: '전체 저장', text: (appr ? '승인 ' + appr + '명: 각자에게 승인 메일이 가고 바로 로그인할 수 있어요. ' : '') + (left ? '퇴사 ' + left + '명: 로그인과 공유 드라이브 권한이 막히고, 결재선·부서장·내 결재선·플로우 멘션에서 빠지며 진행 중 문서의 결재 차례는 생략돼요. ' : '') + '부서나 권한이 바뀌면 공유 드라이브 권한도 함께 맞춰져요.' });
+      const v = await ask(emails.length + '명의 변경을 저장할까요?', { input: false, ok: '전체 저장', text: (appr ? '승인 ' + appr + '명: 각자에게 승인 메일이 가고 바로 로그인할 수 있어요. ' : '') + (left ? '퇴사 ' + left + '명: 로그인과 공유 드라이브 권한이 막히고, 결재선·부서장·내 결재선·플로우 멘션에서 빠지며 진행 중 문서의 결재 차례는 생략돼요. ' : '') + '부서나 권한이 바뀌면 공유 드라이브 권한도 함께 맞춰져요. 재무팀·인사팀 실무자로 승인하거나 옮기면 그 부서 담당 결재선(재무 협조·인사 참조 등)에 자동으로 들어가고, 전임자가 처리하던 진행 문서와 지난 문서도 넘겨받아요.' });
       if (v === null) return;
       const items = emails.map(e => ({ email: e, patch: { teamId: ed[e].teamId, title: ed[e].title, roles: ed[e].roles, isLeader: ed[e].leader, status: ed[e].status } }));
       const r = await run(() => api('adminUpdateUsers', { items }), b);
@@ -3109,6 +3112,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
       if (r.errors.length) await ask('일부는 저장하지 못했어요', { input: false, ok: '확인', text: r.errors.join('\n') });
       else toast(r.saved + '명을 저장했습니다');
       if ((r.leave || []).length) await ask('퇴사 처리로 함께 정리한 내용', { input: false, ok: '확인', text: r.leave.map(x => x.name + ': ' + x.text + (x.warn && x.warn.length ? '\n  ※ ' + x.warn.join('\n  ※ ') : '')).join('\n') });
+      if ((r.join || []).length) await ask('담당 자리에 자동으로 연결한 내용', { input: false, ok: '확인', text: r.join.map(x => x.name + ': ' + x.text + (x.warn && x.warn.length ? '\n  ※ ' + x.warn.join('\n  ※ ') : '')).join('\n') });
     },
     'u-approve': async b => { const e = b.closest('[data-u]').dataset.u; if (await run(() => api('adminBulk', { emails: [e], op: 'approve' }), b)) { toast('승인했습니다. 메일로 알려 드렸어요'); await orgBoot(); renderOrg('people'); } },
     'u-approve-sel': async b => { const emails = $$('[data-usel]:checked').map(x => x.dataset.usel); if (!emails.length) return; const r = await run(() => api('adminBulk', { emails, op: 'approve' }), b); if (r) { toast(r.done + '명을 승인했습니다'); await orgBoot(); renderOrg('people'); } },
@@ -3125,7 +3129,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
         <p class="sub">추가하면 바로 사용할 수 있습니다.</p>`, '추가');
       if (!f) return;
       const r = await run(() => api('adminUpdateUser', { email: f.email, create: true, patch: { name: f.name, teamId: f.teamId, title: f.title, status: 'active' } }));
-      if (r) { toast('추가했습니다'); await orgBoot(); renderOrg('people'); }
+      if (r) { toast('추가했습니다'); await orgBoot(); renderOrg('people'); if (r.join && r.join.text) await ask('담당 자리에 자동으로 연결한 내용', { input: false, ok: '확인', text: f.name + ': ' + r.join.text + ((r.join.warn || []).length ? '\n  ※ ' + r.join.warn.join('\n  ※ ') : '') }); }
     },
     'org-save': async b => {
       const el = b.closest('[data-org]'), d = { orgId: el.dataset.org };

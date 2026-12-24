@@ -5,5 +5,5 @@ window.APP_CONFIG = {
   API_URL: 'https://script.google.com/macros/s/AKfycby4efIYCcK7lns_hdOafM6U6g53dZUE0mLTQuoAqfra4XYm2__p_mg-pRTKccsV0lgn/exec',
   // Google Cloud OAuth 클라이언트 ID (xxxx.apps.googleusercontent.com)
   CLIENT_ID: '552232827029-r9ommvdens01nmpr6luoo8uac3905mff.apps.googleusercontent.com',
-  APP_NAME: '라이브 전자결재'
+  APP_NAME: '라오 전자결재'
 };

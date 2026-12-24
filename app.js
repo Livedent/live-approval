@@ -1,4 +1,4 @@
-/* 라오 전자결재 v0.3 화면 (빌드 도구 없는 순수 JS)
+/* 라브 전자결재 v0.3 화면 (빌드 도구 없는 순수 JS)
  * 구성: 공통 도구 → API/로그인 → 틀(사이드·탭바) → 목록 → 문서 보기 → 작성 → 내 결재선·관리 → 클릭 처리
  * 서버 동작 이름은 server/Code.gs 의 ROUTES 와 같다.
  */
@@ -202,14 +202,14 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
   function canSilent() {
     return !DEMO && !!CFG.CLIENT_ID && !!lastEmail() && !localStorage.getItem(NOAUTO) && Date.now() - Number(sessionStorage.getItem(SILENT) || 0) > 60000;
   }
-  const busy = msg => { app.innerHTML = `<div class="center"><div class="card login"><div class="logo">LAO</div><div class="hgbig">${HOURGLASS}</div><p class="sub">${esc(msg || '로그인 중…')}<br>잠시만 기다려 주세요. 버튼을 다시 누르지 않아도 됩니다.</p></div></div>`; };
+  const busy = msg => { app.innerHTML = `<div class="center"><div class="card login"><div class="logo">LAV</div><div class="hgbig">${HOURGLASS}</div><p class="sub">${esc(msg || '로그인 중…')}<br>잠시만 기다려 주세요. 버튼을 다시 누르지 않아도 됩니다.</p></div></div>`; };
 
   // ---------- 로그인, 가입 ----------
   function loadScript(src) { return new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = no; document.head.appendChild(s); }); }
 
   function renderLogin(msg) {
-    const name = CFG.APP_NAME || '라오 전자결재';
-    app.innerHTML = `<div class="center"><div class="card login"><div class="logo">LAO</div><h1>${esc(name)}</h1>
+    const name = CFG.APP_NAME || '라브 전자결재';
+    app.innerHTML = `<div class="center"><div class="card login"><div class="logo">LAV</div><h1>${esc(name)}</h1>
       <p class="sub">회사 구글 계정(@liveorals.com, @liveliveh.com) 또는 지메일로 로그인하세요.<br>처음 로그인하면 최고관리자 승인 후 사용할 수 있어요.</p>
       ${DEMO ? demoWho() : `<div id="gbtn"><button class="btn pri" data-a="g-login">구글 계정으로 로그인</button></div>
       <p class="sub">처음 한 번만 구글에서 '허용'을 누르면 30일 동안 로그인이 유지돼요.<br><button class="link" data-a="g-pick">다른 구글 계정으로 로그인</button></p>`}${msg ? `<p class="err">${esc(msg)}</p>` : ''}
@@ -239,7 +239,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
     };
   }
   function renderPending(u) {
-    app.innerHTML = `<div class="center"><div class="card login"><div class="logo">LAO</div><h1>승인 대기 중</h1>
+    app.innerHTML = `<div class="center"><div class="card login"><div class="logo">LAV</div><h1>승인 대기 중</h1>
       <p class="sub">${esc(u.name)}님, 최고관리자 승인 후 사용할 수 있습니다.<br>승인되면 메일로 알려 드려요.</p><button class="btn" data-a="reload">다시 확인</button>
       <p><button class="link" data-a="logout">다른 계정으로 로그인</button></p></div></div>`;
   }
@@ -280,7 +280,7 @@ const isCopy = d => !!(d && (d.legacy || d.sample || d.source === 'legacy' || d.
       <header class="top"><button class="ic" data-a="menu" aria-label="메뉴">${icon('menu')}</button><b>${esc(b.config.appName)}</b>${DEMO ? '<span class="demo">체험</span>' : ''}<span class="grow"></span><button class="ic" data-a="focus-q" aria-label="검색">${icon('search')}</button></header>
       <div class="shell">
         <aside class="side" id="side">
-          <div class="brand"><span class="logo sm">LAO</span>${esc(b.config.appName)}${DEMO ? '<span class="demo">체험</span>' : ''}${b.guest ? '<span class="demo">게스트</span>' : ''}</div>
+          <div class="brand"><span class="logo sm">LAV</span>${esc(b.config.appName)}${DEMO ? '<span class="demo">체험</span>' : ''}${b.guest ? '<span class="demo">게스트</span>' : ''}</div>
           <button class="btn pri wide" data-a="new">${icon('plus')} 새 문서 고르기</button>
           <a class="dashbtn" href="#/dashboard" data-v="dashboard">${icon('home')}<span>대시보드<small>오늘 할 일 · 내가 올린 문서</small></span><em id="db-todo"></em></a>
           <a class="rulebtn" href="#/rules" data-v="rules">${icon('book')}<span>규칙·매뉴얼<small>지결 작성 기준, 바뀐 규칙</small></span>${(() => { const n = G().list.filter(g => isNew(g.updatedAt)).length; return n ? `<em>NEW ${n}</em>` : ''; })()}</a>

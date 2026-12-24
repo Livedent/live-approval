@@ -39,6 +39,7 @@
   G.DemoSeed = function (call) {
     G.STUB_OWNER = E['이재명'];
     setup();
+    var finMode = Db.cfg('financeMode', 'OR'); Db.setCfg('financeMode', 'AND'); // 예시 문서는 재무 2명 모두 승인하던 때 모습 그대로, 끝나면 운영 기본(OR)으로
     var me = Db.one('Users', 'email', E['이재명']);
     Db.update('Users', me, { name: '이재명', title: '실장', isLeader: 'Y' });
     var tidOf = function (name) { var t = Db.rows('Teams').filter(function (x) { return x.team === name && x.teamId; })[0]; return t ? t : { teamId: '', orgId: '' }; };
@@ -89,5 +90,6 @@
     // 7) 가입 대기자
     call('new.user' + L, 'register', { name: '신규입사자', teamId: 'T3', title: '사원' });
     G.MAIL_OUTBOX.length = 0;
+    Db.setCfg('financeMode', finMode || 'OR');
   };
 })(typeof globalThis !== 'undefined' ? globalThis : window);

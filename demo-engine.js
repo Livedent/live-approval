@@ -1,7 +1,7 @@
 // 자동 생성 파일 (tools/build-demo.js). 직접 고치지 말 것.
 // ===== Code.gs =====
 /**
- * 라오 전자결재 v0.3 - API 진입점과 로그인 검증
+ * 라브 전자결재 v0.3 - API 진입점과 로그인 검증
  *
  * 파일 구성 (수정할 때 해당 파일만 열면 된다)
  *  - Code.gs   : API 진입점, 구글 로그인 토큰 검증, 라우팅
@@ -820,7 +820,7 @@ var Org = (function () {
     var jtxt = [tout && tout.text, join && join.text].filter(String).join(' / ');
     logUser(u, before, after, c, created, (c.leaveNote && after.status === 'left' && before.status === 'active' ? c.leaveNote + (leave ? ' / ' : '') : '') + (leave ? leave.text : '') + (jtxt ? (leave ? ' / ' : '') + jtxt : '')); // v0.35 c.leaveNote = 플로우 조직도 자동 퇴사 사유
     if (!holdSync && ('teamId' in patch || 'status' in patch || 'roles' in patch)) { try { Drives.syncUser(Db.one('Users', 'email', email), oldTeam); } catch (e) { console.error('drive sync', e); } }
-    if (wasPending && u.status === 'active') Notify.send(u.email, '가입이 승인되었습니다', '이제 라오 전자결재를 사용할 수 있습니다.' + (join && join.notice ? '\n\n' + join.notice : ''), prop_('APP_URL') || '', { skipPrefs: true });
+    if (wasPending && u.status === 'active') Notify.send(u.email, '가입이 승인되었습니다', '이제 라브 전자결재를 사용할 수 있습니다.' + (join && join.notice ? '\n\n' + join.notice : ''), prop_('APP_URL') || '', { skipPrefs: true });
     u = Db.one('Users', 'email', email) || u; // onJoin·onTeamOut이 권한을 바꿨을 수 있음
     var o = Db.strip(u); o.roles = roles(u); o.created = created; if (leave) o.leave = leave; if (join || (tout && tout.text)) o.join = { text: jtxt, warn: [].concat((join && join.warn) || [], (tout && tout.warn) || []) };
     return o;
@@ -1310,7 +1310,7 @@ var Notify = (function () {
   /** 나에게 테스트 알림: 메일 + 내 사업장 메신저 */
   function test(c) {
     var u = c.user, ch = channelOf(u), url = (prop_('APP_URL') || '') + '#/dashboard';
-    var title = '[테스트] 라오 전자결재 알림', text = u.name + '님, 알림이 잘 도착하는지 확인하는 테스트입니다.';
+    var title = '[테스트] 라브 전자결재 알림', text = u.name + '님, 알림이 잘 도착하는지 확인하는 테스트입니다.';
     var out = { mail: true, channel: ch, ok: false, info: '' };
     Out.mail(u.email, title, '<p>' + esc_(text) + '</p>');
     var r = ch === 'flow' ? flowSend(u, title, text, url) : ch === 'gchat' ? gchatSend(u, title, text, url) : { ok: true, info: '메일만 사용' };
@@ -2350,7 +2350,7 @@ var Engine = (function () {
       slot: guest ? null : slotBoot(c).slot, slotNames: guest ? {} : slotBoot(c).slotNames, // v0.44 담당 자리
       me: publicUser(c.user), canShare: !guest && !!Org.seesAll(c.user), canHr: !guest && typeof Cert !== 'undefined' && !!Cert.isHr(c), forms: forms, people: people, lines: lines,
       finance: guest ? [] : financeUsers().map(function (u) { return u.email; }), guest: guest,
-      config: { appName: Db.cfg('appName', '라오 전자결재'), financeLabel: Db.cfg('financeLabel', '협조'), financePosition: Db.cfg('financePosition', 'beforeLast'), coopAfter: coopAfterOn() },
+      config: { appName: Db.cfg('appName', '라브 전자결재'), financeLabel: Db.cfg('financeLabel', '협조'), financePosition: Db.cfg('financePosition', 'beforeLast'), coopAfter: coopAfterOn() },
       counts: counts(c),
       guides: guides(c),
       addrs: guest ? { saved: [], recent: [] } : (function () { try { return Ship.addrs(c); } catch (e) { return { saved: [], recent: [] }; } })(),
@@ -3276,7 +3276,9 @@ var Engine = (function () {
     if (truthy_(f.financeCoop) && !isGuest(c.user)) {
       var fin = financeUsers().map(function (u) { return u.email; });
       if (!fin.length) throw err_('no_finance', '재무 담당자(finance 역할)가 아직 등록되지 않았습니다. 관리자에게 문의해 주세요');
-      var fs = { label: Db.cfg('financeLabel', '협조'), mode: Db.cfg('financeMode', 'AND') === 'OR' ? 'OR' : 'AND', approvers: fin, locked: true };
+      var fmode = String(Db.cfg('financeMode', 'OR')) === 'AND' ? 'AND' : 'OR'; // v0.44.1 기본 = 재무 담당 중 한 명만 승인하면 통과(OR, 사용자 결정 2026-12-24)
+      if (fmode === 'OR' && fin.length > 1 && fin.indexOf(d.author) >= 0) fin = fin.filter(function (e) { return e !== d.author; }); // 재무 담당이 올린 문서는 다른 재무 담당이 확인 (본인 자동 승인으로 통과 방지)
+      var fs = { label: Db.cfg('financeLabel', '협조'), mode: fmode, approvers: fin, locked: true };
       var pos = Db.cfg('financePosition', 'beforeLast');
       if (pos === 'first') list.unshift(fs);
       else if (pos === 'last' || list.length === 0) list.push(fs);
@@ -4448,7 +4450,7 @@ var Out = (function () {
   function mail(to, subject, html) {
     if (String(Db.cfg('notifyMute', '')) === '1') return false;
     if (String(Db.cfg('mailOff', '')) === '1' && Notify.flowReachable(to)) return false; // 메일 알림 끔: 플로우로 받는 사람은 메일 안 보냄 (플로우 계정이 없는 사람만 메일)
-    try { MailApp.sendEmail({ to: to, subject: '[라오 전자결재] ' + subject, htmlBody: html, name: '라오 전자결재' }); }
+    try { MailApp.sendEmail({ to: to, subject: '[라브 전자결재] ' + subject, htmlBody: html, name: '라브 전자결재' }); }
     catch (e) { console.error('mail fail', to, e); return false; }
     return true;
   }
@@ -4678,7 +4680,7 @@ var SEED_REQUESTS = [
  *
  * v0.25 (사용자 결정 2026-12-15) 로우데이터 기준 = 상신일
  *  - 2026-12-14까지 마이라이브에 상신된 지결 = 마이라이브 값 (Aside 루틴이 마이라이브를 읽어 costMylive로 보냄, 완료될 때까지 매일 확인)
- *  - 2026-12-15부터 상신된 지결 = 라오 전자결재 값 (Config costNewFrom, 매일 09:00 dailyJob이 Cost.sync 실행)
+ *  - 2026-12-15부터 상신된 지결 = 라브 전자결재 값 (Config costNewFrom, 매일 09:00 dailyJob이 Cost.sync 실행)
  *
  * 공통 규칙 (사용자 확정 2026-12-04)
  *  - 라오 부서(Config costTabs에 있는 부서)만, 금액 0원·빈칸 제외, 기안서·출고요청·급여 지결 제외.
@@ -4954,13 +4956,13 @@ function setup() {
   // 1) 폴더
   var rootId = props.getProperty('ROOT_FOLDER_ID'), root;
   try { root = rootId ? DriveApp.getFolderById(rootId) : null; } catch (e) { root = null; }
-  if (!root) { root = DriveApp.createFolder('라오 전자결재'); props.setProperty('ROOT_FOLDER_ID', root.getId()); }
+  if (!root) { root = DriveApp.createFolder('라브 전자결재'); props.setProperty('ROOT_FOLDER_ID', root.getId()); }
 
   // 2) DB 시트
   var ss, id = props.getProperty('DB_ID');
   try { ss = id ? SpreadsheetApp.openById(id) : null; } catch (e) { ss = null; }
   if (!ss) {
-    ss = SpreadsheetApp.create('라오 전자결재 DB');
+    ss = SpreadsheetApp.create('라브 전자결재 DB');
     props.setProperty('DB_ID', ss.getId());
     DriveApp.getFileById(ss.getId()).moveTo(root);
   }
@@ -5259,13 +5261,13 @@ function testSetup() {
 }
 
 var SEED_CONFIG = [
-  { key: 'appName', value: '라오 전자결재', note: '화면 이름' },
+  { key: 'appName', value: '라브 전자결재', note: '화면 이름' },
   { key: 'docPrefix', value: '라브', note: '문서번호 앞자리 (라브-YYYYMMDD-지출-001)' },
   { key: 'financeLabel', value: '협조', note: '재무 자동 단계 이름' },
   { key: 'financePosition', value: 'beforeLast', note: '재무 협조 위치: first / beforeLast(최종결재 바로 앞) / last' },
   { key: 'viewAllTeams', value: '재무팀,인사팀', note: '모든 사업장·부서 문서를 보는 부서(쉼표 구분). 출고요청서(financeHideForms)는 제외' },
   { key: 'financeHideForms', value: 'SHP', note: '재무팀이 전체 열람에서 빼는 서식(쉼표 구분). 기본 SHP=출고요청서' },
-  { key: 'financeMode', value: 'AND', note: '재무 협조: AND=재무 담당 전원, OR=1명' },
+  { key: 'financeMode', value: 'OR', note: '재무 협조: OR=재무 담당 중 1명만 승인하면 통과(기본), AND=재무 담당 전원' },
   { key: 'remindDays', value: 2, note: '결재 대기 N일째부터 매일 09:00 리마인드 메일 (0=끔)' },
   { key: 'autoApproveDays', value: 0, note: 'N일 지나면 자동 승인 (0=끔, 재무 협조는 제외)' },
   { key: 'decideRules', value: '', note: '금액별 전결 기준 (추후 입력 예정)' },
@@ -5633,7 +5635,7 @@ var PayMaster = (function () {
   function create(d, c) {
     need(c);
     if (sheetId() && !d.force) throw err_('invalid', '이미 연결된 시트가 있어요');
-    var ss = SpreadsheetApp.create('라오 전자결재 · 사업장 결제수단 (출금계좌·카드)');
+    var ss = SpreadsheetApp.create('라브 전자결재 · 사업장 결제수단 (출금계좌·카드)');
     var mk = function (name, head, rows, widths) {
       var sh = ss.insertSheet(name);
       sh.getRange(1, 1, 1, head.length).setValues([head]);
@@ -5644,7 +5646,7 @@ var PayMaster = (function () {
     };
     var acc = (d.accounts || []).slice(0, 200).map(function (a, i) { return [str(a.biz), str(a.name), str(a.bank), "'" + str(a.no), '', str(a.memo), i + 1, 'Y']; });
     var cards = (d.cards || []).slice(0, 300).map(function (k, i) { return [str(k.biz), str(k.company), "'" + str(k.last4), str(k.kind) || (str(k.biz) === '라브' ? '법인' : '개인사업장'), '', str(k.memo), i + 1, 'Y']; });
-    var guide = [['라오 전자결재 · 사업장 결제수단 시트'], [''], ['1. "출금계좌" 탭: 사업장마다 출금할 통장을 한 줄씩 (통장 이름은 전자결재 목록에 보이는 이름, 예: 라브재무)'], ['2. "카드" 탭: 사업장마다 쓰는 카드를 한 줄씩 (끝 4자리만, 구분 = 법인 또는 개인사업장)'],
+    var guide = [['라브 전자결재 · 사업장 결제수단 시트'], [''], ['1. "출금계좌" 탭: 사업장마다 출금할 통장을 한 줄씩 (통장 이름은 전자결재 목록에 보이는 이름, 예: 라브재무)'], ['2. "카드" 탭: 사업장마다 쓰는 카드를 한 줄씩 (끝 4자리만, 구분 = 법인 또는 개인사업장)'],
       ['3. 안 쓰는 계좌·카드는 지우지 말고 "사용"을 N으로'], ['4. 순서 = 전자결재 드롭다운에서 위에 보일 순서 (작을수록 위)'], ['5. 고치면 10분 안에 전자결재에 자동 반영돼요 (관리자 모드 > 사업장 결제수단 > 지금 불러오기로 바로 반영도 가능)'], [''],
       ['사업장 이름 (이대로 써 주세요): ' + BIZ_LIST.join(', ')]];
     var g = ss.insertSheet('안내'); g.getRange(1, 1, guide.length, 1).setValues(guide);
@@ -5742,7 +5744,7 @@ var ProdMap = (function () {
     var id = sheetId();
     if (id) { ss_ = SpreadsheetApp.openById(id); return ss_; }
     if (!create) return null;
-    var ss = SpreadsheetApp.create('라오 전자결재 · 상품 매핑 DB (이카운트·이지어드민·판매처 매칭)');
+    var ss = SpreadsheetApp.create('라브 전자결재 · 상품 매핑 DB (이카운트·이지어드민·판매처 매칭)');
     Object.keys(TAB).forEach(function (k) {
       var sh = ss.insertSheet(TAB[k].name);
       sh.getRange(1, 1, 1, TAB[k].head.length).setValues([TAB[k].head]);
